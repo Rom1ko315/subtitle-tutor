@@ -12,7 +12,9 @@ Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tut
    side panel, off by default, the choice is remembered per channel.
 3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
 4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
-   (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by
+   (configurable). UPDATE 2026-12-06 (owner): the SAME `gemma-4-12b-it-qat` also does cleanup /
+   translate / dictionary — one LLM + Whisper, no e4b, no model switching (fields stay configurable
+   to return a light text model later). Claude is not used by
    default anywhere; `claude.js` stays in the code (disable, don't delete).
 5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
 
