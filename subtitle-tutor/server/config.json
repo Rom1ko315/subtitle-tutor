@@ -7,6 +7,9 @@
   "python": "",
   "claudeEnabled": false,
   "tutorProvider": "lmstudio",
+  "journal": {
+    "excludeChannels": []
+  },
   "features": {
     "companionMode": false,
     "proactive": false,

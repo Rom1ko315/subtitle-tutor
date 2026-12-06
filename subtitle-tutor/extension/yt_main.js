@@ -124,17 +124,22 @@
     return document.getElementById('movie_player');
   }
 
-  function playerResponse() {
-    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
-    let pr = null;
+  function currentVideoId() {
+    return new URLSearchParams(location.search).get('v') || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
+  }
+
+  function activePlayerResponse() {
     try {
-      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
+      return player()?.getPlayerResponse?.();
     } catch {}
-    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
-      const init = window.ytInitialPlayerResponse;
-      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
-    }
-    return pr;
+  }
+
+  function playerResponse() {
+    const urlVid = currentVideoId();
+    const pr = activePlayerResponse();
+    if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
+    const init = window.ytInitialPlayerResponse;
+    return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
   }
 
   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
@@ -149,6 +154,31 @@
     const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
     const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
     return m ? m[1] : null;
+  }
+
+  let metaTimer;
+  function publishMeta(attempt = 0) {
+    clearTimeout(metaTimer);
+    const urlVid = currentVideoId();
+    const activeResponse = activePlayerResponse();
+    const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+    const details = pr?.videoDetails;
+    const micro = pr?.microformat?.playerMicroformatRenderer;
+    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
+    if (matchesUrl) {
+      window.postMessage({
+        __subtitleTutor: 'yt-meta',
+        videoId: details.videoId,
+        audioLang: audioLang(pr),
+        channelId: details.channelId || micro?.externalChannelId || '',
+        channel: details.author || micro?.ownerChannelName || '',
+        title: details.title || micro?.title?.simpleText || '',
+        category: micro?.category || details.category || '',
+      }, '*');
+    }
+    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
+      metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
+    }
   }
 
   function chooseTrack(tracks, audio) {
@@ -218,10 +248,16 @@
   }
 
   window.addEventListener('message', (e) => {
-    if (e.source === window && e.data && e.data.__subtitleTutor === 'yt-refetch') {
+    if (e.source !== window) return;
+    if (e.data?.__subtitleTutor === 'yt-meta-request') publishMeta();
+    if (e.data?.__subtitleTutor === 'yt-refetch') {
       active = true;
       load(true);
     }
   });
-  document.addEventListener('yt-navigate-finish', () => active && setTimeout(() => load(false), 800));
+  document.addEventListener('yt-navigate-finish', () => {
+    publishMeta();
+    if (active) setTimeout(() => load(false), 800);
+  });
+  publishMeta();
 })();

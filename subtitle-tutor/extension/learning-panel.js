@@ -1,6 +1,6 @@
 // Side panel part of the learning module: level chip, first-run "let's get to know each other" card,
 // re-check offers, "new for you" words in the subtitle line, video fit chip, practice time, "My progress".
-import { t } from './i18n.js';
+import { getLang, t } from './i18n.js';
 
 const SKILLS = ['listening', 'vocabulary', 'grammar', 'speaking'];
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
@@ -18,6 +18,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export function createLearning(ctx) {
   const $ = (id) => document.getElementById(id);
   let state = null; // /learning/profile response
+  let watchSummary;
+  let watchServer;
   let profileRequest = 0;
   let changingLevel = false;
   let firstDismissed = false;
@@ -206,6 +208,32 @@ export function createLearning(ctx) {
   }
 
   // ---------------------------------------------------------------- "My progress"
+  function renderWatchSummary() {
+    const format = new Intl.NumberFormat(getLang(), { maximumFractionDigits: 2 });
+    const text = watchSummary && watchServer === ctx.server() ? t('pr_watch', {
+      total: format.format(watchSummary.enHours),
+      week: format.format(watchSummary.weekEnHours),
+      share: Math.round(watchSummary.enShare * 100),
+    }) : '';
+    for (const id of ['footerWatchSummary', 'progressWatchSummary']) {
+      const line = $(id);
+      if (!line) continue;
+      line.textContent = text;
+      line.classList.toggle('hidden', !text);
+    }
+  }
+
+  async function refreshWatchSummary() {
+    const server = ctx.server();
+    try {
+      const summary = await ctx.api('/journal/summary', undefined, { timeoutMs: 8000 });
+      if (server !== ctx.server()) return;
+      watchSummary = summary;
+      watchServer = server;
+    } catch {}
+    renderWatchSummary();
+  }
+
   function chart(history) {
     const pts = history.filter((h) => SKILLS.some((s) => h[s] != null));
     if (!pts.length) return '';
@@ -234,8 +262,10 @@ export function createLearning(ctx) {
   async function openProgress() {
     const box = $('progress');
     box.classList.remove('hidden');
-    box.innerHTML = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div>…</div>`;
+    const header = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div id="progressWatchSummary" class="watch-summary hidden"></div>`;
+    box.innerHTML = header + '<div>…</div>';
     $('prClose').onclick = () => box.classList.add('hidden');
+    renderWatchSummary();
     let g;
     try {
       g = await ctx.api('/learning/progress' + qs(), undefined, { timeoutMs: 8000 });
@@ -247,7 +277,7 @@ export function createLearning(ctx) {
     const { assessment, recheck } = ctx.features();
     const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
     const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
-    let html = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div>`;
+    let html = header;
     html += '<div class="tiles">' +
       (assessment ? `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` : '') +
       `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
@@ -270,6 +300,7 @@ export function createLearning(ctx) {
       (assessment && recheck && p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
       (assessment ? `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button>` : '') + '</div>';
     box.innerHTML = html;
+    renderWatchSummary();
     $('prClose').onclick = () => box.classList.add('hidden');
     $('prExport').onclick = exportMd;
     if ($('prReassess')) $('prReassess').onclick = () => openAssessment(tested() ? 'recheck' : 'initial');
@@ -304,6 +335,8 @@ export function createLearning(ctx) {
     $('btnProgress').onclick = openProgress;
     refresh();
     setInterval(refresh, 5 * 60 * 1000);
+    refreshWatchSummary();
+    setInterval(refreshWatchSummary, 5 * 60 * 1000);
     setInterval(practiceTick, 60 * 1000);
     setInterval(fitTick, 10 * 1000);
   }
@@ -319,7 +352,8 @@ export function createLearning(ctx) {
     fitShownFor = null;
     shownOffer = null;
     refresh();
+    refreshWatchSummary();
   }
 
-  return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset };
+  return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset, renderWatchSummary };
 }

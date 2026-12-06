@@ -1774,7 +1774,7 @@ function renderMode() {
 function bindSettings() {
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
-  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
+  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); learning.renderWatchSummary(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
@@ -2002,7 +2002,7 @@ async function ensureInjected(id) {
   const ts = tabState(id);
   if (ts.frames.size || id !== tabId || isPlayerUrl(ts.url)) return;
   try {
-    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'content.js'] });
     if (/youtube\.com/.test(ts.url)) await chrome.scripting.executeScript({ target: { tabId: id }, files: ['yt_main.js'], world: 'MAIN' });
     hello();
     requestYoutube(id);

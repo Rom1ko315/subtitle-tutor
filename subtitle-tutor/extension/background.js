@@ -1,5 +1,6 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+importScripts('lib/watch.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -20,6 +21,88 @@ chrome.runtime.onStartup.addListener(() => {
 
 let panelPorts = new Set();
 let captureTabId = null;
+
+// ---------------- watch journal ----------------
+const WATCH_QUEUE = 'journalWatchQueue';
+const WATCH_ALARM = 'journalWatchFlush';
+const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+const { prorateWatchSeconds } = globalThis.ST_Watch;
+let watchStorage = Promise.resolve();
+let watchFlush = null;
+
+function serializeWatchStorage(operation) {
+  const result = watchStorage.then(operation);
+  watchStorage = result.catch(() => {});
+  return result;
+}
+
+function withWatchQueue(operation) {
+  return serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(WATCH_QUEUE);
+    return operation(stored[WATCH_QUEUE] || []);
+  });
+}
+
+async function enqueueWatch(item, tab) {
+  const key = muteKey(tab.id);
+  const count = await serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
+    const items = stored[WATCH_QUEUE] || [];
+    const state = stored[key];
+    const seconds = prorateWatchSeconds(item, {
+      lastMuteChangeAt: state?.lastMuteChangeAt,
+      muted: tab.mutedInfo?.muted || state?.muted,
+    });
+    if (!seconds) return 0;
+    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
+    if (items.some((queued) => queued.id === id)) return items.length;
+    items.push({ ...item, id, seconds });
+    await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+    return items.length;
+  });
+  if (count >= 10) void flushWatchQueue();
+}
+
+async function postWatchBatches() {
+  while (true) {
+    const batch = await withWatchQueue((items) => items.slice(0, 100));
+    if (!batch.length) return;
+    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: batch }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return;
+    // Appends can run during the request. Remove only the prefix the server accepted.
+    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+  }
+}
+
+function flushWatchQueue() {
+  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+  return watchFlush;
+}
+
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === WATCH_ALARM) void flushWatchQueue();
+});
+chrome.alarms.get(WATCH_ALARM).then((alarm) => {
+  if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+}).catch(() => {});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!changeInfo.mutedInfo) return;
+  const muted = changeInfo.mutedInfo.muted;
+  const lastMuteChangeAt = Date.now();
+  const key = muteKey(tabId);
+  serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(key);
+    if (stored[key]?.muted !== muted) {
+      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
+    }
+  }).catch(() => {});
+});
 
 // ---------------- hotkeys ----------------
 chrome.commands.onCommand.addListener(async (command, tab) => {
@@ -87,6 +170,11 @@ async function stopCapture() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'cs:watch') {
+    if (sender.tab?.id == null || !msg.item) return;
+    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.type === 'bg:capture-start') {
     startCapture(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
     return true;
@@ -109,5 +197,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
   if (tabId === captureTabId) stopCapture();
 });

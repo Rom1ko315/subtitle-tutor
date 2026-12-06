@@ -17,6 +17,7 @@ const vocab = require('./vocab');
 const local = require('./local');
 const media = require('./local/media');
 const learning = require('./learning/routes');
+const journal = require('./learning/journal');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
@@ -62,6 +63,7 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/local', local.router);
 app.use('/assess', learning.assess);
 app.use('/learning', learning.learning);
+app.use('/journal', journal);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {

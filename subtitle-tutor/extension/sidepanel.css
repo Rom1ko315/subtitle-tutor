@@ -149,6 +149,8 @@ body.chat-busy .chat { flex-grow: 2; }
 .controls button:hover { background: var(--accent-soft); }
 
 .input { display: flex; gap: 6px; padding: 8px 10px 10px; background: var(--panel); align-items: flex-end; }
+.watch-summary { color: var(--muted); font-size: 12px; }
+footer .watch-summary { background: var(--panel); padding: 4px 10px 0; }
 .input textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 7px 9px; font: inherit; max-height: 110px; }
 .input button { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; height: 34px; min-width: 34px; }
 /* "Claude paused": no own questions or pauses, stops talking; still answers the user */

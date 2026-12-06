@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS practice (
   target TEXT, day TEXT, seconds INTEGER DEFAULT 0, nosubs_seconds INTEGER DEFAULT 0,
   PRIMARY KEY (target, day)
 );
+CREATE TABLE IF NOT EXISTS watch_log (
+  day TEXT, kind TEXT, site TEXT, channel_id TEXT, channel TEXT, video_id TEXT,
+  title TEXT, lang TEXT, seconds REAL,
+  PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+);
+CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
+CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
 CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
 `);
 

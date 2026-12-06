@@ -1,6 +1,6 @@
 // Content script (all frames): finds the main <video>, controls it, reports its state and subtitles
 // (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
-// It talks only while the side panel is open (panel heartbeat), so pages are untouched otherwise.
+// Panel features use its heartbeat. The watch journal runs independently.
 (() => {
   if (window.__subtitleTutorCS) return;
   window.__subtitleTutorCS = true;
@@ -19,9 +19,125 @@
 
   const panelActive = () => Date.now() - panelSeenAt < 20000;
   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+  const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+  const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
+  const WATCH_PERIOD_MS = 15_000;
+  const pendingWatch = new Map();
+  let ytMeta = null;
+  let watchSession = null;
+  const watchFrames = new Map();
+  let watchOwner = isTop ? window : null;
+  let watchGrantedAt = -Infinity;
+  let watchAdvertised = false;
+
+  function watchPlaying() {
+    return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
+  }
+
+  function updateWatchOwner(score, nowMs) {
+    const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
+    if (!isTop) {
+      if (audibleScore || watchAdvertised) {
+        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
+        watchAdvertised = audibleScore > 0;
+      }
+      return;
+    }
+
+    let bestScore = audibleScore;
+    let owner = window;
+    for (const [frame, candidate] of watchFrames) {
+      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
+      else if (candidate.score > bestScore) {
+        bestScore = candidate.score;
+        owner = frame;
+      }
+    }
+    if (owner !== watchOwner && watchOwner !== window) {
+      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
+    }
+    watchOwner = owner;
+    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+  }
+
+  window.addEventListener('message', ({ source, data }) => {
+    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
+        Number.isFinite(data.score) && data.score >= 0) {
+      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
+      else watchFrames.delete(source);
+    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
+      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
+      watchTick();
+    }
+  });
+
+  async function deliverWatch(pending, nowMs) {
+    pending.retryAt = nowMs + WATCH_PERIOD_MS;
+    try {
+      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
+      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
+    } catch {}
+  }
+
+  function flushWatch() {
+    if (!watchSession) return;
+    const seconds = watchSession.accumulator.drain();
+    const nowMs = performance.now();
+    const { startedAt, sampledAt: endedAt } = watchSession;
+    watchSession.startedAt = endedAt;
+    watchSession.lastFlush = nowMs;
+    if (!seconds) return;
+    // getRandomValues is also available on HTTP pages.
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
+    pendingWatch.set(id, pending);
+    void deliverWatch(pending, nowMs);
+  }
+
+  function watchTick(nowMs = performance.now()) {
+    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
+    if (!main || !ownsVideo) {
+      flushWatch();
+      watchSession = null;
+      return;
+    }
+
+    const url = new URL(location.href);
+    const urlVideoId = isYouTube && (url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/)?.[1]);
+    const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
+    const videoId = urlVideoId || meta?.videoId || '';
+    const key = videoId || url.pathname + url.search;
+    const site = url.hostname;
+    const date = new Date();
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const lang = classifyLang(isYouTube ? meta || {} : { audioLang: document.documentElement.lang });
+    const item = {
+      kind: 'video', site, channelId: meta?.channelId || site, channel: meta?.channel || site,
+      videoId: lang === 'en' ? videoId : '', title: lang === 'en' ? meta?.title || '' : '', lang, day,
+    };
+
+    if (watchSession && (watchSession.video !== main || watchSession.src !== main.currentSrc ||
+        watchSession.key !== key || watchSession.item.day !== day ||
+        (watchSession.item.lang !== 'unknown' && watchSession.item.lang !== lang))) {
+      flushWatch();
+      watchSession = null;
+    }
+    watchSession ??= {
+      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
+      lastFlush: nowMs, startedAt: date.getTime(),
+    };
+    watchSession.item = item;
+    watchSession.sampledAt = date.getTime();
+    watchSession.accumulator.tick({
+      nowMs, playing: watchPlaying(),
+      muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+    });
+    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+  }
 
   function send(msg) {
     if (!alive()) return stop();
+    if (msg.type === 'cs:event' && !panelActive()) return;
     try {
       chrome.runtime.sendMessage(msg).catch(() => {});
     } catch {
@@ -30,7 +146,9 @@
   }
 
   function stop() {
-    clearInterval(reportTimer);
+    flushWatch();
+    watchSession = null;
+    if (!pendingWatch.size) clearInterval(reportTimer);
     domObserver && domObserver.disconnect();
   }
 
@@ -108,8 +226,18 @@
     },
   };
 
+  const watchSampleEvents = ['playing', 'waiting', 'seeking', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata'];
+  const watchFlushEvents = ['pause', 'ended'];
+  const sampleWatch = () => watchTick();
+  function sampleAndFlushWatch() {
+    watchTick();
+    flushWatch();
+  }
+
   function attach(v) {
     for (const [ev, fn] of Object.entries(handlers)) v.addEventListener(ev, fn);
+    for (const ev of watchSampleEvents) v.addEventListener(ev, sampleWatch);
+    for (const ev of watchFlushEvents) v.addEventListener(ev, sampleAndFlushWatch);
     v.textTracks && v.textTracks.addEventListener('addtrack', scanTracks);
     lastTime = v.currentTime;
     sentTracks.clear();
@@ -118,12 +246,14 @@
   }
   function detach(v) {
     for (const [ev, fn] of Object.entries(handlers)) v.removeEventListener(ev, fn);
+    for (const ev of watchSampleEvents) v.removeEventListener(ev, sampleWatch);
+    for (const ev of watchFlushEvents) v.removeEventListener(ev, sampleAndFlushWatch);
     v.textTracks && v.textTracks.removeEventListener('addtrack', scanTracks);
   }
 
-  function report() {
+  function report(score) {
     if (!panelActive() || !alive()) return;
-    const s = pickMain();
+    const s = score ?? pickMain();
     if (main) {
       send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state() });
       scanTracks();
@@ -354,14 +484,20 @@
     }
   });
 
-  // ---------------- YouTube transcript relay (MAIN world -> extension) ----------------
-  if (isTop && /(^|\.)youtube\.com$/.test(location.hostname)) {
+  // ---------------- YouTube metadata and transcript relay ----------------
+  if (isTop && isYouTube) {
     window.addEventListener('message', (e) => {
-      if (e.source !== window || !e.data || e.data.__subtitleTutor !== 'yt-transcript') return;
-      if (!panelActive()) return;
-      const { videoId, lang, kind, lines, error } = e.data;
-      send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+      if (e.source !== window || !e.data) return;
+      if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
+        ytMeta = e.data;
+        watchTick();
+      }
+      if (e.data.__subtitleTutor === 'yt-transcript' && panelActive()) {
+        const { videoId, lang, kind, lines, error } = e.data;
+        send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+      }
     });
+    window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
   }
 
   // ---------------- buffered audio of the player (mse_tap.js, MAIN world -> side panel) ----------------
@@ -380,15 +516,35 @@
   });
 
   // ---------------- SPA navigation (top frame) ----------------
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) sampleAndFlushWatch();
+  });
+  window.addEventListener('pagehide', () => {
+    sampleAndFlushWatch();
+    watchSession = null;
+    watchGrantedAt = -Infinity;
+    if (watchAdvertised) {
+      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
+      watchAdvertised = false;
+    }
+  });
   let lastUrl = location.href;
   reportTimer = setInterval(() => {
+    const nowMs = performance.now();
+    for (const pending of pendingWatch.values()) {
+      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+    }
+    if (!alive()) return stop();
     if (isTop && location.href !== lastUrl) {
       lastUrl = location.href;
       sentTracks.clear();
       lastDomText = '';
       if (panelActive()) send({ type: 'cs:nav', url: location.href });
     }
-    report();
+    const score = pickMain();
+    updateWatchOwner(score, nowMs);
+    watchTick(nowMs);
+    report(score);
     // Safety: never leave the video ducked if the panel disappeared.
     if (!panelActive() && duckedFrom != null) unduck();
   }, 1000);
