@@ -1,0 +1,227 @@
+// YouTube, MAIN world: full transcript with timestamps.
+// 1) captionTracks from the player response -> fetch baseUrl&fmt=json3;
+// 2) if YouTube demands a PO token (empty response), make the player load captions itself and
+//    capture its own /api/timedtext response (fetch/XHR hook).
+// Results are posted to the isolated content script with window.postMessage.
+(() => {
+  if (window.__subtitleTutorYT) return;
+  window.__subtitleTutorYT = true;
+
+  let active = false;      // the side panel asked at least once -> follow navigation
+  let lastVideo = null;
+  let waiting = null;      // {videoId, lang, timer, restoreCaptions}
+  const origFetch = window.fetch;
+
+  function post(payload) {
+    window.postMessage({ __subtitleTutor: 'yt-transcript', ...payload }, '*');
+  }
+
+  function parseJson3(text) {
+    let j;
+    try {
+      j = JSON.parse(text);
+    } catch {
+      return [];
+    }
+    const out = [];
+    for (const ev of j.events || []) {
+      if (!ev.segs || ev.aAppend) continue;
+      const t = ev.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+      if (!t) continue;
+      const start = (ev.tStartMs || 0) / 1000;
+      out.push({ start, end: start + (ev.dDurationMs || 2000) / 1000, text: t });
+    }
+    return out;
+  }
+
+  function parseXml(text) {
+    try {
+      const doc = new DOMParser().parseFromString(text, 'text/xml');
+      const out = [];
+      doc.querySelectorAll('text').forEach((n) => {
+        const start = parseFloat(n.getAttribute('start') || '0');
+        out.push({ start, end: start + parseFloat(n.getAttribute('dur') || '2'), text: decode(n.textContent) });
+      });
+      doc.querySelectorAll('p').forEach((n) => {
+        const start = parseInt(n.getAttribute('t') || '0', 10) / 1000;
+        out.push({ start, end: start + parseInt(n.getAttribute('d') || '2000', 10) / 1000, text: decode(n.textContent) });
+      });
+      return out.filter((l) => l.text);
+    } catch {
+      return [];
+    }
+  }
+
+  function decode(s) {
+    const ta = document.createElement('textarea');
+    ta.innerHTML = s || '';
+    return ta.value.replace(/\s+/g, ' ').trim();
+  }
+
+  function parseAny(text) {
+    const t = (text || '').trim();
+    if (!t) return [];
+    return t[0] === '{' ? parseJson3(t) : parseXml(t);
+  }
+
+  // Player's own caption requests (carry the PO token).
+  function onTimedText(url, text) {
+    if (!waiting) return;
+    let u;
+    try {
+      u = new URL(url, location.origin);
+    } catch {
+      return;
+    }
+    const vid = u.searchParams.get('v');
+    if (vid && vid !== waiting.videoId) return;
+    // a translated track (tlang) or another dub's captions are not what is being said
+    if (u.searchParams.get('tlang')) return;
+    const ul = (u.searchParams.get('lang') || '').slice(0, 2);
+    if (ul && waiting.lang && ul !== waiting.lang) return;
+    const lines = parseAny(text);
+    if (!lines.length) return;
+    const w = waiting;
+    waiting = null;
+    clearTimeout(w.timer);
+    post({ videoId: w.videoId, lang: (u.searchParams.get('lang') || w.lang || '').slice(0, 2), kind: u.searchParams.get('kind') || w.kind, lines });
+    if (w.restoreCaptions) {
+      try {
+        player().unloadModule('captions');
+      } catch {}
+    }
+  }
+
+  window.fetch = function (input, init) {
+    const p = origFetch.apply(this, arguments);
+    try {
+      const url = typeof input === 'string' ? input : input && input.url;
+      if (url && url.includes('/api/timedtext')) {
+        p.then((res) => res.clone().text().then((t) => onTimedText(url, t))).catch(() => {});
+      }
+    } catch {}
+    return p;
+  };
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__stUrl = url;
+    return origOpen.apply(this, arguments);
+  };
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () {
+    const url = this.__stUrl && String(this.__stUrl);
+    if (url && url.includes('/api/timedtext')) {
+      this.addEventListener('load', () => {
+        try {
+          onTimedText(url, typeof this.response === 'string' ? this.response : this.responseText);
+        } catch {}
+      });
+    }
+    return origSend.apply(this, arguments);
+  };
+
+  function player() {
+    return document.getElementById('movie_player');
+  }
+
+  function playerResponse() {
+    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+    let pr = null;
+    try {
+      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
+    } catch {}
+    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+      const init = window.ytInitialPlayerResponse;
+      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+    }
+    return pr;
+  }
+
+  // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+  // YouTube may show the captions of the interface language by default.
+  function audioLang(pr) {
+    try {
+      const a = player().getAudioTrack && player().getAudioTrack();
+      const m = JSON.stringify(a || {}).match(/"id":"([a-z]{2,3})(?:-[A-Za-z]+)?\.\d+"/);
+      if (m) return m[1];
+    } catch {}
+    const r = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+    const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
+    const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
+    return m ? m[1] : null;
+  }
+
+  function chooseTrack(tracks, audio) {
+    const lang = (t) => (t.languageCode || '').slice(0, 2);
+    if (audio) {
+      const same = tracks.filter((t) => lang(t) === audio);
+      const pick = same.find((t) => t.kind !== 'asr') || same.find((t) => t.kind === 'asr');
+      if (pick) return pick;
+    }
+    const asr = tracks.find((t) => t.kind === 'asr');
+    const spoken = asr ? lang(asr) : null; // auto captions reveal the spoken language
+    return (
+      tracks.find((t) => t.kind !== 'asr' && spoken && lang(t) === spoken) ||
+      (!spoken && tracks.find((t) => t.kind !== 'asr' && ['en', 'ru'].includes(lang(t)))) ||
+      asr ||
+      tracks.find((t) => t.kind !== 'asr' && ['en', 'ru'].includes(lang(t))) ||
+      tracks[0]
+    );
+  }
+
+  let retryTimer = null;
+  async function load(force, attempt = 0) {
+    clearTimeout(retryTimer);
+    const pr = playerResponse();
+    const videoId = pr && pr.videoDetails && pr.videoDetails.videoId;
+    // the player has not switched to the new video yet (SPA navigation, an ad): try again shortly
+    if (!videoId) {
+      if (attempt < 15) retryTimer = setTimeout(() => load(force, attempt + 1), 1000);
+      return;
+    }
+    if (!force && videoId === lastVideo) return;
+    const tracks = (pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+    if (!tracks.length) {
+      // captions may arrive a bit later than the rest of the player response
+      if (attempt < 3) retryTimer = setTimeout(() => load(force, attempt + 1), 2000);
+      else post({ videoId, lines: [], error: 'no_captions' });
+      return;
+    }
+    lastVideo = videoId;
+    const track = chooseTrack(tracks, audioLang(pr));
+    const lang = (track.languageCode || '').slice(0, 2);
+    try {
+      const r = await origFetch(track.baseUrl + (track.baseUrl.includes('fmt=') ? '' : '&fmt=json3'), { credentials: 'include' });
+      const lines = parseAny(await r.text());
+      if (lines.length) return post({ videoId, lang, kind: track.kind || 'manual', lines });
+    } catch {}
+    // PO token required: let the player request captions and capture its response.
+    let wasOn = false;
+    try {
+      const cur = player().getOption('captions', 'track');
+      wasOn = !!(cur && cur.languageCode);
+    } catch {}
+    waiting = {
+      videoId, lang, kind: track.kind || 'manual', restoreCaptions: !wasOn,
+      timer: setTimeout(() => {
+        if (waiting && waiting.videoId === videoId) {
+          waiting = null;
+          post({ videoId, lines: [], error: 'need_cc' });
+        }
+      }, 10000),
+    };
+    try {
+      const p = player();
+      p.loadModule && p.loadModule('captions');
+      p.setOption && p.setOption('captions', 'track', { languageCode: track.languageCode, kind: track.kind });
+    } catch {}
+  }
+
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data && e.data.__subtitleTutor === 'yt-refetch') {
+      active = true;
+      load(true);
+    }
+  });
+  document.addEventListener('yt-navigate-finish', () => active && setTimeout(() => load(false), 800));
+})();

@@ -1,0 +1,66 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765,
+    "allowedExtensionIds": []
+  },
+  "python": "",
+  "profile": "balance",
+  "whisper": {
+    "model": "large-v3-turbo",
+    "degradedModel": "small",
+    "device": "auto",
+    "computeType": "int8_float16",
+    "beamSize": 1,
+    "languages": ["ru", "en"],
+    "micPrompt": "Привет! Hello, как дела? I'm fine, спасибо. Как сказать по-английски «я жду этого с нетерпением»? I'm looking forward to it."
+  },
+  "claude": {
+    "command": "claude",
+    "model": "claude-haiku-5-5",
+    "effort": "low",
+    "timeoutMs": 90000
+  },
+  "lmstudio": {
+    "baseUrl": "http://localhost:1234/v1",
+    "model": "auto",
+    "modelMatch": "gemma-4-e4b",
+    "lmsPath": "",
+    "timeoutMs": 10000,
+    "idleUnloadMinutes": 15,
+    "manageLoading": true
+  },
+  "tts": {
+    "voices": { "ru": "ru-RU-SvetlanaNeural", "en": "en-US-JennyNeural" },
+    "rate": 0,
+    "piper": {
+      "ru": "models/piper/ru_RU-irina-medium.onnx",
+      "en": "models/piper/en_US-lessac-medium.onnx"
+    }
+  },
+  "routing": {
+    "translate": "local",
+    "cleanup": "local",
+    "segment": "local",
+    "proactive": "local",
+    "summarize": "local",
+    "dictionary": "local",
+    "chat": "claude"
+  },
+  "allLocal": false,
+  "local": {
+    "searchDirs": [],
+    "ffmpeg": "",
+    "ffprobe": ""
+  },
+  "learning": {
+    "recheckWeeks": 4,
+    "recheckHours": 10,
+    "offerCooldownDays": 7
+  },
+  "monitor": {
+    "intervalSec": 10,
+    "minFreeVramGb": 1,
+    "minFreeRamGb": 6
+  }
+}

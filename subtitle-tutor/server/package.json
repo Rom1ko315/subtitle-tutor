@@ -1,0 +1,19 @@
+{
+  "name": "subtitle-tutor-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local server for Subtitle Tutor: Whisper, edge-tts, Claude Code CLI, LM Studio router",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "autotune": "python autotune.py",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

@@ -1,0 +1,11 @@
+# Все текстовые файлы храним и выдаём с LF (как и сейчас в проекте)
+* text=auto eol=lf
+
+# Бинарные файлы не трогаем
+*.png binary
+*.jpg binary
+*.ico binary
+*.onnx binary
+*.wav binary
+*.mp3 binary
+*.mp4 binary

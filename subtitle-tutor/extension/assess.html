@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Tutor</title>
+  <link rel="stylesheet" href="assess.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">ST</span> <span id="hTitle" data-i18n="as_title"></span></div>
+    <button id="btnStop" class="ghost hidden" data-i18n="as_stop"></button>
+  </header>
+
+  <nav id="stages" class="stages hidden" aria-label="progress">
+    <div class="track"><div id="fill" class="fill"></div></div>
+    <ol id="stageNames"></ol>
+  </nav>
+
+  <main id="card" class="card" aria-live="polite"></main>
+
+  <p id="keys" class="keys hidden" data-i18n="as_keys"></p>
+
+  <script type="module" src="assess.js"></script>
+</body>
+</html>

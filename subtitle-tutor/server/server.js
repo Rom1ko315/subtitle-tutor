@@ -1,0 +1,409 @@
+'use strict';
+// Subtitle Tutor local server: http://127.0.0.1:8765
+const express = require('express');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const settings = require('./settings');
+const whisper = require('./whisper');
+const tts = require('./tts');
+const claude = require('./claude');
+const lm = require('./lmstudio');
+const router = require('./router');
+const resources = require('./resources');
+const vocab = require('./vocab');
+const local = require('./local');
+const media = require('./local/media');
+const learning = require('./learning/routes');
+const adapt = require('./learning/adapt');
+const passive = require('./learning/passive');
+const streamAsr = require('./stream-asr');
+const { detectLang } = require('./lang');
+const log = require('./log').logger('server');
+
+try {
+  os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+} catch {}
+
+const VERSION = require('./package.json').version;
+const startedAt = Date.now();
+const app = express();
+
+// ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    const ids = settings.get().server.allowedExtensionIds || [];
+    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+    if (!m || (ids.length && !ids.includes(m[1]))) {
+      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+  }
+  next();
+});
+
+app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+app.use(express.json({ limit: '5mb' }));
+app.use('/local', local.router);
+app.use('/assess', learning.assess);
+app.use('/learning', learning.learning);
+
+const wrap = (fn) => (req, res) =>
+  Promise.resolve(fn(req, res)).catch((e) => {
+    log.error(`${req.method} ${req.path}: ${e.message}`);
+    res.status(e.status || 500).json({ error: e.message, errors: e.errors });
+  });
+
+function bad(msg) {
+  return Object.assign(new Error(msg), { status: 400 });
+}
+
+// ---------- autotune ----------
+const autotune = { running: false, lastRunAt: null, error: null, result: null, log: [] };
+
+function runAutotune({ force = false, quick = false, profile } = {}) {
+  return new Promise((resolve) => {
+    const args = [path.join(__dirname, 'autotune.py'), '--json'];
+    if (force) args.push('--force');
+    if (quick) args.push('--quick');
+    if (profile) args.push('--profile', profile);
+    if (whisper.state.status === 'ready') args.push('--whisper-resident');
+    autotune.running = !quick;
+    autotune.error = null;
+    autotune.log = [];
+    log.info('autotune ' + args.slice(1).join(' '));
+    const p = spawn(settings.pythonPath(), args, { cwd: __dirname, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    let result = null;
+    let err = '';
+    let buf = '';
+    p.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trimEnd();
+        buf = buf.slice(i + 1);
+        if (line.startsWith('@@RESULT ')) {
+          try {
+            result = JSON.parse(line.slice(9));
+          } catch {}
+        } else if (line) {
+          autotune.log.push(line);
+          log.info('[autotune] ' + line);
+        }
+      }
+    });
+    p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
+    p.on('error', (e) => {
+      autotune.running = false;
+      autotune.error = `Python не найден: ${e.message}`;
+      resolve(null);
+    });
+    p.on('close', (code) => {
+      autotune.running = false;
+      autotune.lastRunAt = new Date().toISOString();
+      if (code !== 0 || !result) {
+        autotune.error = `autotune завершился с кодом ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`;
+        log.error(autotune.error);
+      } else autotune.result = result;
+      resolve(result);
+    });
+  });
+}
+
+// Loads Gemma with tuned parameters unless it is already loaded (mismatch is reported to the panel).
+async function ensureGemma() {
+  const s = settings.get();
+  const t = settings.readTuned();
+  if (s.profile === 'economy' || !s.lmstudio.manageLoading || !t || !t.gemma || !t.gemma.enabled) return;
+  await lm.refresh();
+  if (lm.state.reachable && !lm.state.loaded) {
+    lm.load().catch((e) => log.warn('Gemma load: ' + e.message));
+  } else if (lm.state.mismatch) {
+    log.warn(`Gemma loaded with other params: ${JSON.stringify(lm.state.mismatch)} — asking in the panel`);
+  }
+}
+
+async function applyTuned(prevWhisperModel) {
+  const t = settings.readTuned();
+  if (!t) return;
+  const want = whisper.effectiveParams().model;
+  if (whisper.state.status === 'ready' && prevWhisperModel && want !== prevWhisperModel && !resources.state.degraded) {
+    await whisper.switchModel(want).catch((e) => log.error(e.message));
+  }
+}
+
+// ---------- routes ----------
+app.get('/health', (req, res) => res.json({ ok: true, version: VERSION }));
+
+app.get('/status', (req, res) => {
+  const s = settings.get();
+  const t = settings.readTuned();
+  const routing = {};
+  for (const task of settings.TASKS) routing[task] = router.wantedProvider(task);
+  res.json({
+    version: VERSION,
+    uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+    profile: s.profile,
+    allLocal: s.allLocal,
+    routing,
+    routingSettings: s.routing,
+    whisper: whisper.state,
+    tts: tts.state,
+    claude: { ...claude.state, usable: claude.usable(), model: s.claude.model || 'default' },
+    lmstudio: { ...router.localStatus(), mismatch: lm.state.mismatch, tokPerSec: lm.state.lastTokPerSec, idleUnloadMinutes: s.lmstudio.idleUnloadMinutes, baseUrl: s.lmstudio.baseUrl },
+    resources: resources.state,
+    ffmpeg: path.isAbsolute(media.ffmpeg()) ? media.ffmpeg() : null,
+    autotune: {
+      running: autotune.running, lastRunAt: autotune.lastRunAt, error: autotune.error, log: autotune.log.slice(-30),
+      tuned: t && { profile: t.profile, tunedAt: t.tunedAt, whisper: t.whisper, gemma: t.gemma, after: t.after, reserve: t.reserve, warnings: t.warnings || [] },
+    },
+  });
+});
+
+app.get('/settings', (req, res) => res.json(settings.get()));
+
+app.post('/settings', wrap(async (req, res) => {
+  const prev = settings.get();
+  const next = settings.update(req.body || {});
+  if (next.claude.command !== prev.claude.command) claude.check();
+  if (next.profile !== prev.profile) {
+    log.info(`profile ${prev.profile} -> ${next.profile}`);
+    resources.applyProfile(next.profile);
+    const prevModel = whisper.state.model;
+    runAutotune({ profile: next.profile }).then(async () => {
+      await applyTuned(prevModel);
+      if (next.profile !== 'economy') {
+        await lm.refresh();
+        if (lm.state.mismatch || !lm.state.loaded) lm.load({ force: !!lm.state.mismatch }).catch((e) => log.warn(e.message));
+      }
+    });
+  }
+  res.json(next);
+}));
+
+app.post('/transcribe', wrap(async (req, res) => {
+  const audio = req.body;
+  if (!Buffer.isBuffer(audio) || audio.length < 1000) throw bad('Пустое аудио');
+  const source = req.query.source === 'tab' ? 'tab' : 'mic';
+  const videoId = String(req.query.videoId || '');
+  const prompt = req.query.prompt ? String(req.query.prompt).slice(0, 400) : undefined;
+  const language = ['ru', 'en'].includes(req.query.lang) ? req.query.lang : null;
+  try {
+    const r = await whisper.transcribe(audio, { source, prompt, language });
+    log.debug(`transcribe ${source} ${r.duration}s -> [${r.language}] ${r.text.slice(0, 80)} (${r.elapsed_s}s)`);
+    res.json({ ...r, videoId });
+  } catch (e) {
+    if (e.code === 'busy') return res.status(429).json({ error: e.message, skipped: true });
+    throw e;
+  }
+}));
+
+function langPair(body) {
+  const nativeLang = body.nativeLang === 'en' ? 'en' : 'ru';
+  const targetLang = body.targetLang === 'ru' ? 'ru' : body.targetLang === 'en' ? 'en' : nativeLang === 'ru' ? 'en' : 'ru';
+  return { nativeLang, targetLang };
+}
+
+function maybeSummarize(body) {
+  const older = body.context && body.context.older;
+  if (!Array.isArray(older) || older.length < 15) return;
+  router
+    .summarize({ videoId: body.videoId, lines: older, videoLang: body.context.videoLang, nativeLang: body.nativeLang })
+    .then((r) => r.provider && log.info(`summary updated by ${r.provider}`))
+    .catch((e) => log.warn('summarize: ' + e.message));
+}
+
+app.post('/chat', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
+  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000) };
+  const out = await router.chat(body);
+  log.info(`chat [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+  res.json({ ...out, localStatus: router.localStatus() });
+  maybeSummarize(body);
+}));
+
+app.post('/proactive', wrap(async (req, res) => {
+  const b = req.body || {};
+  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default' };
+  const out = await router.proactive(body);
+  log.info(`proactive [${out.provider}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+  res.json({ ...out, localStatus: router.localStatus() });
+}));
+
+app.post('/tts', wrap(async (req, res) => {
+  const b = req.body || {};
+  const segments = b.segments || b.text;
+  if (!segments || (Array.isArray(segments) && !segments.length)) throw bad('Нет текста для озвучки');
+  // the learnt language is spoken a bit slower for lower listening levels, on top of the user's speed setting
+  const { targetLang } = langPair(b);
+  const rates = {};
+  const off = b.adapt !== false ? adapt.ttsRateOffset(targetLang) : 0;
+  if (off) rates[targetLang] = Math.max(-50, (Number(b.rate ?? settings.get().tts.rate) || 0) + off);
+  const out = await tts.synthesize(segments, { voices: b.voices, rate: b.rate, rates, engine: b.engine, nativeLang: b.nativeLang });
+  res.json(out);
+}));
+
+app.get('/voices', wrap(async (req, res) => res.json({ voices: await tts.voices() })));
+
+app.post('/translate', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.text) throw bad('Нет текста');
+  const t0 = Date.now();
+  const r = await router.translate({ text: String(b.text).slice(0, 2000), from: b.from, to: b.to });
+  res.json({ text: r.result, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0, localStatus: router.localStatus() });
+  if (b.track !== false) {
+    try {
+      passive.recordTranslate(langPair(b).targetLang, { text: b.text, lang: b.from || detectLang(String(b.text)) });
+    } catch (e) {
+      log.warn('passive translate: ' + e.message);
+    }
+  }
+}));
+
+// Look-ahead recognition from the player's buffered audio (see stream-asr.js).
+app.post('/stream/push', wrap(async (req, res) => res.json(await streamAsr.push(req.body || {}))));
+app.post('/stream/tick', wrap(async (req, res) => res.json(streamAsr.tick(req.body || {}))));
+app.post('/stream/stop', wrap(async (req, res) => res.json(streamAsr.stop(req.body || {}))));
+
+// Bilingual transcript pane: a batch of subtitle lines at once. Not counted as the learner asking
+// for a translation. Cached, since the pane asks again after a panel reload or a rewind.
+const lineCache = new Map();
+app.post('/translate/lines', wrap(async (req, res) => {
+  const b = req.body || {};
+  const from = b.from === 'ru' ? 'ru' : 'en';
+  const to = b.to === 'en' ? 'en' : 'ru';
+  const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 30).map((l) => String(l || '').slice(0, 400));
+  if (!lines.length) throw bad('Нет строк');
+  const key = (l) => `${from}>${to}|${l}`;
+  const out = lines.map((l) => lineCache.get(key(l)) || '');
+  const missing = lines.filter((l, i) => !out[i] && l.trim());
+  let provider = 'cache';
+  let fallback = null;
+  if (missing.length) {
+    const r = await router.translateLines({ lines: missing, from, to });
+    ({ provider, fallback } = r);
+    missing.forEach((l, i) => r.result[i] && lineCache.set(key(l), r.result[i]));
+    lines.forEach((l, i) => (out[i] = out[i] || lineCache.get(key(l)) || ''));
+    while (lineCache.size > 5000) lineCache.delete(lineCache.keys().next().value);
+  }
+  res.json({ lines: out, provider, fallback });
+}));
+
+app.post('/dictionary', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.word) throw bad('Нет слова');
+  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b) });
+  // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+  if (b.save !== false && r.result) vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+  res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+  if (b.save !== false) {
+    try {
+      passive.recordLookup(langPair(b).targetLang, { word: String(b.word), lang: detectLang(String(b.word)) });
+    } catch (e) {
+      log.warn('passive lookup: ' + e.message);
+    }
+  }
+}));
+
+app.get('/vocab', (req, res) => {
+  res.json({ items: vocab.list({ limit: Math.min(200, Number(req.query.limit) || 50), videoId: req.query.videoId || undefined }) });
+});
+
+app.post('/cleanup', wrap(async (req, res) => {
+  const lines = (req.body && req.body.lines) || [];
+  if (!lines.length) return res.json({ lines: [] });
+  const r = await router.cleanup({ lines: lines.slice(0, 40) });
+  res.json({ lines: r.result, provider: r.provider, fallback: r.fallback });
+}));
+
+app.post('/segment', wrap(async (req, res) => {
+  const r = await router.segment({ text: String((req.body && req.body.text) || ''), ...langPair(req.body || {}) });
+  res.json({ segments: r.result, provider: r.provider, fallback: r.fallback });
+}));
+
+app.post('/summarize', wrap(async (req, res) => {
+  const b = req.body || {};
+  const r = await router.summarize({ videoId: b.videoId || 'default', lines: b.lines || [], ...langPair(b) });
+  res.json({ summary: r.result, provider: r.provider, info: router.videoInfo(b.videoId || 'default') });
+}));
+
+app.post('/reset', wrap(async (req, res) => {
+  const videoId = (req.body && req.body.videoId) || 'default';
+  const had = router.reset(videoId);
+  log.info(`reset ${videoId} (had session: ${had})`);
+  res.json({ ok: true, hadSession: had });
+}));
+
+app.post('/autotune', wrap(async (req, res) => {
+  if (autotune.running) return res.status(409).json({ error: 'Автонастройка уже идёт' });
+  const prevModel = whisper.state.model;
+  runAutotune({ force: req.body && req.body.force !== false, profile: req.body && req.body.profile }).then(async () => {
+    await applyTuned(prevModel);
+    await ensureGemma();
+  });
+  res.json({ started: true });
+}));
+
+// Panel answered "yes" to "Gemma is loaded with other parameters — reload?"
+app.post('/lmstudio/apply', wrap(async (req, res) => {
+  await lm.load({ force: true });
+  res.json({ ok: true, lmstudio: router.localStatus() });
+}));
+
+app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload() })));
+
+app.use((req, res) => res.status(404).json({ error: `Нет такого метода: ${req.method} ${req.path}` }));
+
+// ---------- startup ----------
+async function main() {
+  const s = settings.get();
+  log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
+  claude.check();
+  if (claude.state.available) log.info(`Claude CLI: ${claude.state.version}`);
+
+  const server = app.listen(s.server.port, s.server.host, () => log.info(`listening on http://${s.server.host}:${s.server.port}`));
+  server.on('error', (e) => {
+    log.error(e.code === 'EADDRINUSE' ? `Порт ${s.server.port} занят — сервер уже запущен?` : e.message);
+    process.exit(1);
+  });
+
+  tts.start().catch((e) => log.error('TTS: ' + e.message));
+  const quick = await runAutotune({ quick: true });
+  if (quick && quick.needsTuning) {
+    log.info('first start / hardware changed: running full autotune before loading Whisper');
+    await runAutotune({});
+  }
+  whisper.start(settings.get().profile === 'economy' ? s.whisper.degradedModel : undefined);
+  await ensureGemma();
+  resources.start();
+  learning.startBackground();
+  // the server has nothing more to say until the extension connects: make that obvious
+  log.info('========================================================================');
+  log.info('Сервер готов и ждёт расширение. Не закрывайте это окно.');
+  log.info('Дальше: Chrome → значок Subtitle Tutor на панели расширений → откроется боковая панель.');
+  log.info('Расширение ещё не загружено? chrome://extensions → Режим разработчика → Загрузить распакованное → папка extension');
+  log.info('========================================================================');
+}
+
+function shutdown() {
+  log.info('shutting down');
+  whisper.stop();
+  tts.stop();
+  resources.stop();
+  setTimeout(() => process.exit(0), 300);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+main().catch((e) => {
+  log.error(e);
+  process.exit(1);
+});

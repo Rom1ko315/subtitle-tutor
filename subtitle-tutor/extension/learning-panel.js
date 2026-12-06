@@ -1,0 +1,284 @@
+// Side panel part of the learning module: level chip, first-run "let's get to know each other" card,
+// re-check offers, "new for you" words in the subtitle line, video fit chip, practice time, "My progress".
+import { t } from './i18n.js';
+
+const SKILLS = ['listening', 'vocabulary', 'grammar', 'speaking'];
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const label = (x) => {
+  if (x == null) return '—';
+  const b = Math.floor(Math.max(1, Math.min(6, x)) + 1e-9);
+  return LEVELS[b - 1] + (x - b >= 0.5 && b < 6 ? '+' : '');
+};
+const norm = (w) => String(w || '').toLowerCase().replace(/ё/g, 'е').replace(/[’`]/g, "'").replace(/^[^\p{L}']+|[^\p{L}']+$/gu, '');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/**
+ * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server}
+ */
+export function createLearning(ctx) {
+  const $ = (id) => document.getElementById(id);
+  let state = null; // /learning/profile response
+  let firstDismissed = false;
+  let shownOffer = null;
+  const langs = (extra = {}) => ({ targetLang: ctx.targetLang(), nativeLang: ctx.nativeLang(), ...extra });
+  const qs = () => `?targetLang=${ctx.targetLang()}&nativeLang=${ctx.nativeLang()}`;
+  const tested = () => state && state.profile && ['test', 'recheck', 'partial', 'passive'].includes(state.profile.source);
+
+  function openAssessment(kind) {
+    const k = kind || (tested() ? 'recheck' : 'initial');
+    chrome.tabs.create({ url: chrome.runtime.getURL(`assess.html?kind=${k}`) });
+  }
+
+  // ---------------------------------------------------------------- profile, banners
+  async function refresh() {
+    try {
+      state = await ctx.api('/learning/profile' + qs(), undefined, { timeoutMs: 8000 });
+    } catch {
+      return;
+    }
+    const p = state.profile;
+    const chip = $('lvlChip');
+    chip.classList.toggle('hidden', !p);
+    if (p) {
+      chip.querySelector('b').textContent = p.overall;
+      chip.title = SKILLS.map((s) => `${t('as_skill_' + s)}: ${p.skills[s].label}`).join('\n');
+    }
+    renderBanners();
+    if (state.lastChange) {
+      const list = state.lastChange.changes.map((c) => `${t('as_skill_' + c.skill)} ${c.from} → ${c.to}`).join(', ');
+      ctx.addMsg('system', '🎉 ' + t('lv_changed', { list }));
+      ctx.api('/learning/offer', langs({ kind: 'change', action: 'seen' })).catch(() => {});
+    }
+  }
+
+  function renderBanners() {
+    const s = state;
+    ctx.clearBanner('learn');
+    ctx.clearBanner('learnRe');
+    if (!s) return;
+    if (s.test && s.test.inProgress) {
+      ctx.banner('learn', t('lv_resume', { m: s.test.progress.remainingMin }), 'info', [
+        { label: t('as_continue'), fn: () => openAssessment(s.test.kind === 'recheck' ? 'recheck' : 'initial') },
+        { label: '✕', fn: () => ctx.clearBanner('learn') },
+      ]);
+      return;
+    }
+    if (!s.profile) {
+      if (firstDismissed) return;
+      ctx.banner('learn', t('lv_first'), 'info', [
+        { label: t('as_go'), fn: () => openAssessment('initial') },
+        { label: t('as_quick'), fn: quickInline },
+        { label: '✕', fn: () => { firstDismissed = true; ctx.clearBanner('learn'); } },
+      ]);
+      return;
+    }
+    const r = s.recheck || {};
+    const later = (kind, action) => () => {
+      ctx.clearBanner('learnRe');
+      ctx.api('/learning/offer', langs({ kind, action })).catch(() => {});
+      if (state.recheck) state.recheck = {};
+    };
+    if (r.offer) {
+      if (shownOffer !== r.offer.reason) {
+        shownOffer = r.offer.reason;
+        ctx.api('/learning/offer', langs({ kind: 'recheck', action: 'shown' })).catch(() => {});
+      }
+      ctx.banner('learnRe', r.offer.text, 'info', [{ label: t('lv_check'), fn: () => openAssessment('recheck') }, { label: t('lv_later'), fn: later('recheck', 'later') }]);
+    } else if (r.due) {
+      ctx.banner('learnRe', t('lv_due'), 'info', [{ label: t('lv_check'), fn: () => openAssessment('recheck') }, { label: t('lv_later'), fn: later('recheck', 'later') }]);
+    } else if (r.fullTestOffer) {
+      ctx.banner('learnRe', t('lv_full'), 'info', [{ label: t('as_go'), fn: () => openAssessment('initial') }, { label: t('as_later'), fn: later('fullTest', 'offered') }]);
+    }
+  }
+
+  // "Start right away": three statements right in the panel.
+  function quickInline() {
+    const pick = (choice) => async () => {
+      try {
+        await ctx.api('/learning/self', langs({ choice }));
+        ctx.addMsg('system', t('as_self_done'));
+        await refresh();
+      } catch (e) {
+        ctx.addMsg('system', t('error') + e.message);
+      }
+    };
+    ctx.banner('learn', t('as_quick_q'), 'info', [
+      { label: t('as_self_simple'), fn: pick('simple') },
+      { label: t('as_self_subs'), fn: pick('subs') },
+      { label: t('as_self_nosubs'), fn: pick('nosubs') },
+    ]);
+  }
+
+  // ---------------------------------------------------------------- "new for you" words in the subtitle line
+  const markCache = new Map();
+  async function markSubline(box, text) {
+    if (!state || !state.profile || !text || ctx.videoLang() !== ctx.targetLang()) return;
+    let words = markCache.get(text);
+    if (!words) {
+      try {
+        const r = await ctx.api('/learning/mark', langs({ lines: [text], lang: ctx.targetLang() }), { timeoutMs: 4000 });
+        words = r.words[0] || [];
+      } catch {
+        return;
+      }
+      markCache.set(text, words);
+      if (markCache.size > 400) markCache.delete(markCache.keys().next().value);
+    }
+    if (!words.length || box.dataset.text !== text) return;
+    const set = new Set(words);
+    for (const w of box.querySelectorAll('.w')) {
+      if (set.has(norm(w.textContent))) {
+        w.classList.add('new');
+        w.title = t('lv_new_word');
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- video fit
+  const fitDone = new Map(); // videoId -> number of lines the verdict was computed from
+  let fitShownFor = null;
+  async function fitTick() {
+    const ts = ctx.cur();
+    const chip = $('fitChip');
+    const ok = ts && ts.videoId && state && state.profile && ctx.videoLang() === ctx.targetLang();
+    if (!ok || fitShownFor !== ts.videoId) chip.classList.add('hidden');
+    const tr = ok && ctx.activeTranscript();
+    if (!tr) return;
+    const n = tr.lines.length;
+    const prev = fitDone.get(ts.videoId);
+    // recompute while the transcript grows (live recognition), then leave it
+    if (n < 25 || (prev && n < prev * 1.5)) return;
+    fitDone.set(ts.videoId, n);
+    try {
+      const lines = tr.lines.slice(0, 2000).map((l) => ({ start: l.start, end: l.end, text: l.text }));
+      const { fit } = await ctx.api('/learning/fit', langs({ lang: ctx.targetLang(), lines }), { timeoutMs: 8000 });
+      if (!fit || (ctx.cur() || {}).videoId !== ts.videoId) return;
+      const icon = { easy: '🟢', good: '🎯', challenging: '🟠', hard: '🔴' }[fit.verdict];
+      chip.innerHTML = `${icon} <b>${esc(t('fit_' + fit.verdict))}</b>`;
+      chip.title = `${fit.text}\n${fit.newWordShare}% · ${fit.wpm ? fit.wpm + ' wpm · ' : ''}${fit.textLevel}`;
+      chip.classList.remove('hidden');
+      fitShownFor = ts.videoId;
+    } catch {}
+  }
+
+  // ---------------------------------------------------------------- practice time
+  function practiceTick() {
+    const ts = ctx.cur();
+    const n = ctx.now();
+    if (!ts || !ts.videoId || !n || n.paused) return;
+    const tr = ctx.activeTranscript();
+    ctx.api('/learning/practice', langs({ seconds: 60, lang: ctx.videoLang(), subs: !!tr && tr.source !== 'asr' }), { timeoutMs: 5000 }).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- "My progress"
+  function chart(history) {
+    const pts = history.filter((h) => SKILLS.some((s) => h[s] != null));
+    if (!pts.length) return '';
+    const W = 340, H = 170, L = 30, R = 10, T = 10, B = 22;
+    const t0 = pts[0].at, t1 = pts[pts.length - 1].at;
+    const x = (at) => (t1 === t0 ? L + (W - L - R) / 2 : L + ((at - t0) / (t1 - t0)) * (W - L - R));
+    const y = (v) => T + (1 - (v - 1) / 5) * (H - T - B);
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="pchart" role="img" aria-label="${esc(t('pr_chart'))}">`;
+    LEVELS.forEach((n, i) => {
+      const yy = y(i + 1);
+      svg += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 6}" y="${yy + 3.5}" class="axis" text-anchor="end">${n}</text>`;
+    });
+    const d = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    svg += `<text x="${L}" y="${H - 6}" class="axis">${d(t0)}</text>`;
+    if (t1 !== t0) svg += `<text x="${W - R}" y="${H - 6}" class="axis" text-anchor="end">${d(t1)}</text>`;
+    SKILLS.forEach((s, i) => {
+      const ps = pts.filter((h) => h[s] != null);
+      if (!ps.length) return;
+      const path = ps.map((h, j) => `${j ? 'L' : 'M'}${x(h.at).toFixed(1)},${y(h[s]).toFixed(1)}`).join('');
+      svg += `<path d="${path}" class="ln s${i + 1}"/>`;
+      for (const h of ps) svg += `<circle cx="${x(h.at).toFixed(1)}" cy="${y(h[s]).toFixed(1)}" r="4" class="pt s${i + 1}"><title>${esc(t('as_skill_' + s))}: ${label(h[s])} · ${d(h.at)}</title></circle>`;
+    });
+    return svg + '</svg>';
+  }
+
+  async function openProgress() {
+    const box = $('progress');
+    box.classList.remove('hidden');
+    box.innerHTML = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div>…</div>`;
+    $('prClose').onclick = () => box.classList.add('hidden');
+    let g;
+    try {
+      g = await ctx.api('/learning/progress' + qs(), undefined, { timeoutMs: 8000 });
+    } catch (e) {
+      box.lastElementChild.textContent = t('error') + e.message;
+      return;
+    }
+    const p = g.profile;
+    const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
+    const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
+    let html = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div>`;
+    html += '<div class="tiles">' +
+      `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` +
+      `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
+      `<div class="tile"><span>${esc(t('pr_hours'))}</span><b>${g.practice.hours}</b><i>${g.practice.last7} ${esc(t('pr_week'))}</i></div></div>`;
+    if (!p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
+    if (g.history.length) {
+      html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
+        SKILLS.map((s, i) => `<span><i class="sw s${i + 1}"></i>${esc(t('as_skill_' + s))} <b>${esc(last[s] || '')}</b></span>`).join('') + '</div>' + chart(g.history);
+      html += `<details><summary>${esc(t('pr_history'))}</summary><table class="ptable"><tr><th>${esc(t('pr_date'))}</th><th></th><th>Σ</th>` +
+        SKILLS.map((s) => `<th title="${esc(t('as_skill_' + s))}">${esc(t('as_skill_' + s).slice(0, 4))}</th>`).join('') + '</tr>' +
+        g.history.slice().reverse().map((h) => `<tr><td>${new Date(h.at).toLocaleDateString()}</td><td>${esc(kindName(h.kind))}</td><td>${label(h.overall)}</td>${SKILLS.map((s) => `<td>${label(h[s])}</td>`).join('')}</tr>`).join('') +
+        '</table></details>';
+    }
+    html += `<h3>${esc(t('pr_resolved'))}</h3>` + (g.resolvedMistakes.length
+      ? '<ul class="plist">' + g.resolvedMistakes.map((m) => `<li><b>${esc(m.category)}</b>: <s>${esc(m.example.wrong)}</s> → ${esc(m.example.right)}</li>`).join('') + '</ul>'
+      : `<p class="hint">${esc(t('pr_none_resolved'))}</p>`);
+    if (g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
+    if (g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
+    html += `<div class="pbtns"><button id="prExport" class="wide">${esc(t('pr_export'))}</button>` +
+      (p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
+      `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button></div>`;
+    box.innerHTML = html;
+    $('prClose').onclick = () => box.classList.add('hidden');
+    $('prExport').onclick = exportMd;
+    if ($('prReassess')) $('prReassess').onclick = () => openAssessment(tested() ? 'recheck' : 'initial');
+    $('prFull').onclick = () => openAssessment('initial');
+  }
+
+  async function exportMd() {
+    try {
+      const r = await fetch(ctx.server() + '/learning/export.md' + qs());
+      const text = await r.text();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+      a.download = `subtitle-tutor-progress-${ctx.targetLang()}-${new Date().toISOString().slice(0, 10)}.md`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => (URL.revokeObjectURL(a.href), a.remove()), 1000);
+    } catch (e) {
+      ctx.addMsg('system', t('error') + e.message);
+    }
+  }
+
+  function onMessage(msg) {
+    if (msg.type !== 'learning:updated') return false;
+    refresh();
+    if (msg.openProgress) openProgress();
+    return true;
+  }
+
+  function start() {
+    $('lvlChip').onclick = openProgress;
+    $('btnProgress').onclick = openProgress;
+    refresh();
+    setInterval(refresh, 5 * 60 * 1000);
+    setInterval(practiceTick, 60 * 1000);
+    setInterval(fitTick, 10 * 1000);
+  }
+
+  // the language pair changed: everything refers to the other profile now
+  function reset() {
+    fitDone.clear();
+    markCache.clear();
+    fitShownFor = null;
+    shownOffer = null;
+    refresh();
+  }
+
+  return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset };
+}

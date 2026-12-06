@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Tutor</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">ST</span> Subtitle Tutor</div>
+    <div class="top-actions">
+      <span id="srvDot" class="dot" title="server"></span>
+      <button id="btnOpenFile" class="icon" data-i18n-title="btn_open_file">📂</button>
+      <button id="btnRecent" class="icon" data-i18n-title="recent_files">🕘</button>
+      <button id="btnQuiz" class="icon" data-i18n-title="btn_quiz">🧠</button>
+      <button id="btnProgress" class="icon" data-i18n-title="btn_progress">📈</button>
+      <button id="btnReset" class="icon" data-i18n-title="btn_reset">↺</button>
+      <button id="btnSettings" class="icon" data-i18n-title="btn_settings">⚙</button>
+    </div>
+  </header>
+
+  <section class="status">
+    <div class="row">
+      <span id="activity" class="activity idle"><i></i><b id="activityText" data-i18n="status_idle"></b></span>
+      <span class="chip"><span data-i18n="video_lang"></span>: <b id="videoLang">—</b></span>
+      <span class="chip"><span data-i18n="answered_by"></span>: <b id="provider">—</b></span>
+      <button id="hushChip" class="chip hush hidden" data-i18n="hush_on" data-i18n-title="hush_resume"></button>
+    </div>
+    <div class="row small">
+      <span class="chip"><span data-i18n="source"></span>: <b id="source">—</b></span>
+      <button id="btnAsr" class="link" data-i18n="asr_start"></button>
+      <button id="lvlChip" class="chip lvl hidden"><span data-i18n="lv_chip"></span>: <b>—</b></button>
+      <span id="fitChip" class="chip fit hidden"></span>
+    </div>
+    <div class="row small hidden" id="asrRow">
+      <span id="asrStatus" class="asr-status"><i></i><b id="asrStatusText"></b></span>
+    </div>
+    <div class="row small" id="resRow">
+      <span class="meter" title=""><span data-i18n="vram"></span> <b id="vramText">—</b><span class="bar"><span id="vramBar"></span></span></span>
+      <span class="meter"><span data-i18n="ram"></span> <b id="ramText">—</b><span class="bar"><span id="ramBar"></span></span></span>
+      <span id="gemmaChip" class="chip mini">Gemma</span>
+      <span id="claudeChip" class="chip mini">Claude</span>
+    </div>
+  </section>
+
+  <div id="banners"></div>
+
+  <section class="subpane" id="subpane">
+    <div class="subhist" id="subline"></div>
+    <button id="subJump" class="subjump hidden" data-i18n="pane_live"></button>
+    <button id="subTrans" class="subtrans" data-i18n-title="pane_trans"></button>
+  </section>
+  <div id="splitter" class="splitter" data-i18n-title="pane_resize"></div>
+
+  <main id="chat" class="chat" aria-live="polite"></main>
+
+  <section class="controls">
+    <button id="btnPlay" data-i18n-title="btn_play">⏯</button>
+    <button id="btnBack" data-i18n-title="btn_back">−5</button>
+    <button id="btnFwd" data-i18n-title="btn_fwd">+5</button>
+    <button id="btnReplay" data-i18n-title="btn_replay">🔁</button>
+    <button id="btnExplain" data-i18n-title="btn_explain">💡</button>
+    <button id="btnTranslate" data-i18n-title="btn_translate">🌐</button>
+    <button id="btnHush" data-i18n-title="btn_hush">🔔</button>
+  </section>
+
+  <footer class="input">
+    <textarea id="text" rows="1" data-i18n-placeholder="placeholder"></textarea>
+    <button id="btnMic" class="mic" data-i18n-title="btn_mic">🎤</button>
+    <button id="btnSend" class="send" data-i18n-title="btn_send">➤</button>
+  </footer>
+
+  <aside id="settings" class="settings hidden">
+    <div class="settings-head">
+      <h2 data-i18n="settings"></h2>
+      <button id="btnCloseSettings" class="icon">✕</button>
+    </div>
+    <label><span data-i18n="s_pair"></span>
+      <select id="sPair"><option value="ru-en" data-i18n="pair_ru_en"></option><option value="en-ru" data-i18n="pair_en_ru"></option></select>
+    </label>
+    <label><span data-i18n="s_ui"></span>
+      <select id="sUi"><option value="ru">Русский</option><option value="en">English</option></select>
+    </label>
+    <label><span data-i18n="s_voice_ru"></span><select id="sVoiceRu"></select></label>
+    <label><span data-i18n="s_voice_en"></span><select id="sVoiceEn"></select></label>
+    <label><span data-i18n="s_rate"></span> <b id="sRateVal"></b>
+      <input id="sRate" type="range" min="-50" max="50" step="5">
+    </label>
+    <label><span data-i18n="s_questions"></span>
+      <input id="sQuestions" type="number" min="1" max="60" step="1">
+    </label>
+    <label class="check"><input id="sAskPause" type="checkbox"> <span data-i18n="s_ask_pause"></span></label>
+    <label class="check"><input id="sAskLong" type="checkbox"> <span data-i18n="s_ask_long"></span></label>
+    <label><span data-i18n="s_mic_mode"></span>
+      <select id="sMicMode"><option value="ptt" data-i18n="mic_ptt"></option><option value="handsfree" data-i18n="mic_hands"></option></select>
+    </label>
+    <label><span data-i18n="s_user_speech"></span>
+      <select id="sUserSpeech"><option value="pause" data-i18n="us_pause"></option><option value="duck" data-i18n="us_duck"></option></select>
+    </label>
+    <label class="check"><input id="sAutoResume" type="checkbox"> <span data-i18n="s_auto_resume"></span></label>
+    <label class="check"><input id="sAutoAsr" type="checkbox"> <span data-i18n="s_auto_asr"></span></label>
+
+    <h3 data-i18n="s_profile"></h3>
+    <div class="seg" id="sProfile">
+      <button data-v="balance" data-i18n="p_balance"></button>
+      <button data-v="quality" data-i18n="p_quality"></button>
+      <button data-v="economy" data-i18n="p_economy"></button>
+    </div>
+    <div id="tunedInfo" class="tuned"></div>
+    <button id="btnRecalc" class="wide" data-i18n="s_recalc"></button>
+
+    <h3 data-i18n="s_routing"></h3>
+    <label class="check"><input id="sAllLocal" type="checkbox"> <span data-i18n="s_all_local"></span></label>
+    <div id="routing" class="routing"></div>
+
+    <label><span data-i18n="s_server"></span><input id="sServer" type="text"></label>
+    <p class="hint" data-i18n="shortcuts"></p>
+  </aside>
+
+  <aside id="progress" class="settings progress hidden"></aside>
+
+  <div id="dict" class="dict hidden"></div>
+  <div id="recent" class="recent hidden"></div>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

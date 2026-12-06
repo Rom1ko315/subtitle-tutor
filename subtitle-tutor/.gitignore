@@ -1,0 +1,11 @@
+server/node_modules/
+server/.venv/
+server/logs/
+server/tmp/
+server/data/
+server/models/
+server/test/audio/
+server/tuned.json
+server/settings.json
+__pycache__/
+server/test/media/

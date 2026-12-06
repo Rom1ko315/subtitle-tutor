@@ -1,0 +1,24 @@
+# Тяжёлое и генерируемое (основные правила проекта — в subtitle-tutor/.gitignore)
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+
+# Локальные настройки и секреты
+.claude/settings.local.json
+.env
+.env.*
+*.key
+*.pem
+
+# Временные файлы агентов (Codex и т.п.)
+.codex-out/
+
+# Мусор ОС и редакторов
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

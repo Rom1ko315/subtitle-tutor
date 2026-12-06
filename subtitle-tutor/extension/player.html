@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Tutor — видеофайл</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="player.css">
+</head>
+<body>
+  <!-- Start screen: choose a file -->
+  <section id="start" class="start">
+    <div class="drop" id="drop">
+      <div class="logo">ST</div>
+      <h1 data-i18n="pl_title"></h1>
+      <p data-i18n="pl_drop"></p>
+      <div class="start-actions">
+        <button id="btnPick" class="primary" data-i18n="pl_pick"></button>
+        <label class="link"><input id="fileInput" type="file" accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,video/*" hidden><span data-i18n="pl_pick_browser"></span></label>
+      </div>
+      <p class="hint" data-i18n="pl_formats"></p>
+      <div id="startMsg" class="msg"></div>
+    </div>
+    <div class="recent">
+      <h2 data-i18n="pl_recent"></h2>
+      <ul id="recentList"></ul>
+    </div>
+  </section>
+
+  <!-- Player -->
+  <section id="stage" class="stage hidden">
+    <div id="videoBox" class="video-box">
+      <video id="video" playsinline preload="auto"></video>
+      <div id="subs" class="subs"></div>
+      <div id="spinner" class="spinner hidden"></div>
+      <div id="resume" class="resume hidden">
+        <span id="resumeText"></span>
+        <button id="btnResume" class="primary" data-i18n="pl_resume_yes"></button>
+        <button id="btnRestart" data-i18n="pl_resume_no"></button>
+      </div>
+      <div id="dropHint" class="drop-hint hidden" data-i18n="pl_drop_subs"></div>
+    </div>
+    <div class="bar">
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+      <div class="row">
+        <button id="btnPlay" class="icon" title="Space">▶</button>
+        <button id="btnBack" class="icon" title="←">−5</button>
+        <button id="btnFwd" class="icon" title="→">+5</button>
+        <span id="time" class="time">0:00 / 0:00</span>
+        <input id="vol" type="range" min="0" max="1" step="0.05" value="1" title="Volume">
+        <span class="spacer"></span>
+        <label class="sel"><span data-i18n="pl_audio"></span><select id="audioSel"></select></label>
+        <label class="sel"><span data-i18n="pl_subs"></span><select id="subSel"></select></label>
+        <select id="rateSel" title="Speed">
+          <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select>
+        <button id="btnPanel" class="icon" data-i18n-title="pl_panel">💬</button>
+        <button id="btnFull" class="icon" title="F">⛶</button>
+      </div>
+      <div class="row info">
+        <span id="fileName" class="name"></span>
+        <span id="modeInfo" class="chip"></span>
+        <span id="trInfo" class="chip hidden"></span>
+        <span id="playerMsg" class="warn"></span>
+      </div>
+    </div>
+    <input id="subInput" type="file" accept=".srt,.vtt,.ass,.ssa" hidden>
+  </section>
+
+  <script type="module" src="player.js"></script>
+</body>
+</html>
