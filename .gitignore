@@ -23,3 +23,5 @@ desktop.ini
 .vscode/
 .idea/
 .superpowers/
+test-results/
+playwright-report/

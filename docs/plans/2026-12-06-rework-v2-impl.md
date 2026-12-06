@@ -48,6 +48,23 @@ Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tut
 - Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
   `node_modules`, `models`, logs. Never push.
 - Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+- **MV3 service worker lifetime** (audit 2026-12-06): `background.js` sleeps after ~30 s idle and
+  loses globals. Durable state goes to `chrome.storage.session` / `.local`; periodic work uses
+  `chrome.alarms` (min period 30 s), never long `setInterval`/`setTimeout` in the worker. Streams
+  from content scripts (MSE fragments, time reports) use a long-lived `chrome.runtime.connect` port.
+- **Extension e2e tests** (Playwright, installed in `subtitle-tutor/e2e/`, owner-approved): run with
+  `cd subtitle-tutor/e2e; npx playwright test`. They load the unpacked extension into Playwright's
+  bundled Chromium (`chromium.launchPersistentContext('', {channel:'chromium', args:[
+  '--disable-extensions-except=<ext>', '--load-extension=<ext>']})`) and use LOCAL test pages only
+  (never live YouTube). Bundled Chromium has no AAC/H.264: test media is WebM/Opus. If the Codex
+  sandbox cannot launch Chromium, write the tests anyway and say so — the controller runs them.
+
+## Waves (owner decision after the Gemini audit, 2026-12-06)
+
+- Wave A = Tasks 1–5 (steps 0–3), Wave B = Tasks E1, 6, 7 (steps 4–5). Execute now, in this order:
+  1, 2, 3, 4, 5, E1, 6, 7.
+- **STOP after Task 7** for the owner's live check (YouTube, Alt+Right, 1.25×, GPU clocks) and the
+  manual review pilot. Tasks 8–12 (Wave C) are NOT executed in this run.
 
 ---
 
@@ -194,6 +211,13 @@ Spec: rework plan step 2 + owner decision 4.
    text model only; the tutor model loads with LM Studio defaults. `GET /status` reports both keys
    and which is loaded.
 5. `router.chat()` local branch (`gemmaConversation`) uses role `tutor`.
+5a. Insurance switch `config.tutorProvider: "lmstudio" | "claude"` (default `"lmstudio"`): chat and
+   review go to Claude only when it is `"claude"` AND `claudeEnabled` is true. Text tasks never.
+5b. Gemma 4 thinking (audit): keep `reasoning_effort:'none'`; additionally ignore
+   `reasoning_content` in the response and strip leaked reasoning blocks from `content`
+   (`<|channel>thought ... <channel|>`, `<think>...</think>`, a leading `thought\n` paragraph) in a
+   pure exported function `stripReasoning(text)` with unit tests. Load the tutor model with context
+   8192 (`lms load <key> -c 8192`).
 6. Verify stream lines stay `clean` and are never sent to cleanup (read `stream-asr.js` /
    `sidepanel.js` cleanup path; add a unit test if the filter is a pure function, otherwise state
    where it is in the report).
@@ -247,9 +271,10 @@ Extension:
   channel/lang; elsewhere `site = location.hostname`, channel = hostname, lang = `<html lang>`
   2-letter or `'unknown'`.
 - `background.js`: on `cs:watch` check the sender tab is not muted (`tab.mutedInfo.muted`) → if
-  muted drop; batch items and `POST /journal/watch` at most every 60 s (and on
-  `chrome.runtime.onSuspend`); keep unsent items in `chrome.storage.session` so a service-worker
-  restart doesn't lose them.
+  muted drop; append items to a queue in `chrome.storage.session` immediately (the worker may die
+  any moment) and flush with `POST /journal/watch` from a `chrome.alarms` alarm every 1 min (add the
+  `alarms` permission) and opportunistically when the queue has ≥10 items; on failure keep the
+  queue. content.js also flushes on `pause`, `visibilitychange` (hidden) and `pagehide`.
 - Panel: a single line at the top of «Мой прогресс» and in the panel footer:
   «Английский: N ч всего · M ч за неделю · доля K%» from `/journal/summary` (refresh every 5 min).
 - Node tests `server/test/watch-lib.test.js` for `extension/lib/watch.js` (pause, mute, volume 0,
@@ -257,6 +282,37 @@ Extension:
 
 Acceptance: unit tests pass; manual check left for the owner (video of known length → minute
 accuracy; 5-min pause → no time; music channel → not counted).
+
+### Task E1: Playwright harness for the extension
+
+Owner-approved tooling (audit 2026-12-06). Prepares e2e checks for Tasks 5–7.
+
+- `subtitle-tutor/e2e/` already has `package.json` with `@playwright/test` (do not add other deps).
+  Add `playwright.config.js` (workers 1, timeout 60 s, testDir `tests`), `tests/helpers.js`:
+  `launchWithExtension()` → `{context, sw, extId}` (persistent context in a temp user-data dir,
+  `channel:'chromium'`, headless), and a tiny static HTTP server (node `http`) serving
+  `e2e/pages/` on a free port for the test.
+- `e2e/pages/video.html`: a page with a `<video>` playing a local WebM/Opus file
+  `e2e/pages/media/en-short.webm` (generate it from `server/test/fixtures/en-short.wav` with
+  ffmpeg in a script `e2e/pages/media/make.js`; commit the small webm) through MediaSource (so
+  `mse_tap.js` sees fragments), plus a query flag `?plain=1` for a plain `src=` video.
+- `e2e/tests/fake-server.js`: a fake Subtitle Tutor server on 127.0.0.1 (node `http`) that records
+  every request (method, path, JSON body) and answers `/health`, `/journal/watch`, `/marks`,
+  `/stream/*`, `/translate/lines` with canned JSON. The extension must be pointed at it: add a
+  `chrome.storage.local` key `serverUrl` (default `http://127.0.0.1:8765`) read by background.js
+  and the panel for the server base URL; tests set it via `sw.evaluate`.
+  Make the manifest host permission cover any 127.0.0.1 port (`http://127.0.0.1/*`) and
+  `http://localhost/*`.
+- One smoke test `tests/smoke.spec.js`: extension service worker starts; the id equals
+  `kpamggeaafblehkjokfphbglobgbgbgm`; video.html plays (currentTime advances).
+- `tests/watch.spec.js` (covers Task 5 in a real browser): play video.html ~8 s, force a flush
+  (expose `globalThis.__stFlushWatch()` in background.js for tests and call it via `sw.evaluate`) →
+  fake server got `POST /journal/watch` with seconds within ±2 s of real playing time; pause 5 s
+  → flushed seconds don't grow; `video.muted = true` while playing → not counted.
+- Document `cd subtitle-tutor/e2e; npx playwright test` in `subtitle-tutor/CLAUDE.md` «Команды».
+
+Acceptance: `npx playwright test` passes (or, if the sandbox cannot start Chromium, the report says
+so explicitly and the controller runs it).
 
 ### Task 6: Subtitles over the video, recognition without the panel (step 4)
 
@@ -284,6 +340,14 @@ fragments and renders the overlay; the side panel becomes a consumer.
   when the user toggled subs on; (3) nothing. Recognition is OFF by default. The on/off choice is
   remembered per channel (`chrome.storage.local subsByChannel[channelKey] = true|false`, channelKey
   = YouTube channelId or hostname) and auto-applied on the next video of that channel.
+- Transport: content.js ↔ background over a long-lived port `chrome.runtime.connect({name:'asr'})`
+  (fragments, `cs:time`, `asr:lines`); background keeps per-tab ASR state in
+  `chrome.storage.session` so a worker restart resumes (re-push init segment on reconnect).
+- Overlay lives in a closed-mode **Shadow DOM** host (styles isolated from YouTube), synced strictly
+  by `video.currentTime`; on `seeking` the displayed line is cleared and re-selected.
+- e2e (`e2e/tests/overlay.spec.js`, fake server returns canned `asr:lines`): Alt+C on video.html →
+  `/stream/push` calls arrive; overlay shows the canned line at the right time; at rate 1.25 and
+  after a seek back the shown line matches `currentTime`.
 - Overlay rendering in content.js (frame with the main video): a positioned div over the video
   (handles fullscreen: attach to `document.fullscreenElement` when it contains the video; resize
   with ResizeObserver), bottom-centred, max 2 lines, readable (white text, dark translucent
@@ -322,6 +386,13 @@ Spec: rework plan step 5 + owner decision 3.
   If ASR text lags (tab-capture source), use t − `config` lag (store `source` so the review knows).
   If no text at all → mark still saved with empty text (`source:'none'`).
 - Confirmation: a dot in the video corner for 1 s (no sound, no pause). Video is never paused.
+- Alt+Right conflict (audit): on Windows Chrome's own Alt+Right = «history forward» may win over the
+  extension command. Add an in-page keydown fallback in content.js: `Alt+Right` and `Alt+M` →
+  `preventDefault()` + `stopPropagation()` + make a mark (skip in inputs/contenteditable; dedupe
+  with the command within 300 ms). The owner verifies in real Chrome which path fires.
+- e2e (`e2e/tests/marks.spec.js`): on video.html with canned lines, press Alt+M at a known time →
+  fake server receives `POST /marks` with the expected text/prev/next; the 1 s dot appears; the
+  video keeps playing; the page did not navigate.
 - Server: table `marks(id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
   prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT, title TEXT,
   url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER)`;
@@ -335,6 +406,8 @@ Spec: rework plan step 5 + owner decision 3.
 
 Acceptance: tests pass; manifest has exactly 4 suggested keys (Alt+S, Alt+Left, Alt+Right=mark,
 Alt+R).
+
+## Wave C — NOT executed in this run (owner gate: live check + manual review pilot first)
 
 ### Task 8: Pool of noticed items (step 7)
 
