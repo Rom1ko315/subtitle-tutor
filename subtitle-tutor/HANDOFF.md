@@ -1,3 +1,16 @@
+## Текущая цель (v2)
+
+Subtitle Tutor v2 — личный инструмент для изучения английского методом понятного инпута (comprehensible input). Он помогает смотреть и читать то, что уже интересно, показывает субтитры, автоматически ведёт журнал времени и принимает метки для короткого разбора по запросу.
+См. [план доработки](../subtitle-tutor-rework-plan.md) и [план реализации](../docs/plans/2026-12-06-rework-v2-impl.md).
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat` (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## История (v1, до 2026-12)
+
 # HANDOFF — Subtitle Tutor (локальная версия)
 
 Обновлено: 2026-10-26. Рамки: только расширение Chrome и локальный сервер на этой машине.

@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Subtitle Tutor",
   "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqagVaKzp0ybVcQN/sSw3tKzkkTcmQ8HFofXFvJvv80/CEb6jwjXh5iEq5iAlmkRmWp7l3SXyMcjDeEfQMogn9C4+crmgWRV1lzGellEDX2fI2+aoDwZ9Tb0+eU8gWWC0Q7PPv08VVn+mTVmEWOz2xPsutzf62xmTFiP2oepiPoR3C6TzfsvIOyi3mIUt2zSj/6m5MrHlJRqFsqfrlk/wzqmuO0AUaxLRcghXVABztp4sZvcu8QwfFTYlEO3lbQmPXtuF4V7eyQNnspRVX506PebBkURqv6iwg+kMdb2Z1CCzgMTj1x+lXxpLQBXRSkdsXBvRaKM33hSHGHpNedWllwIDAQAB",
   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus"],

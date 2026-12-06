@@ -36,7 +36,7 @@ Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tut
   `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
   exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
 - **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
-  `cd subtitle-tutor/server; node --test test/` (script `npm test`). Tests use a temp dir via env
+  `cd subtitle-tutor/server; npm test` (= `node --test "test/*.test.js"`). Tests use a temp dir via env
   `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
   or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
   with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
@@ -120,7 +120,7 @@ Spec: rework plan step 0 («минимальный тест сервера за�
      then call `POST /stream/tick` with `t` advancing from 0 every 1 s until lines arrive
      (timeout 60 s); assert ≥1 line, line times within [0, duration+1], text overlaps fixture
      words ≥50%; then `POST /stream/stop` → ok.
-   - `npm run test:integration` = `node --test test/integration/`.
+   - `npm run test:integration` = `node --test "test/integration/*.test.js"` (already in package.json).
 5. Report the measured Whisper time for `/transcribe` and time-to-first stream line.
 
 Acceptance: `npm test` (unit) passes and doesn't start Whisper; `npm run test:integration` passes

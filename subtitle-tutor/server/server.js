@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const settings = require('./settings');
+const { isAllowedOrigin } = require('./cors');
 const whisper = require('./whisper');
 const tts = require('./tts');
 const claude = require('./claude');
@@ -32,13 +33,11 @@ const app = express();
 // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
 app.use((req, res, next) => {
   const origin = req.headers.origin;
+  if (!isAllowedOrigin(origin, settings.get())) {
+    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+    return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+  }
   if (origin) {
-    const ids = settings.get().server.allowedExtensionIds || [];
-    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
-    if (!m || (ids.length && !ids.includes(m[1]))) {
-      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
-      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
-    }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
