@@ -35,6 +35,7 @@ ID расширения: kpamggeaafblehkjokfphbglobgbgbgm
 - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
 - Сервер: `start.bat` (или `cd server; node server.js`)
 - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
+- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
 - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
 - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
 

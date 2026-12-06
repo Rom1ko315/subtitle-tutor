@@ -25,6 +25,7 @@ let captureTabId = null;
 // ---------------- watch journal ----------------
 const WATCH_QUEUE = 'journalWatchQueue';
 const WATCH_ALARM = 'journalWatchFlush';
+const DEFAULT_SERVER = 'http://127.0.0.1:8765';
 const muteKey = (tabId) => 'journalWatchMute:' + tabId;
 const { prorateWatchSeconds } = globalThis.ST_Watch;
 let watchStorage = Promise.resolve();
@@ -67,7 +68,9 @@ async function postWatchBatches() {
   while (true) {
     const batch = await withWatchQueue((items) => items.slice(0, 100));
     if (!batch.length) return;
-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
+    const { settings } = await chrome.storage.local.get('settings');
+    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+    const response = await fetch(server + '/journal/watch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items: batch }),
@@ -83,6 +86,7 @@ function flushWatchQueue() {
   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
   return watchFlush;
 }
+globalThis.__stFlushWatch = flushWatchQueue;
 
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === WATCH_ALARM) void flushWatchQueue();

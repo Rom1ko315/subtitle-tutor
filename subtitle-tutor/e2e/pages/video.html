@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Subtitle Tutor test video</title>
+</head>
+<body>
+  <video width="640" height="360" controls></video>
+  <script>
+    const video = document.querySelector('video');
+    const file = 'media/en-short.webm';
+
+    async function setSource() {
+      if (new URLSearchParams(location.search).get('plain') === '1') {
+        video.src = file;
+        return;
+      }
+
+      const response = await fetch(file);
+      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
+      const data = await response.arrayBuffer();
+      const source = new MediaSource();
+      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
+      video.src = URL.createObjectURL(source);
+      await opened;
+      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+      await new Promise((resolve, reject) => {
+        buffer.addEventListener('updateend', resolve, { once: true });
+        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
+        buffer.appendBuffer(data);
+      });
+      source.endOfStream();
+    }
+
+    window.videoReady = setSource();
+  </script>
+</body>
+</html>
