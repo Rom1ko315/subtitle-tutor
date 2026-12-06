@@ -6,7 +6,7 @@ const path = require('path');
 const settings = require('./settings');
 const log = require('./log').logger('lmstudio');
 
-const LOAD_RECORD = path.join(__dirname, 'data', 'lmstudio-load.json');
+const LOAD_RECORD = path.join(require('./paths').dataDir(), 'lmstudio-load.json');
 
 const state = {
   reachable: null,      // API answers

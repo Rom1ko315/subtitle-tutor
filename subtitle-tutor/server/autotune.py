@@ -21,7 +21,6 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TUNED = os.path.join(HERE, "tuned.json")
 sys.stdout.reconfigure(encoding="utf-8")
 
 GIB = 1024 ** 3
@@ -60,14 +59,14 @@ def deep_merge(a, b):
     return out
 
 
-def load_config():
+def load_config(settings_file):
     def read(p):
         try:
             with open(p, encoding="utf-8-sig") as f:
                 return json.load(f)
         except Exception:
             return {}
-    return deep_merge(read(os.path.join(HERE, "config.json")), read(os.path.join(HERE, "settings.json")))
+    return deep_merge(read(os.path.join(HERE, "config.json")), read(settings_file))
 
 
 # ---------------------------------------------------------------- measurements
@@ -105,8 +104,9 @@ def cpu_info():
 
 # ---------------------------------------------------------------- LM Studio
 class LMStudio:
-    def __init__(self, cfg):
+    def __init__(self, cfg, data_dir):
         self.cfg = cfg
+        self.load_record = os.path.join(data_dir, "lmstudio-load.json")
         self.base = cfg.get("baseUrl", "http://localhost:1234/v1").rstrip("/")
         self.root = re.sub(r"/v1$", "", self.base)
         lms = cfg.get("lmsPath") or os.path.join(os.path.expanduser("~"), ".lmstudio", "bin",
@@ -161,7 +161,7 @@ class LMStudio:
             args += ["--ttl", str(int(ttl))]
         t0 = time.time()
         self.run(args, timeout=600)
-        with open(os.path.join(HERE, "data", "lmstudio-load.json"), "w", encoding="utf-8") as f:
+        with open(self.load_record, "w", encoding="utf-8") as f:
             json.dump({"key": key, "gpu": round(gpu, 3), "context": ctx,
                        "loadedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}, f)
         return time.time() - t0
@@ -291,7 +291,7 @@ def tune(args, cfg):
     compute_type = wcfg.get("computeType", "int8_float16")
     ttl = int(lcfg.get("idleUnloadMinutes", 15) * 60)
 
-    lm = LMStudio(lcfg)
+    lm = LMStudio(lcfg, args.data_dir)
     gpu0, ram0 = gpu_mem(), ram_mem()
     log(f"Железо: GPU {gpu0['name'] if gpu0 else 'нет NVIDIA'}"
         + (f", видеопамять {gpu0['free']:.1f} свободно / {gpu0['total']:.1f} ГБ" if gpu0 else "")
@@ -440,18 +440,18 @@ def finish(result, args, whisper_model, compute_type, threads, lm):
         "ramFreeGb": round(r["free"] - (0.0 if args.whisper_resident else WHISPER_RAM), 2),
         "note": "с учётом Whisper, который загрузит сервер" if not args.whisper_resident else "Whisper уже загружен сервером",
     }
-    for path in (TUNED, profile_cache(result["profile"])):
+    for path in (args.tuned_file, profile_cache(args.data_dir, result["profile"])):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
-    report(result)
+    report(result, args.tuned_file)
     return result
 
 
-def profile_cache(profile):
-    return os.path.join(HERE, "data", f"tuned-{profile}.json")
+def profile_cache(data_dir, profile):
+    return os.path.join(data_dir, f"tuned-{profile}.json")
 
 
-def report(t):
+def report(t, tuned_file):
     g = t.get("gemma", {})
     w = t.get("whisper", {})
     a = t.get("after", {})
@@ -469,12 +469,12 @@ def report(t):
     log(f"Свободно: видеопамять {a.get('vramFreeGb')} ГБ, ОЗУ {a.get('ramFreeGb')} ГБ ({a.get('note')})")
     for w in t.get("warnings", []):
         log(f"ВНИМАНИЕ: {w}")
-    log(f"Сохранено в {TUNED}")
+    log(f"Сохранено в {tuned_file}")
 
 
-def valid_existing(cfg, profile):
+def valid_existing(args, cfg, profile):
     t = None
-    for path in (TUNED, profile_cache(profile)):   # tuned.json or the cached result of that profile
+    for path in (args.tuned_file, profile_cache(args.data_dir, profile)):
         try:
             with open(path, encoding="utf-8") as f:
                 cand = json.load(f)
@@ -493,7 +493,7 @@ def valid_existing(cfg, profile):
         return None
     if (t.get("gemma") or {}).get("reason") == "lmstudio_unreachable":
         try:
-            LMStudio(cfg.get("lmstudio", {})).models()
+            LMStudio(cfg.get("lmstudio", {}), args.data_dir).models()
             return None     # LM Studio is up now: tune again
         except Exception:
             pass
@@ -501,7 +501,7 @@ def valid_existing(cfg, profile):
     tuned_model = (t.get("gemma") or {}).get("model")
     if tuned_model:
         try:
-            lm = LMStudio(cfg.get("lmstudio", {}))
+            lm = LMStudio(cfg.get("lmstudio", {}), args.data_dir)
             m = lm.pick(lm.models())
             if m and m["key"] != tuned_model:
                 log(f"Модель сменилась ({tuned_model} -> {m['key']}), настраиваю заново.")
@@ -513,6 +513,12 @@ def valid_existing(cfg, profile):
 
 def main():
     ap = argparse.ArgumentParser()
+    # Standalone invocations use the same profile layout as the server.
+    data_override = os.environ.get("ST_DATA_DIR")
+    profile_dir = os.path.abspath(data_override) if data_override else HERE
+    ap.add_argument("--data-dir", default=profile_dir if data_override else os.path.join(HERE, "data"))
+    ap.add_argument("--settings-file", default=os.path.join(profile_dir, "settings.json"))
+    ap.add_argument("--tuned-file", default=os.path.join(profile_dir, "tuned.json"))
     ap.add_argument("--profile", choices=list(PROFILES))
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--quick", action="store_true", help="only validate tuned.json, never load models")
@@ -520,18 +526,18 @@ def main():
     ap.add_argument("--json", action="store_true", help="print the result as the last JSON line")
     args = ap.parse_args()
     lower_priority()
-    os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
-    cfg = load_config()
+    os.makedirs(args.data_dir, exist_ok=True)
+    cfg = load_config(args.settings_file)
     profile = args.profile or cfg.get("profile", "balance")
 
-    t = None if args.force else valid_existing(cfg, profile)
+    t = None if args.force else valid_existing(args, cfg, profile)
     if t:
         g, r = gpu_mem(), ram_mem()
         t["current"] = {"vramFreeGb": round(g["free"], 2) if g else None, "ramFreeGb": round(r["free"], 2)}
         log(f"tuned.json актуален (настроено {t.get('tunedAt')}), повторный подбор не нужен.")
-        with open(TUNED, "w", encoding="utf-8") as f:
+        with open(args.tuned_file, "w", encoding="utf-8") as f:
             json.dump(t, f, ensure_ascii=False, indent=2)
-        report(t)
+        report(t, args.tuned_file)
     elif args.quick:
         log("tuned.json отсутствует или устарел — нужна автонастройка.")
         t = {"needsTuning": True, "profile": profile}

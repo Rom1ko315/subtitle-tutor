@@ -11,7 +11,7 @@ const resources = require('../resources');
 const media = require('./media');
 const log = require('../log').logger('transcribe-job');
 
-const DIR = path.join(__dirname, '..', 'data', 'transcripts');
+const DIR = path.join(require('../paths').dataDir(), 'transcripts');
 fs.mkdirSync(DIR, { recursive: true });
 const CHUNK = 60;
 const OVERLAP = 2;

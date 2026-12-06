@@ -8,7 +8,7 @@ const settings = require('./settings');
 const { REPLY_SCHEMA } = require('./prompts');
 const log = require('./log').logger('claude');
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = require('./paths').dataDir();
 // Neutral working dir: no CLAUDE.md is picked up, and --resume finds sessions (they are stored per cwd).
 const CWD = path.join(DATA_DIR, 'claude-cwd');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');

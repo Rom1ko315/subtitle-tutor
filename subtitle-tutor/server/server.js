@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const settings = require('./settings');
+const { dataDir, settingsFile, tunedFile } = require('./paths');
 const { isAllowedOrigin } = require('./cors');
 const whisper = require('./whisper');
 const tts = require('./tts');
@@ -78,6 +79,9 @@ function runAutotune({ force = false, quick = false, profile } = {}) {
     autotune.error = null;
     autotune.log = [];
     log.info('autotune ' + args.slice(1).join(' '));
+    if (process.env.ST_DATA_DIR) {
+      args.push('--data-dir', dataDir(), '--settings-file', settingsFile(), '--tuned-file', tunedFile());
+    }
     const p = spawn(settings.pythonPath(), args, { cwd: __dirname, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     let result = null;
     let err = '';
@@ -368,17 +372,20 @@ async function main() {
   claude.check();
   if (claude.state.available) log.info(`Claude CLI: ${claude.state.version}`);
 
-  const server = app.listen(s.server.port, s.server.host, () => log.info(`listening on http://${s.server.host}:${s.server.port}`));
+  const port = process.env.ST_PORT ? Number(process.env.ST_PORT) : s.server.port;
+  const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
   server.on('error', (e) => {
-    log.error(e.code === 'EADDRINUSE' ? `Порт ${s.server.port} занят — сервер уже запущен?` : e.message);
+    log.error(e.code === 'EADDRINUSE' ? `Порт ${port} занят — сервер уже запущен?` : e.message);
     process.exit(1);
   });
 
   tts.start().catch((e) => log.error('TTS: ' + e.message));
-  const quick = await runAutotune({ quick: true });
-  if (quick && quick.needsTuning) {
-    log.info('first start / hardware changed: running full autotune before loading Whisper');
-    await runAutotune({});
+  if (process.env.ST_SKIP_AUTOTUNE !== '1') {
+    const quick = await runAutotune({ quick: true });
+    if (quick && quick.needsTuning) {
+      log.info('first start / hardware changed: running full autotune before loading Whisper');
+      await runAutotune({});
+    }
   }
   whisper.start(settings.get().profile === 'economy' ? s.whisper.degradedModel : undefined);
   await ensureGemma();
@@ -401,6 +408,7 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+if (process.send) process.once('disconnect', shutdown);
 
 main().catch((e) => {
   log.error(e);

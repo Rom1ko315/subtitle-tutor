@@ -13,7 +13,7 @@ const job = require('./transcribe-job');
 const picker = require('./picker');
 const log = require('../log').logger('local');
 
-const REG_FILE = path.join(__dirname, '..', 'data', 'files.json');
+const REG_FILE = path.join(require('../paths').dataDir(), 'files.json');
 const VIDEO_EXT = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v']);
 // Media URLs carry this token: other web pages cannot read local files through the server.
 const TOKEN = crypto.randomBytes(16).toString('hex');

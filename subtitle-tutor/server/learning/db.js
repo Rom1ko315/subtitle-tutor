@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 
-const FILE = process.env.ST_LEARNING_DB || path.join(__dirname, '..', 'data', 'learning.db');
+const FILE = process.env.ST_LEARNING_DB || path.join(require('../paths').dataDir(), 'learning.db');
 fs.mkdirSync(path.dirname(FILE), { recursive: true });
 const db = new DatabaseSync(FILE);
 

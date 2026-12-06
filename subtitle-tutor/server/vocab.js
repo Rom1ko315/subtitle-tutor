@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILE = path.join(__dirname, 'data', 'vocab.json');
+const FILE = path.join(require('./paths').dataDir(), 'vocab.json');
 let items = [];
 try {
   items = JSON.parse(fs.readFileSync(FILE, 'utf8'));

@@ -19,7 +19,7 @@ const passive = require('./learning/passive');
 const recheck = require('./learning/recheck');
 const log = require('./log').logger('router');
 
-const VIDEOS_FILE = path.join(__dirname, 'data', 'videos.json');
+const VIDEOS_FILE = path.join(require('./paths').dataDir(), 'videos.json');
 let videos = {};
 try {
   videos = JSON.parse(fs.readFileSync(VIDEOS_FILE, 'utf8'));

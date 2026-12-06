@@ -5,11 +5,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
+const { settingsFile, tunedFile } = require('./paths');
 
 const DIR = __dirname;
 const CONFIG_FILE = path.join(DIR, 'config.json');
-const OVERRIDES_FILE = path.join(DIR, 'settings.json');
-const TUNED_FILE = path.join(DIR, 'tuned.json');
+const OVERRIDES_FILE = settingsFile();
+const TUNED_FILE = tunedFile();
 
 const TASKS = ['translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary', 'chat'];
 const PROFILES = ['balance', 'quality', 'economy'];
@@ -52,8 +53,10 @@ function update(patch) {
     }
   }
   const prev = current;
-  overrides = deepMerge(overrides, clean);
-  fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(overrides, null, 2));
+  const next = deepMerge(overrides, clean);
+  fs.mkdirSync(path.dirname(OVERRIDES_FILE), { recursive: true });
+  fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(next, null, 2));
+  overrides = next;
   current = deepMerge(config, overrides);
   events.emit('change', current, prev);
   return current;

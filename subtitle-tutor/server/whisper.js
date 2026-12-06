@@ -8,7 +8,7 @@ const readline = require('readline');
 const settings = require('./settings');
 const log = require('./log').logger('whisper');
 
-const TMP = path.join(__dirname, 'tmp');
+const TMP = require('./paths').tmpDir();
 fs.mkdirSync(TMP, { recursive: true });
 
 const state = {

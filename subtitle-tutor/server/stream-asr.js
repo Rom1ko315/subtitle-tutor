@@ -21,7 +21,7 @@ const RECHECK = 5; // s at the end of a piece without recognized speech that the
 const AHEAD = 150; // no work further than this ahead of playback
 const KEEP = 15 * 60; // seconds of decoded audio kept per video
 const IDLE_MS = 120000; // a video nobody asks about is dropped
-const TMP = path.join(__dirname, 'tmp');
+const TMP = require('./paths').tmpDir();
 fs.mkdirSync(TMP, { recursive: true });
 
 const jobs = new Map(); // videoId -> job

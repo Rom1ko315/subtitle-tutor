@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const LOG_DIR = path.join(__dirname, 'logs');
+const LOG_DIR = require('./paths').logsDir();
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
 function stamp() {
