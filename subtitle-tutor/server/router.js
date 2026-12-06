@@ -4,7 +4,7 @@
 //
 //   local by default : translate, cleanup, segment, proactive, summarize, dictionary
 //   Claude by default: chat (the live conversation)
-//   LM Studio silent for 10 s / not running / low memory  -> task goes to Claude
+//   LM Studio unavailable -> Claude fallback for tasks that allow it
 //   Claude unavailable (no CLI, limits, errors)            -> Gemma leads the conversation
 //   cleanup/segment have a cheaper fallback than a Claude call: raw text / split by alphabet.
 const fs = require('fs');
@@ -51,8 +51,10 @@ function withLock(key, fn) {
 
 // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
 const CLAUDE_TASKS = ['chat', 'evaluate', 'summary', 'insight'];
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
 
 function wantedProvider(task) {
+  if (LOCAL_ONLY_TASKS.has(task)) return 'local';
   const s = settings.get();
   if (s.profile === 'economy') return 'claude';
   if (s.allLocal) return 'local';
@@ -97,14 +99,15 @@ async function run(task, impl) {
   let order;
   if (wanted === 'local') {
     order = block ? [] : ['local'];
-    order.push(impl.cheap ? 'cheap' : 'claude');
+    if (impl.cheap) order.push('cheap');
+    else if (!LOCAL_ONLY_TASKS.has(task)) order.push('claude');
   } else {
     order = ['claude'];
     if (!block) order.push('local');
     if (impl.cheap) order.push('cheap');
   }
 
-  const errors = [];
+  const errors = block && LOCAL_ONLY_TASKS.has(task) ? [block] : [];
   for (let i = 0; i < order.length; i++) {
     const provider = order[i];
     try {
@@ -323,7 +326,9 @@ function gemmaHistory(v) {
 }
 
 function tutorPrompt(req) {
-  return prompts.tutorSystemPrompt(req.nativeLang, req.targetLang, adapt.promptBlock(req.targetLang, req.nativeLang));
+  const features = settings.get().features;
+  const profile = features.evalTracking ? adapt.promptBlock(req.targetLang, req.nativeLang) : '';
+  return prompts.tutorSystemPrompt(req.nativeLang, req.targetLang, profile, features);
 }
 
 async function gemmaConversation(req, v, instruction) {
@@ -338,12 +343,13 @@ async function chat(req) {
   const videoId = req.videoId || 'default';
   return withLock(videoId, async () => {
     const v = video(videoId);
+    const { assessment, evalTracking, recheck: recheckEnabled } = settings.get().features;
     const sys = tutorPrompt(req);
     const t0 = Date.now();
     const r = await run('chat', {
       claude: async () => {
         const extra = claudeExtras(v, videoId);
-        const note = levelNote(req.targetLang);
+        const note = evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
         if (note) extra.notes.push(note);
         const msg = prompts.contextBlock(req, extra) + '\n\n' + prompts.userBlock(req);
         const res = await claude.ask(videoId, sys, msg);
@@ -356,17 +362,19 @@ async function chat(req) {
         return reply;
       },
     });
-    const ev = r.result && typeof r.result === 'object' ? r.result.eval : null;
     const out = await finalizeReply(r.result, req.nativeLang);
-    if (REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
+    if (!assessment) out.actions = out.actions.filter((a) => a.type !== 'open_assessment');
+    if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
     pushHistory(v, 'user', req.message);
     pushHistory(v, 'assistant', out.show);
     if (r.provider === 'gemma') addNote(v, `User: "${req.message}" -> local assistant replied: "${out.show.slice(0, 300)}"`);
-    try {
-      passive.noteUtterance(videoId, { target: req.targetLang, native: req.nativeLang, text: req.message, voice: !!req.voice });
-      passive.recordEval(req.targetLang, ev, { videoId });
-    } catch (e) {
-      log.warn('passive: ' + e.message);
+    if (evalTracking) {
+      try {
+        passive.noteUtterance(videoId, { target: req.targetLang, native: req.nativeLang, text: req.message, voice: !!req.voice });
+        passive.recordEval(req.targetLang, r.result?.eval, { videoId });
+      } catch (e) {
+        log.warn('passive: ' + e.message);
+      }
     }
     return { ...out, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0, summarizedUntil: v.summarizedUntil };
   });

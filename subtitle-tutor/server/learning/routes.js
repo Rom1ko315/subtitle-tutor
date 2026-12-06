@@ -11,6 +11,7 @@ const passive = require('./passive');
 const recheck = require('./recheck');
 const tts = require('../tts');
 const router = require('../router');
+const settings = require('../settings');
 const log = require('../log').logger('learning');
 
 const runner = (task, system, user) => router.learningTask(task, system, user);
@@ -41,8 +42,14 @@ function view(p) {
 // ---------------- /assess ----------------
 const a = express.Router();
 
+a.use((req, res, next) => {
+  if (!settings.get().features.assessment) return res.sendStatus(404);
+  next();
+});
+
 a.post('/start', wrap(async (req, res) => {
   const b = req.body || {};
+  if (b.kind === 'recheck' && !settings.get().features.recheck) return res.sendStatus(404);
   const { target, native } = pair(b);
   const p = store.ensureProfile(target, native);
   let kind = b.kind === 'recheck' ? 'recheck' : 'initial';
@@ -82,14 +89,26 @@ a.post('/cancel', (req, res) => res.json(assess.cancel({ target: pair(req.body).
 
 // ---------------- /learning ----------------
 const l = express.Router();
+const SELF = { simple: 2, subs: 3.5, nosubs: 4.5 };
+
+function saveSelfProfile(p, level, confidence) {
+  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, level]));
+  return store.updateProfile(p.target, {
+    ...levels, overall: level, confidence, source: 'self', assessed_at: Date.now(), practice_at_assess: p.practice_sec,
+  });
+}
 
 l.get('/profile', (req, res) => {
   const { target, native } = pair(req.query);
-  const p = store.getProfile(target);
-  const r = p && p.overall != null ? recheck.evaluate(target) : null;
-  const last = p && p.offers && p.offers.lastChange;
+  const features = settings.get().features;
+  let p = store.getProfile(target);
+  if (!features.assessment && p?.overall == null) {
+    p = saveSelfProfile(p || store.ensureProfile(target, native), SELF.subs, 0.25);
+  }
+  const r = features.recheck && p?.overall != null ? recheck.evaluate(target) : null;
+  const last = features.recheck && p?.offers?.lastChange;
   res.json({
-    target, native, profile: view(p), test: assess.status(target),
+    target, native, profile: view(p), test: features.assessment ? assess.status(target) : null,
     recheck: r && { due: r.due, offer: r.offer, fullTestOffer: r.fullTestOffer },
     lastChange: last && !last.seen ? last : null,
     ttsRateOffset: adapt.ttsRateOffset(target),
@@ -97,19 +116,18 @@ l.get('/profile', (req, res) => {
 });
 
 // "Start right away": one of three statements instead of the test (can be refined later).
-const SELF = { simple: 2, subs: 3.5, nosubs: 4.5 };
 l.post('/self', (req, res) => {
   const b = req.body || {};
   const { target, native } = pair(b);
-  const lv = b.level ? cefr.parse(b.level) : SELF[b.choice];
+  const lv = b.level ? cefr.parse(b.level) : Object.hasOwn(SELF, b.choice) ? SELF[b.choice] : null;
   if (lv == null) return res.status(400).json({ error: 'Неизвестный вариант' });
   const p = store.ensureProfile(target, native);
   if (['test', 'recheck'].includes(p.source) && !b.force) return res.json({ profile: view(p), kept: true });
-  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, lv]));
-  store.updateProfile(target, { ...levels, overall: lv, confidence: b.level ? 0.35 : 0.25, source: 'self', assessed_at: Date.now(), practice_at_assess: p.practice_sec });
+  const updated = saveSelfProfile(p, lv, b.level ? 0.35 : 0.25);
+  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, updated[s]]));
   store.addAssessment(target, { kind: 'self', overall: lv, ...levels, confidence: 0.25, details: { choice: b.choice || b.level } });
   assess.track('self', null, { choice: b.choice || 'manual' });
-  res.json({ profile: view(store.getProfile(target)) });
+  res.json({ profile: view(updated) });
 });
 
 l.post('/practice', (req, res) => {
@@ -151,7 +169,10 @@ l.post('/offer', (req, res) => {
   res.json({ ok: !!offers });
 });
 
-l.post('/tick', wrap(async (req, res) => res.json({ processed: await passive.tick(runner, { force: !!(req.body && req.body.force) }) })));
+l.post('/tick', wrap(async (req, res) => {
+  if (!settings.get().features.evalTracking) return res.json({ processed: 0 });
+  res.json({ processed: await passive.tick(runner, { force: !!(req.body && req.body.force) }) });
+}));
 
 // ---------------- progress ----------------
 function progress(target) {
@@ -246,7 +267,7 @@ l.get('/export.md', (req, res) => {
 // Background: analyse finished conversation sessions (Gemma, then one Claude note).
 let timer = null;
 function startBackground() {
-  if (timer) return;
+  if (timer || !settings.get().features.evalTracking) return;
   timer = setInterval(() => passive.tick(runner).catch((e) => log.warn('tick: ' + e.message)), 2 * 60 * 1000);
   timer.unref();
 }

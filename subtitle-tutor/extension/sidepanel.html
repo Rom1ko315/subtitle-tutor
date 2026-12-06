@@ -13,7 +13,7 @@
       <span id="srvDot" class="dot" title="server"></span>
       <button id="btnOpenFile" class="icon" data-i18n-title="btn_open_file">📂</button>
       <button id="btnRecent" class="icon" data-i18n-title="recent_files">🕘</button>
-      <button id="btnQuiz" class="icon" data-i18n-title="btn_quiz">🧠</button>
+      <button id="btnQuiz" class="icon hidden" data-i18n-title="btn_quiz">🧠</button>
       <button id="btnProgress" class="icon" data-i18n-title="btn_progress">📈</button>
       <button id="btnReset" class="icon" data-i18n-title="btn_reset">↺</button>
       <button id="btnSettings" class="icon" data-i18n-title="btn_settings">⚙</button>
@@ -62,7 +62,7 @@
     <button id="btnReplay" data-i18n-title="btn_replay">🔁</button>
     <button id="btnExplain" data-i18n-title="btn_explain">💡</button>
     <button id="btnTranslate" data-i18n-title="btn_translate">🌐</button>
-    <button id="btnHush" data-i18n-title="btn_hush">🔔</button>
+    <button id="btnHush" class="hidden" data-i18n-title="btn_hush">🔔</button>
   </section>
 
   <footer class="input">
@@ -79,6 +79,13 @@
     <label><span data-i18n="s_pair"></span>
       <select id="sPair"><option value="ru-en" data-i18n="pair_ru_en"></option><option value="en-ru" data-i18n="pair_en_ru"></option></select>
     </label>
+    <label><span data-i18n="s_level"></span>
+      <select id="sLevel" disabled>
+        <option value="simple" data-i18n="s_level_simple"></option>
+        <option value="subs" data-i18n="s_level_subs"></option>
+        <option value="nosubs" data-i18n="s_level_nosubs"></option>
+      </select>
+    </label>
     <label><span data-i18n="s_ui"></span>
       <select id="sUi"><option value="ru">Русский</option><option value="en">English</option></select>
     </label>
@@ -87,11 +94,13 @@
     <label><span data-i18n="s_rate"></span> <b id="sRateVal"></b>
       <input id="sRate" type="range" min="-50" max="50" step="5">
     </label>
-    <label><span data-i18n="s_questions"></span>
-      <input id="sQuestions" type="number" min="1" max="60" step="1">
-    </label>
-    <label class="check"><input id="sAskPause" type="checkbox"> <span data-i18n="s_ask_pause"></span></label>
-    <label class="check"><input id="sAskLong" type="checkbox"> <span data-i18n="s_ask_long"></span></label>
+    <div id="proactiveSettings" class="hidden">
+      <label><span data-i18n="s_questions"></span>
+        <input id="sQuestions" type="number" min="1" max="60" step="1">
+      </label>
+      <label class="check"><input id="sAskPause" type="checkbox"> <span data-i18n="s_ask_pause"></span></label>
+      <label class="check"><input id="sAskLong" type="checkbox"> <span data-i18n="s_ask_long"></span></label>
+    </div>
     <label><span data-i18n="s_mic_mode"></span>
       <select id="sMicMode"><option value="ptt" data-i18n="mic_ptt"></option><option value="handsfree" data-i18n="mic_hands"></option></select>
     </label>

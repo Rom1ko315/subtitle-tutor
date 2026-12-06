@@ -14,7 +14,7 @@ const DEFAULTS = {
   uiLang: 'ru',
   voices: { ru: 'ru-RU-SvetlanaNeural', en: 'en-US-JennyNeural' },
   rate: 0,
-  mode: 'companion',
+  mode: 'quiet',
   questionEveryMin: 5,
   askOnPause: true,
   askOnLongLine: true,
@@ -29,6 +29,9 @@ const DEFAULTS = {
   routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
 };
 let S = structuredClone(DEFAULTS);
+let features = null;
+const companion = () => features?.companionMode && S.mode === 'companion';
+const proactiveEnabled = () => features?.proactive && companion();
 const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
 const targetLang = () => (S.pair === 'en-ru' ? 'ru' : 'en');
 
@@ -925,11 +928,11 @@ async function onUserSpeechStart() {
   setActivity('listening');
   const n = now();
   if (n && !n.paused) {
-    if (S.userSpeech === 'pause') {
+    if (companion() && S.userSpeech === 'pause') {
       await cmd('pause');
       pausedForUser = true;
       resumeAfterReply = true;
-    } else cmd('duck', S.duckLevel);
+    } else if (S.userSpeech === 'duck') cmd('duck', S.duckLevel);
   }
 }
 
@@ -1119,22 +1122,29 @@ let lastInteraction = Date.now();
 let lastLongLineKey = null;
 
 async function askProactive(trigger, { pauseFirst = false } = {}) {
-  if (inFlight || activity !== 'idle' || rec) return;
+  if (!proactiveEnabled() || inFlight || activity !== 'idle' || rec) return;
   lastQuestionAt = Date.now();
   inFlight++;
+  let pausedHere = false;
   try {
     if (pauseFirst) {
       const n = now();
-      if (n && !n.paused) await cmd('pause');
+      if (n && !n.paused) {
+        await cmd('pause');
+        pausedHere = true;
+      }
     }
+    if (!proactiveEnabled()) return setActivity('idle');
     setActivity('thinking');
     const r = await api('/proactive', langBody({ trigger, context: buildContext() }));
     // paused by the user while the question was being prepared
-    if (S.mode !== 'companion') return setActivity('idle');
+    if (!proactiveEnabled() || r.skipped) return setActivity('idle');
     handleReply(r, { proactive: pauseFirst });
+    pausedHere = false;
   } catch (e) {
     setActivity('idle');
   } finally {
+    if (pausedHere) cmd('play');
     inFlight--;
   }
 }
@@ -1142,6 +1152,7 @@ async function askProactive(trigger, { pauseFirst = false } = {}) {
 // "Claude paused" (quiet mode): stops talking right away and takes no initiative (no questions,
 // no pauses of its own) until resumed; questions from the user are still answered.
 function toggleHush() {
+  if (!features?.companionMode) return;
   S.mode = S.mode === 'companion' ? 'quiet' : 'companion';
   saveSettings();
   renderMode();
@@ -1158,7 +1169,7 @@ function toggleHush() {
 }
 
 function proactiveTick() {
-  if (S.mode !== 'companion' || activity !== 'idle' || inFlight || rec) return;
+  if (!proactiveEnabled() || activity !== 'idle' || inFlight || rec) return;
   const ts = cur();
   const n = now();
   if (!ts || !n || !activeTranscript()) return;
@@ -1285,18 +1296,20 @@ function renderSubline() {
   if (key !== paneKey || lastSubText === null) {
     paneKey = key;
     lastSubText = '';
-    drawPane(box, lines);
+    drawPane(box, lines, [tabId, ts.videoId, tr?.source], last - lines.length + 1);
   }
   highlightPane(box, lines, time);
   requestTranslations(tr, lines, last);
 }
 
-function drawPane(box, lines) {
+function drawPane(box, lines, source, first) {
   box.innerHTML = '';
-  for (const l of lines) {
+  lines.forEach((l, i) => {
     const el = document.createElement('div');
     el.className = 'ln';
     el.dataset.text = l.text;
+    el.dataset.cue = JSON.stringify([...source, first + i, l.start, l.text, transTo(l.text)]);
+    el.title = t('pane_trans_line');
     for (const part of l.text.split(/(\s+)/)) {
       if (!part) continue;
       if (/^\s+$/.test(part)) {
@@ -1309,7 +1322,7 @@ function drawPane(box, lines) {
       el.appendChild(w);
     }
     box.appendChild(el);
-  }
+  });
   // words above the learner's level: one cached request per line, so only the newest lines
   [...box.children].slice(-3).forEach((el) => learning.markSubline(el, el.dataset.text));
   fillTranslations(box);
@@ -1317,12 +1330,15 @@ function drawPane(box, lines) {
 }
 
 // ---- bilingual pane: each line with its translation into the other language of the pair ----
-let paneTrans = true;
+let paneTransPreference;
 try {
-  paneTrans = localStorage.getItem('paneTrans') !== '0';
+  const saved = localStorage.getItem('paneTrans');
+  if (saved === '1' || saved === '0') paneTransPreference = saved === '1';
 } catch {}
+let paneTrans = paneTransPreference ?? false;
 const transCache = new Map(); // `${to}|${text}` -> translation
 const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
+const lineTranslations = new Map(); // cue -> pending or visible translation
 let transBusy = false;
 
 function transTo(text) {
@@ -1330,19 +1346,48 @@ function transTo(text) {
 }
 
 function fillTranslations(box) {
-  if (!paneTrans) return;
   let added = false;
   for (const el of box.querySelectorAll('.ln[data-text]')) {
     if (el.querySelector('.tr')) continue;
-    const tx = transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
+    const cached = paneTrans && transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
+    const tx = cached || lineTranslations.get(el.dataset.cue)?.text;
     if (!tx) continue;
     const d = document.createElement('div');
-    d.className = 'tr';
+    d.className = cached ? 'tr' : 'tr temporary';
     d.textContent = tx;
     el.appendChild(d);
     added = true;
   }
   if (added && paneFollow) box.scrollTop = box.scrollHeight;
+}
+
+async function translatePaneLine(el) {
+  const { cue, text } = el.dataset;
+  if (!text || lineTranslations.has(cue)) return;
+  const to = transTo(text);
+  const server = S.server;
+  const pending = {};
+  lineTranslations.set(cue, pending);
+  const box = $('subline');
+  try {
+    const r = await api('/translate/lines', { lines: [text], from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
+    if (server !== S.server || !r.lines?.[0]) return;
+    pending.text = r.lines[0];
+    fillTranslations(box);
+    setTimeout(() => {
+      lineTranslations.delete(cue);
+      for (const line of box.children) {
+        if (line.dataset.cue === cue) line.querySelector('.tr.temporary')?.remove();
+      }
+      fillTranslations(box);
+    }, 5000);
+  } catch (e) {
+    if (server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
+      addMsg('system', t('error') + e.message);
+    }
+  } finally {
+    if (!pending.text) lineTranslations.delete(cue);
+  }
 }
 
 // The current line and the next few first (so the translation is ready when a line starts), then the older ones.
@@ -1413,6 +1458,8 @@ function initPane() {
   const box = $('subline');
   const pane = $('subpane');
   box.addEventListener('click', (e) => {
+    const line = e.target.closest('.ln[data-text]');
+    if (e.altKey && line) return translatePaneLine(line);
     const w = e.target.closest('.w');
     if (w) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), w.parentElement.dataset.text, e);
   });
@@ -1427,6 +1474,7 @@ function initPane() {
   };
   $('subTrans').onclick = () => {
     paneTrans = !paneTrans;
+    paneTransPreference = paneTrans;
     try {
       localStorage.setItem('paneTrans', paneTrans ? '1' : '0');
     } catch {}
@@ -1505,16 +1553,39 @@ function escapeHtml(s) {
 let dismissedMismatch = null;
 let dismissedTuneWarn = false;
 let serverOk = null;
+function applyFeatures(next) {
+  features = next;
+  const enabled = paneTransPreference ?? !!features?.dualSubtitles;
+  if (paneTrans !== enabled) {
+    paneTrans = enabled;
+    renderTransBtn();
+    lastSubText = null;
+  }
+  renderSettings();
+}
+
 async function pollStatus() {
+  const server = S.server;
   let st;
   try {
     st = await api('/status', undefined, { timeoutMs: 4000 });
   } catch {
+    if (server !== S.server) return;
     serverOk = false;
     $('srvDot').className = 'dot bad';
     banner('server', t('server_offline'), 'err');
     return;
   }
+  if (server !== S.server) return;
+  if (!serverOk || !features) {
+    try {
+      const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
+      if (server !== S.server) return;
+      applyFeatures(next || {});
+      learning.refresh();
+    } catch {}
+  }
+  if (server !== S.server) return;
   if (serverOk === false || serverOk === null) pushServerSettings();
   serverOk = true;
   $('srvDot').className = 'dot ok';
@@ -1554,7 +1625,7 @@ async function pollStatus() {
   if (st.profile !== 'economy' && lm.reachable === false && Object.values(st.routing).includes('local')) banner('lm', t('local_unavailable'), 'warn');
   else clearBanner('lm');
 
-  const mm = lm.mismatch;
+  const mm = companion() && lm.mismatch;
   const mmKey = mm && JSON.stringify(mm);
   if (mm && mmKey !== dismissedMismatch) {
     const fmt = (p) => `ctx ${p.context ?? '?'}, GPU ${p.gpu != null ? Math.round(p.gpu * 100) + '%' : '?'}`;
@@ -1593,6 +1664,7 @@ function renderTuned(st) {
 
 // ============================================================ settings UI
 const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
 const FALLBACK_VOICES = {
   ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural'],
   en: ['en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-AriaNeural', 'en-GB-RyanNeural', 'en-GB-SoniaNeural', 'en-AU-NatashaNeural'],
@@ -1629,12 +1701,13 @@ function renderSettings() {
   const box = $('routing');
   box.innerHTML = '';
   for (const task of TASKS) {
+    if (task === 'proactive' && !features?.proactive) continue;
     const label = document.createElement('span');
     label.textContent = t('t_' + task);
     const sel = document.createElement('select');
     sel.innerHTML = `<option value="local">${t('local')}</option><option value="claude">${t('claude')}</option>`;
-    sel.value = S.routing[task];
-    sel.disabled = S.allLocal || S.profile === 'economy';
+    sel.value = LOCAL_ONLY_TASKS.has(task) ? 'local' : S.routing[task];
+    sel.disabled = LOCAL_ONLY_TASKS.has(task) || S.allLocal || S.profile === 'economy';
     sel.onchange = () => {
       S.routing[task] = sel.value;
       saveSettings();
@@ -1646,19 +1719,22 @@ function renderSettings() {
 }
 
 function renderMode() {
-  const hushed = S.mode !== 'companion';
+  const hushed = !companion();
   const b = $('btnHush');
+  b.classList.toggle('hidden', !features?.companionMode);
   b.textContent = hushed ? '🔕' : '🔔';
   b.classList.toggle('hushed', hushed);
   b.title = hushed ? t('hush_resume') : t('btn_hush');
-  $('hushChip').classList.toggle('hidden', !hushed);
+  $('hushChip').classList.toggle('hidden', !features?.companionMode || !hushed);
+  $('btnQuiz').classList.toggle('hidden', !features?.quiz);
+  $('proactiveSettings').classList.toggle('hidden', !features?.companionMode || !features?.proactive);
   $('btnMic').classList.toggle('hands', S.micMode === 'handsfree' && handsFree);
 }
 
 function bindSettings() {
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
-  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); });
+  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
@@ -1671,7 +1747,16 @@ function bindSettings() {
   on('sAutoResume', 'change', (e) => { S.autoResume = e.target.checked; saveSettings(); });
   on('sAutoAsr', 'change', (e) => { S.autoAsr = e.target.checked; saveSettings(); });
   on('sAllLocal', 'change', (e) => { S.allLocal = e.target.checked; saveSettings(); pushServerSettings(); renderSettings(); });
-  on('sServer', 'change', (e) => { S.server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server; saveSettings(); pollStatus(); });
+  on('sServer', 'change', (e) => {
+    const server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server;
+    if (server === S.server) return;
+    S.server = server;
+    saveSettings();
+    serverOk = null;
+    applyFeatures(null);
+    learning.reset();
+    pollStatus();
+  });
   document.querySelectorAll('#sProfile button').forEach((b) =>
     b.addEventListener('click', () => {
       S.profile = b.dataset.v;
@@ -1731,6 +1816,7 @@ async function toggleRecent(show) {
 
 // "What did I remember?": words from the vocabulary (all videos and local files) → a quiz in the chat.
 async function quiz() {
+  if (!features?.quiz) return;
   try {
     const { items } = await api('/vocab?limit=40', undefined, { timeoutMs: 8000 });
     if (!items.length) return addMsg('system', t('quiz_empty'));
@@ -1751,7 +1837,7 @@ function bindUi() {
   $('btnExplain').onclick = () => {
     const line = currentLineText();
     if (!line) return addMsg('system', t('no_line'));
-    cmd('pause');
+    if (companion()) cmd('pause');
     sendChat(explainPrompt(line));
   };
   $('btnTranslate').onclick = () => translateLine();
@@ -1915,6 +2001,7 @@ function autoAsrTick() {
 const learning = createLearning({
   api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript,
   server: () => S.server,
+  features: () => features || {},
 });
 
 async function main() {

@@ -13,11 +13,13 @@ const norm = (w) => String(w || '').toLowerCase().replace(/ё/g, 'е').replace(/
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /**
- * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server}
+ * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server, features}
  */
 export function createLearning(ctx) {
   const $ = (id) => document.getElementById(id);
   let state = null; // /learning/profile response
+  let profileRequest = 0;
+  let changingLevel = false;
   let firstDismissed = false;
   let shownOffer = null;
   const langs = (extra = {}) => ({ targetLang: ctx.targetLang(), nativeLang: ctx.nativeLang(), ...extra });
@@ -25,26 +27,57 @@ export function createLearning(ctx) {
   const tested = () => state && state.profile && ['test', 'recheck', 'partial', 'passive'].includes(state.profile.source);
 
   function openAssessment(kind) {
-    const k = kind || (tested() ? 'recheck' : 'initial');
+    const { assessment, recheck } = ctx.features();
+    const k = kind || (tested() && recheck ? 'recheck' : 'initial');
+    if (!assessment || (k === 'recheck' && !recheck)) return;
     chrome.tabs.create({ url: chrome.runtime.getURL(`assess.html?kind=${k}`) });
   }
 
   // ---------------------------------------------------------------- profile, banners
-  async function refresh() {
+  function renderLevel() {
+    const level = $('sLevel');
+    const value = state?.profile?.overallValue;
+    level.value = value == null ? '' : value < 2.75 ? 'simple' : value < 4 ? 'subs' : 'nosubs';
+    level.disabled = !state || changingLevel;
+  }
+
+  async function changeLevel() {
+    const body = langs({ choice: $('sLevel').value, force: true });
+    const server = ctx.server();
+    changingLevel = true;
+    $('sLevel').disabled = true;
     try {
-      state = await ctx.api('/learning/profile' + qs(), undefined, { timeoutMs: 8000 });
+      await ctx.api('/learning/self', body);
+      await refresh();
+    } catch (e) {
+      if (server === ctx.server() && body.targetLang === ctx.targetLang()) ctx.addMsg('system', t('error') + e.message);
+    } finally {
+      changingLevel = false;
+      renderLevel();
+    }
+  }
+
+  async function refresh() {
+    const request = ++profileRequest;
+    let result;
+    try {
+      result = await ctx.api('/learning/profile' + qs(), undefined, { timeoutMs: 8000 });
     } catch {
       return;
     }
+    if (request !== profileRequest) return;
+    state = result;
+    renderLevel();
     const p = state.profile;
+    const { assessment, recheck } = ctx.features();
     const chip = $('lvlChip');
-    chip.classList.toggle('hidden', !p);
+    chip.classList.toggle('hidden', !assessment || !p);
     if (p) {
       chip.querySelector('b').textContent = p.overall;
       chip.title = SKILLS.map((s) => `${t('as_skill_' + s)}: ${p.skills[s].label}`).join('\n');
     }
     renderBanners();
-    if (state.lastChange) {
+    if (assessment && recheck && state.lastChange) {
       const list = state.lastChange.changes.map((c) => `${t('as_skill_' + c.skill)} ${c.from} → ${c.to}`).join(', ');
       ctx.addMsg('system', '🎉 ' + t('lv_changed', { list }));
       ctx.api('/learning/offer', langs({ kind: 'change', action: 'seen' })).catch(() => {});
@@ -53,10 +86,11 @@ export function createLearning(ctx) {
 
   function renderBanners() {
     const s = state;
+    const { assessment, recheck } = ctx.features();
     ctx.clearBanner('learn');
     ctx.clearBanner('learnRe');
-    if (!s) return;
-    if (s.test && s.test.inProgress) {
+    if (!s || !assessment) return;
+    if (s.test?.inProgress && (s.test.kind !== 'recheck' || recheck)) {
       ctx.banner('learn', t('lv_resume', { m: s.test.progress.remainingMin }), 'info', [
         { label: t('as_continue'), fn: () => openAssessment(s.test.kind === 'recheck' ? 'recheck' : 'initial') },
         { label: '✕', fn: () => ctx.clearBanner('learn') },
@@ -72,6 +106,7 @@ export function createLearning(ctx) {
       ]);
       return;
     }
+    if (!recheck) return;
     const r = s.recheck || {};
     const later = (kind, action) => () => {
       ctx.clearBanner('learnRe');
@@ -155,7 +190,7 @@ export function createLearning(ctx) {
       if (!fit || (ctx.cur() || {}).videoId !== ts.videoId) return;
       const icon = { easy: '🟢', good: '🎯', challenging: '🟠', hard: '🔴' }[fit.verdict];
       chip.innerHTML = `${icon} <b>${esc(t('fit_' + fit.verdict))}</b>`;
-      chip.title = `${fit.text}\n${fit.newWordShare}% · ${fit.wpm ? fit.wpm + ' wpm · ' : ''}${fit.textLevel}`;
+      chip.title = [fit.text, fit.newWordShare + '%', fit.wpm && fit.wpm + ' wpm', ctx.features().assessment && fit.textLevel].filter(Boolean).join(' · ');
       chip.classList.remove('hidden');
       fitShownFor = ts.videoId;
     } catch {}
@@ -209,15 +244,16 @@ export function createLearning(ctx) {
       return;
     }
     const p = g.profile;
+    const { assessment, recheck } = ctx.features();
     const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
     const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
     let html = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div>`;
     html += '<div class="tiles">' +
-      `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` +
+      (assessment ? `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` : '') +
       `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
       `<div class="tile"><span>${esc(t('pr_hours'))}</span><b>${g.practice.hours}</b><i>${g.practice.last7} ${esc(t('pr_week'))}</i></div></div>`;
-    if (!p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
-    if (g.history.length) {
+    if (assessment && !p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
+    if (assessment && g.history.length) {
       html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
         SKILLS.map((s, i) => `<span><i class="sw s${i + 1}"></i>${esc(t('as_skill_' + s))} <b>${esc(last[s] || '')}</b></span>`).join('') + '</div>' + chart(g.history);
       html += `<details><summary>${esc(t('pr_history'))}</summary><table class="ptable"><tr><th>${esc(t('pr_date'))}</th><th></th><th>Σ</th>` +
@@ -231,13 +267,13 @@ export function createLearning(ctx) {
     if (g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
     if (g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
     html += `<div class="pbtns"><button id="prExport" class="wide">${esc(t('pr_export'))}</button>` +
-      (p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
-      `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button></div>`;
+      (assessment && recheck && p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
+      (assessment ? `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button>` : '') + '</div>';
     box.innerHTML = html;
     $('prClose').onclick = () => box.classList.add('hidden');
     $('prExport').onclick = exportMd;
     if ($('prReassess')) $('prReassess').onclick = () => openAssessment(tested() ? 'recheck' : 'initial');
-    $('prFull').onclick = () => openAssessment('initial');
+    if ($('prFull')) $('prFull').onclick = () => openAssessment('initial');
   }
 
   async function exportMd() {
@@ -263,6 +299,7 @@ export function createLearning(ctx) {
   }
 
   function start() {
+    $('sLevel').onchange = changeLevel;
     $('lvlChip').onclick = openProgress;
     $('btnProgress').onclick = openProgress;
     refresh();
@@ -273,6 +310,10 @@ export function createLearning(ctx) {
 
   // the language pair changed: everything refers to the other profile now
   function reset() {
+    state = null;
+    renderLevel();
+    renderBanners();
+    $('lvlChip').classList.add('hidden');
     fitDone.clear();
     markCache.clear();
     fitShownFor = null;

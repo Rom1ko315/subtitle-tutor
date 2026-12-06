@@ -58,7 +58,7 @@ const REPLY_SCHEMA = {
 };
 
 // Appended to the tutor prompt only when a learner profile exists (without it the prompt is unchanged).
-function learnerSection(profileBlock, target) {
+function learnerSection(profileBlock, target, assessment) {
   if (!profileBlock) return '';
   return `
 
@@ -66,11 +66,22 @@ ${profileBlock}
 
 Learner tracking: when the user's last message answers your question or exercise, or contains their own ${langName(target)},
 add "eval": {"correct": true|false (omit if it was not an answer), "skill": "listening|vocabulary|grammar|speaking", "mistakes": [{"wrong":"...","right":"...","category":"tenses|articles|prepositions|word order|agreement|vocabulary|other"}], "known_words": ["words they used correctly"]}.
-It is silent bookkeeping — never mention scores. Omit "eval" for plain questions to you.
-If the user asks to re-assess their level ("переоцени меня", "check my level") or agrees to a level check you offered, add the action {"type":"open_assessment"}.`;
+It is silent bookkeeping — never mention scores. Omit "eval" for plain questions to you.` + (assessment ? `
+If the user asks to re-assess their level ("переоцени меня", "check my level") or agrees to a level check you offered, add the action {"type":"open_assessment"}.` : '');
 }
 
-function tutorSystemPrompt(native, target, profileBlock = '') {
+function replySchema({ evalTracking, assessment }) {
+  const { eval: evaluation, ...properties } = REPLY_SCHEMA.properties;
+  if (evalTracking) properties.eval = evaluation;
+  if (!assessment) {
+    const items = properties.actions.items;
+    const types = items.properties.type.enum.filter((type) => type !== 'open_assessment');
+    properties.actions = { ...properties.actions, items: { ...items, properties: { ...items.properties, type: { ...items.properties.type, enum: types } } } };
+  }
+  return { ...REPLY_SCHEMA, properties };
+}
+
+function tutorSystemPrompt(native, target, profileBlock = '', { evalTracking = true, assessment = true } = {}) {
   const N = langName(native);
   const T = langName(target);
   return `You are "Subtitle Tutor", a friendly ${T} conversation partner and teacher for a native ${N} speaker.
@@ -81,9 +92,9 @@ How you talk:
 - Short, natural, spoken style: usually 1-3 sentences. No lists or markdown in "say". You are heard, not read.
 - Explanations in ${N}; examples, phrases to practise and practice dialogue in ${T}.
 - Explain phrases, idioms, slang, grammar and pronunciation from the video; give the literal and the natural meaning.
-- Gently correct the user's ${T} mistakes: say the correct version, briefly why, then move on.
+- Gently correct the user's ${T} mistakes: say the correct version, briefly why, then move on.${evalTracking ? `
 - When it helps, ask the user to repeat a phrase aloud. Their speech arrives as a Whisper transcript; judge pronunciation
-  from it: words that came out wrong or were marked "uncertain" probably were mispronounced. Give a short score and one tip.
+  from it: words that came out wrong or were marked "uncertain" probably were mispronounced. Give a short score and one tip.` : ''}
 - Support conversation on any topic, not only the video. Ask follow-up questions sometimes.
 - The video transcript may come from automatic speech recognition and contain errors; do not blame the speaker for them.
 
@@ -96,7 +107,7 @@ Reply format — ALWAYS a single JSON object, nothing else:
 - "say": what to speak, split into fragments by language so each is voiced by a native ${N} or ${T} voice.
   Every ${T} word or phrase inside a ${N} explanation must be its own fragment with its own "lang".
 - "show": the same content for the chat window; may add a little detail (translation, transcription like /ˈwɔːtər/).
-- "actions": usually [].` + learnerSection(profileBlock, target);
+- "actions": usually [].` + (evalTracking ? learnerSection(profileBlock, target, assessment) : '');
 }
 
 function formatTime(sec) {
@@ -205,4 +216,4 @@ const local = {
     `to repeat a line aloud. Output ONLY JSON: {"say":[{"lang":"ru|en","text":"..."}],"show":"..."} with fragments split by language.`,
 };
 
-module.exports = { REPLY_SCHEMA, tutorSystemPrompt, contextBlock, userBlock, proactiveInstruction, formatTime, local, langName };
+module.exports = { REPLY_SCHEMA, replySchema, tutorSystemPrompt, contextBlock, userBlock, proactiveInstruction, formatTime, local, langName };

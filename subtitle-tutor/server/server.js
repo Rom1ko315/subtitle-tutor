@@ -23,10 +23,6 @@ const streamAsr = require('./stream-asr');
 const { detectLang } = require('./lang');
 const log = require('./log').logger('server');
 
-try {
-  os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
-} catch {}
-
 const VERSION = require('./package.json').version;
 const startedAt = Date.now();
 const app = express();
@@ -234,6 +230,7 @@ app.post('/chat', wrap(async (req, res) => {
 }));
 
 app.post('/proactive', wrap(async (req, res) => {
+  if (!settings.get().features.proactive) return res.json({ skipped: true });
   const b = req.body || {};
   const body = { ...b, ...langPair(b), videoId: b.videoId || 'default' };
   const out = await router.proactive(body);
@@ -367,6 +364,9 @@ app.use((req, res) => res.status(404).json({ error: `Нет такого мет�
 
 // ---------- startup ----------
 async function main() {
+  try {
+    os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {}
   const s = settings.get();
   log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
   claude.check();
@@ -406,11 +406,14 @@ function shutdown() {
   resources.stop();
   setTimeout(() => process.exit(0), 300);
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
-if (process.send) process.once('disconnect', shutdown);
+if (require.main === module) {
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  if (process.send) process.once('disconnect', shutdown);
+  main().catch((e) => {
+    log.error(e);
+    process.exit(1);
+  });
+}
 
-main().catch((e) => {
-  log.error(e);
-  process.exit(1);
-});
+module.exports = { app };

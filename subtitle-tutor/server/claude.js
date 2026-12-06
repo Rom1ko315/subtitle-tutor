@@ -5,7 +5,7 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
-const { REPLY_SCHEMA } = require('./prompts');
+const { replySchema } = require('./prompts');
 const log = require('./log').logger('claude');
 
 const DATA_DIR = require('./paths').dataDir();
@@ -109,7 +109,7 @@ function baseArgs(systemPrompt, { schema = true } = {}) {
     '--strict-mcp-config',    // ignore user MCP servers
     '--setting-sources', '',  // ignore hooks/plugins from user settings
   ];
-  if (schema) args.push('--json-schema', JSON.stringify(REPLY_SCHEMA));
+  if (schema) args.push('--json-schema', JSON.stringify(replySchema(settings.get().features)));
   if (c.model) args.push('--model', c.model);
   if (c.effort) args.push('--effort', c.effort);
   return args;

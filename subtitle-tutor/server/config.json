@@ -5,6 +5,15 @@
     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
   },
   "python": "",
+  "features": {
+    "companionMode": false,
+    "proactive": false,
+    "assessment": false,
+    "recheck": false,
+    "quiz": false,
+    "evalTracking": false,
+    "dualSubtitles": false
+  },
   "profile": "balance",
   "whisper": {
     "model": "large-v3-turbo",
