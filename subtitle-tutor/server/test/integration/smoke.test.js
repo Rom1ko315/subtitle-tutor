@@ -82,10 +82,10 @@ test('isolated Subtitle Tutor server smoke', async (t) => {
     const videoId = 'smoke-en-short';
     const started = performance.now();
     try {
-      for (const { start, end, data } of fragments) {
+      for (const [i, { start, end, data }] of fragments.entries()) {
         const reply = await post(url, '/stream/push', {
           videoId, sb: 1, mime: 'audio/mp4; codecs="mp4a.40.2"', start, end,
-          init: init.toString('base64'), data: data.toString('base64'),
+          init: i === 0 ? init.toString('base64') : undefined, reuseInit: i > 0, data: data.toString('base64'),
         }, 30000);
         assert.equal(reply.ok, true);
         assert.equal(reply.skipped, undefined);

@@ -1,5 +1,10 @@
 const http = require('node:http');
 
+const streamLines = [
+  { start: 1, end: 3.5, text: 'The quick brown fox jumps over the lazy dog.', lang: 'en', seq: 1 },
+  { start: 4, end: 6, text: 'We are testing the speech recognizer today.', lang: 'en', seq: 2 },
+];
+
 async function startLoopbackServer(server) {
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -16,6 +21,7 @@ async function startLoopbackServer(server) {
 
 async function startFakeServer() {
   const requests = [];
+  const streamJobs = new Map();
   const server = http.createServer(async (req, res) => {
     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
     const record = { method: req.method, path, body: null };
@@ -41,14 +47,26 @@ async function startFakeServer() {
       case '/marks':
         response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
         break;
-      case '/stream/tick':
-        response = { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' };
+      case '/stream/push':
+        streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));
+        response = { ok: true };
+        break;
+      case '/stream/tick': {
+        const { videoId, t, since = 0 } = record.body;
+        const end = streamJobs.get(videoId);
+        response = end === undefined ? { status: 'none' } : {
+          status: 'ok', error: null, lines: streamLines.filter((line) => line.seq > since),
+          seq: streamLines.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: 'en',
+        };
+        break;
+      }
+      case '/stream/stop':
+        streamJobs.delete(record.body.videoId);
+        response = { ok: true };
         break;
       case '/translate/lines':
         response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
         break;
-      default:
-        if (path.startsWith('/stream/')) response = { ok: true };
     }
     if (!response) {
       res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
@@ -56,7 +74,7 @@ async function startFakeServer() {
     }
     res.end(JSON.stringify(response));
   });
-  return { ...await startLoopbackServer(server), requests };
+  return { ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id) };
 }
 
-module.exports = { startFakeServer, startLoopbackServer };
+module.exports = { startFakeServer, startLoopbackServer, streamLines };

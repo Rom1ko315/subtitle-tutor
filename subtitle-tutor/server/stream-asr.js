@@ -31,7 +31,7 @@ let decodeChain = Promise.resolve();
 function job(videoId) {
   let j = jobs.get(videoId);
   if (!j) {
-    j = { videoId, frags: [], covered: [], lines: [], seq: 0, t: 0, tWall: Date.now(), paused: true, rate: 1, seen: Date.now(), pushedAt: 0, langs: {}, error: null, retryAt: 0, chunks: 0 };
+    j = { videoId, frags: [], inits: new Map(), covered: [], lines: [], seq: 0, t: 0, tWall: Date.now(), paused: true, rate: 1, seen: Date.now(), pushedAt: 0, langs: {}, error: null, retryAt: 0, chunks: 0 };
     jobs.set(videoId, j);
   }
   j.seen = Date.now();
@@ -69,12 +69,17 @@ function decode(init, data, mime) {
   return r;
 }
 
-async function push({ videoId, sb, mime = '', start, end, init, data }) {
+async function push({ videoId, sb, mime = '', start, end, init, reuseInit, data }) {
   start = Number(start);
   end = Number(end);
   if (!videoId || !data || !isFinite(start) || !(end > start)) throw Object.assign(new Error('bad fragment'), { status: 400 });
+  if (reuseInit && !jobs.get(String(videoId))?.inits.has(sb)) {
+    throw Object.assign(new Error('stream_init_required'), { status: 409 });
+  }
   const j = job(String(videoId));
-  const pcm = await decode(init ? Buffer.from(init, 'base64') : null, Buffer.from(data, 'base64'), mime);
+  const header = reuseInit ? j.inits.get(sb) : init ? Buffer.from(init, 'base64') : null;
+  const pcm = await decode(header, Buffer.from(data, 'base64'), mime);
+  if (init && header) j.inits.set(sb, header);
   if (pcm.length < RATE / 5) return { ok: true, skipped: true };
   // the same stretch appended again (after a seek or a quality switch) replaces the old copy
   j.frags = j.frags.filter((f) => f.end <= start + 0.1 || f.start >= end - 0.1);
@@ -274,7 +279,7 @@ async function loop() {
   }
 }
 
-// The panel reports the playback position and takes the lines recognized since `since`.
+// The extension reports the playback position and takes the lines recognized since `since`.
 function tick({ videoId, t, paused, rate, since = 0 }) {
   const j = jobs.get(String(videoId));
   if (!j) return { status: 'none' };

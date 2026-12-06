@@ -19,16 +19,20 @@
 
   const panelActive = () => Date.now() - panelSeenAt < 20000;
   const alive = () => !!(chrome.runtime && chrome.runtime.id);
-  const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+  const { isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
+  const isYouTube = isYouTubeHost(location.hostname);
   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
   const WATCH_PERIOD_MS = 15_000;
   const pendingWatch = new Map();
   let ytMeta = null;
+  let ytMetaPage = '';
   let watchSession = null;
   const watchFrames = new Map();
   let watchOwner = isTop ? window : null;
   let watchGrantedAt = -Infinity;
   let watchAdvertised = false;
+  let subtitleOwner = isTop ? window : null;
+  let subtitleGrantedAt = -Infinity;
 
   function watchPlaying() {
     return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
@@ -37,20 +41,29 @@
   function updateWatchOwner(score, nowMs) {
     const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
     if (!isTop) {
-      if (audibleScore || watchAdvertised) {
-        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
-        watchAdvertised = audibleScore > 0;
+      if (score || watchAdvertised) {
+        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore, subtitleScore: score }, '*');
+        watchAdvertised = score > 0;
       }
       return;
     }
 
     let bestScore = audibleScore;
     let owner = window;
+    let bestSubtitleScore = score;
+    let nextSubtitleOwner = window;
     for (const [frame, candidate] of watchFrames) {
-      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
-      else if (candidate.score > bestScore) {
+      if (nowMs - candidate.seen > 5000) {
+        watchFrames.delete(frame);
+        continue;
+      }
+      if (candidate.score > bestScore) {
         bestScore = candidate.score;
         owner = frame;
+      }
+      if (candidate.subtitleScore > bestSubtitleScore) {
+        bestSubtitleScore = candidate.subtitleScore;
+        nextSubtitleOwner = frame;
       }
     }
     if (owner !== watchOwner && watchOwner !== window) {
@@ -58,16 +71,27 @@
     }
     watchOwner = owner;
     if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+    if (nextSubtitleOwner !== subtitleOwner && subtitleOwner !== window) {
+      subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: false }, '*');
+    }
+    subtitleOwner = nextSubtitleOwner;
+    if (subtitleOwner !== window) subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: true }, '*');
   }
 
   window.addEventListener('message', ({ source, data }) => {
     if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
         Number.isFinite(data.score) && data.score >= 0) {
-      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
+      const subtitleScore = Number.isFinite(data.subtitleScore) ? data.subtitleScore : 0;
+      if (data.score || subtitleScore) watchFrames.set(source, { score: data.score, subtitleScore, seen: performance.now() });
       else watchFrames.delete(source);
     } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
       watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
       watchTick();
+    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-owner') {
+      subtitleGrantedAt = data.selected === true ? performance.now() : -Infinity;
+      syncSubtitles();
+    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-key') {
+      if (!editableFocus()) handleSubtitleKey(data.key);
     }
   });
 
@@ -150,6 +174,14 @@
     watchSession = null;
     if (!pendingWatch.size) clearInterval(reportTimer);
     domObserver && domObserver.disconnect();
+    adObserver?.disconnect();
+    closeSubtitlePort();
+    subVideo = null;
+    if (overlayFrame) cancelAnimationFrame(overlayFrame);
+    overlayFrame = 0;
+    overlay?.resize.disconnect();
+    overlay?.host.remove();
+    overlay = null;
   }
 
   // ---------------- video discovery ----------------
@@ -207,22 +239,34 @@
   const handlers = {
     timeupdate: () => {
       if (!main.seeking) lastTime = main.currentTime;
+      renderOverlay();
     },
     seeking: () => {
+      clearOverlayForSeek();
       const byUs = Date.now() < ourSeekUntil;
       send({ type: 'cs:event', event: 'seek', from: lastTime, to: main.currentTime, byUs, state: state(), isTop });
       lastTime = main.currentTime;
     },
-    play: () => send({ type: 'cs:event', event: 'play', state: state(), isTop }),
-    pause: () => send({ type: 'cs:event', event: 'pause', byUs: Date.now() < ourPauseUntil, state: state(), isTop }),
+    play: () => {
+      renderOverlay();
+      send({ type: 'cs:event', event: 'play', state: state(), isTop });
+    },
+    pause: () => {
+      renderOverlay();
+      send({ type: 'cs:event', event: 'pause', byUs: Date.now() < ourPauseUntil, state: state(), isTop });
+    },
     ratechange: () => send({ type: 'cs:event', event: 'ratechange', state: state(), isTop }),
     ended: () => send({ type: 'cs:event', event: 'ended', state: state(), isTop }),
     waiting: () => send({ type: 'cs:event', event: 'waiting', state: state(), isTop }),
     playing: () => send({ type: 'cs:event', event: 'playing', state: state(), isTop }),
-    seeked: () => send({ type: 'cs:event', event: 'seeked', state: state(), isTop }),
+    seeked: () => {
+      renderOverlay();
+      send({ type: 'cs:event', event: 'seeked', state: state(), isTop });
+    },
     loadedmetadata: () => {
       sentTracks.clear();
       scanTracks();
+      syncSubtitles();
     },
   };
 
@@ -383,8 +427,18 @@
       unduck();
       return;
     }
-    if (msg.type === 'panel:mse') {
-      window.postMessage({ __stMse: msg.on ? 'on' : 'off' }, '*');
+    if (msg.type === 'asr:panel-connect') {
+      if (!main) pickMain();
+      syncSubtitles();
+      if (subVideo) {
+        panelConnecting = true;
+        ensureSubtitlePort();
+      }
+      sendResponse({ source: subVideo?.source });
+      return;
+    }
+    if (msg.type === 'asr:toggle-subs') {
+      if (!editableFocus()) routeSubtitleKey('KeyC');
       return;
     }
     if (msg.type === 'yt:refetch' && isTop) {
@@ -441,13 +495,420 @@
     duckedFrom = null;
   }
 
-  // ---------------- hotkeys (only while the panel is open) ----------------
+  // ---------------- subtitles over the video ----------------
+  const { createCueTrack, cueIndex, neighbours, mergeCueLines } = globalThis.ST_Cues;
+  const emptyTrack = createCueTrack([]);
+  let subVideo = null;
+  let subChoices = {};
+  let preferencesReady = false;
+  let asrPort = null;
+  let bgAsrOn = false;
+  let panelConnecting = false;
+  let overlay = null;
+  let translationRequest = 0;
+  let translation = null;
+  let overlayFrame = 0;
+  let overlayStrings = null;
+  let overlayLang = 'ru';
+  let observedPlayer = null;
+  let adWasShowing = false;
+  const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
+
+  chrome.storage.local.get(['subsByChannel', 'settings']).then(({ subsByChannel, settings }) => {
+    subChoices = subsByChannel || {};
+    overlayLang = settings?.uiLang || 'ru';
+    preferencesReady = true;
+    syncSubtitles();
+  }).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes.settings) {
+      overlayLang = changes.settings.newValue?.uiLang || 'ru';
+      overlayStrings?.setLang(overlayLang);
+      if (overlay) labelOverlay();
+    }
+    if (changes.subsByChannel) {
+      subChoices = changes.subsByChannel.newValue || {};
+      syncSubtitles();
+    }
+  });
+
+  function ownsSubtitleVideo() {
+    return isTop ? subtitleOwner === window : performance.now() - subtitleGrantedAt <= 5000;
+  }
+
+  function editableFocus(event) {
+    const editable = (el) => el instanceof HTMLElement &&
+      (el.matches('input, textarea, select, [role="textbox"]') || el.isContentEditable);
+    return document.designMode === 'on' || editable(document.activeElement) || event?.composedPath().some(editable);
+  }
+
+  function routeSubtitleKey(key, repeat = false) {
+    if (isTop && subtitleOwner !== window) {
+      if (!repeat) subtitleOwner.postMessage({ __subtitleTutor: 'subs-key', key }, '*');
+      return true;
+    }
+    if (!main && !repeat) pickMain();
+    if (!main || !ownsSubtitleVideo()) return false;
+    if (!repeat) handleSubtitleKey(key);
+    return true;
+  }
+
+  function handleSubtitleKey(key) {
+    if (!main || !ownsSubtitleVideo()) return;
+    syncSubtitles();
+    if (key === 'KeyC') {
+      subVideo.choice = !subVideo.enabled;
+      syncSubtitles();
+    } else if (key === 'KeyT') {
+      void translateCurrentCue();
+    }
+  }
+
+  function makeTrack(lines) {
+    return createCueTrack(lines.filter((l) => Number.isFinite(l.start) && typeof l.text === 'string' && l.text.trim())
+      .sort((a, b) => a.start - b.start));
+  }
+
+  function isYouTubeAd() {
+    return isYouTube && !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
+  }
+
+  function updateYouTubeAd() {
+    const adShowing = isYouTubeAd();
+    if (adShowing === adWasShowing) return;
+    adWasShowing = adShowing;
+    if (adShowing) {
+      clearOverlayForSeek();
+      return;
+    }
+    if (bgAsrOn) setMseForwarding(true, true);
+    reportSubtitleTime();
+    renderOverlay();
+  }
+
+  function observeYouTubeAd() {
+    if (!adObserver) return;
+    const player = document.getElementById('movie_player');
+    if (player === observedPlayer) return;
+    adObserver.disconnect();
+    observedPlayer = player;
+    if (player) adObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+    updateYouTubeAd();
+  }
+
+  function followSubtitleVideo() {
+    if (subVideo.video === main) return;
+    subVideo.video = main;
+    clearOverlayForSeek();
+    if (overlay) {
+      overlay.resize.disconnect();
+      if (main) overlay.resize.observe(main);
+    }
+  }
+
+  function updateSubtitleSource(url, key) {
+    if (subVideo?.key === key) {
+      followSubtitleVideo();
+      return;
+    }
+
+    if (subVideo) {
+      portSend({ type: 'cs:asr-leave' });
+      setMseForwarding(false);
+    }
+    subVideo = main ? {
+      video: null, key, youtubeId: isYouTube ? youtubeId(url) : null,
+      source: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      enabled: false, stream: emptyTrack,
+    } : null;
+    if (subVideo) followSubtitleVideo();
+    else clearOverlayForSeek();
+  }
+
+  function syncSubtitles() {
+    const url = new URL(location.href);
+    const key = webVideoId(url.href);
+    updateSubtitleSource(url, key);
+    observeYouTubeAd();
+    const s = subVideo;
+    if (!s || !alive()) return;
+    const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
+    if (s.choice !== undefined && channel && preferencesReady) {
+      const enabled = s.choice;
+      subChoices = { ...subChoices, [channel]: enabled };
+      s.choice = undefined;
+      send({ type: 'cs:subs-preference', channel, enabled });
+    }
+    if (!main) return;
+    if (!ownsSubtitleVideo()) {
+      s.enabled = false;
+      selectSubtitleStream(false);
+      renderOverlay();
+      return;
+    }
+    const enabled = s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true);
+    if (s.enabled && !enabled) clearOverlayForSeek();
+    s.enabled = !!enabled;
+    if (s.enabled && s.youtubeId && !s.captionRequest) {
+      s.captionRequest = s.source;
+      s.captionDeadline = Date.now() + 25_000;
+      window.postMessage({ __subtitleTutor: 'yt-overlay-request', videoId: s.youtubeId, requestId: s.captionRequest }, '*');
+    }
+    const waitingForAuthor = s.youtubeId && s.author === undefined && Date.now() < s.captionDeadline;
+    selectSubtitleStream(s.enabled && !s.author?.lines.length && !waitingForAuthor);
+    renderOverlay();
+    if (s.enabled) positionOverlay();
+  }
+
+  function portSend(message) {
+    if (!asrPort || !subVideo) return;
+    try { asrPort.postMessage({ ...message, source: subVideo.source }); } catch {}
+  }
+
+  function setMseForwarding(on, replay = false) {
+    if (on !== bgAsrOn || replay) window.postMessage({ __stMse: on ? 'on' : 'off' }, '*');
+    bgAsrOn = on;
+  }
+
+  function selectSubtitleStream(wanted) {
+    if (!subVideo || subVideo.wantsStream === wanted) return;
+    subVideo.wantsStream = wanted;
+    if (asrPort) portSend({ type: 'cs:asr-select', overlay: wanted });
+    else if (wanted) ensureSubtitlePort();
+  }
+
+  function ensureSubtitlePort() {
+    if (asrPort || !subVideo || !alive()) return;
+    const port = chrome.runtime.connect({ name: 'asr' });
+    asrPort = port;
+    port.onMessage.addListener((msg) => {
+      if (asrPort !== port || msg.source !== subVideo?.source) return;
+      if (msg.type === 'asr:state') {
+        panelConnecting = false;
+        setMseForwarding(msg.active, msg.replay);
+        if (msg.active) reportSubtitleTime();
+      } else if (msg.type === 'asr:stopped') {
+        panelConnecting = false;
+        setMseForwarding(false);
+        subVideo.wantsStream = undefined;
+        subVideo.stream = emptyTrack;
+        if ((msg.reason === 'tab-navigation' || msg.reason === 'document-navigation') &&
+            subVideo.key === webVideoId(location.href)) syncSubtitles();
+      } else if (msg.type === 'asr:lines' && msg.lines.length) {
+        subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+      }
+      renderOverlay();
+    });
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      if (asrPort !== port) return;
+      const retry = bgAsrOn || subVideo?.wantsStream || panelConnecting;
+      asrPort = null;
+      panelConnecting = !!retry;
+      setMseForwarding(false);
+      if (retry) setTimeout(ensureSubtitlePort, 250);
+    });
+    portSend({ type: 'cs:asr-select', overlay: subVideo.wantsStream === true });
+  }
+
+  function closeSubtitlePort() {
+    const port = asrPort;
+    asrPort = null;
+    panelConnecting = false;
+    port?.disconnect();
+    setMseForwarding(false);
+  }
+
+  function reportSubtitleTime() {
+    if (!bgAsrOn || !main || isYouTubeAd()) return;
+    portSend({
+      type: 'cs:time', t: main.currentTime, paused: main.paused || main.ended || main.seeking || main.readyState < 3,
+      rate: main.playbackRate,
+    });
+  }
+
+  function labelOverlay() {
+    overlay.status.setAttribute('aria-label', overlayStrings?.t('overlay_asr_waiting') || '');
+    overlay.status.title = overlayStrings?.t('overlay_asr_waiting') || '';
+  }
+
+  function createOverlay() {
+    const host = document.createElement('div');
+    host.dataset.stSubsOverlay = '';
+    host.hidden = true;
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = `
+      :host {
+        all: initial !important; position: fixed !important; z-index: 2147483647 !important;
+        left: var(--st-left, 0px) !important; top: var(--st-top, 0px) !important;
+        width: var(--st-width, 0px) !important;
+        pointer-events: none !important; display: flex !important; flex-direction: column !important;
+        align-items: center !important; gap: .15em !important; margin: 0 !important;
+        padding: 0 !important; overflow: visible !important; border: 0 !important;
+        background: transparent !important; color: white !important;
+        transform: translateY(-100%) !important;
+        font: 600 var(--st-font-size, 22px)/1.25 system-ui, sans-serif !important;
+      }
+      :host([hidden]), [hidden] { display: none !important; }
+      .line, .translation {
+        box-sizing: border-box; max-width: 90%; padding: .18em .48em; border-radius: .24em;
+        overflow: hidden; overflow-wrap: anywhere; text-align: center; background: rgb(0 0 0 / 78%);
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+      }
+      .with-translation, .translation { -webkit-line-clamp: 1; }
+      .word {
+        all: unset; display: inline; cursor: pointer; pointer-events: auto;
+      }
+      .word:hover, .word:focus-visible { text-decoration: underline; }
+      .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
+    `;
+    const line = document.createElement('div');
+    line.className = 'line';
+    line.hidden = true;
+    line.addEventListener('click', (event) => {
+      const word = event.target.closest('.word');
+      if (!word) return;
+      event.stopPropagation();
+      word.blur();
+    });
+    const translated = document.createElement('div');
+    translated.className = 'translation';
+    translated.hidden = true;
+    const status = document.createElement('div');
+    status.className = 'status';
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    root.append(style, line, translated, status);
+    const resize = new ResizeObserver(positionOverlay);
+    resize.observe(main);
+    overlay = { host, line, translated, status, resize };
+    import(chrome.runtime.getURL('i18n.js')).then((strings) => {
+      overlayStrings = strings;
+      strings.setLang(overlayLang);
+      labelOverlay();
+    }).catch(() => {});
+    positionOverlay();
+  }
+
+  function positionOverlay() {
+    if (!overlay || !main || overlay.host.hidden) return;
+    const { host } = overlay;
+    const fullscreen = document.fullscreenElement;
+    const parent = fullscreen?.contains(main) ? fullscreen : document.documentElement;
+    if (host.parentNode !== parent) {
+      if (host.matches(':popover-open')) host.hidePopover();
+      parent.append(host);
+    }
+    // A fullscreen video is a replaced element; render its child in the top layer.
+    if (parent === main && !host.matches(':popover-open')) {
+      host.popover = 'manual';
+      host.showPopover();
+    } else if (parent !== main) {
+      host.removeAttribute('popover');
+    }
+    const rect = main.getBoundingClientRect();
+    host.style.setProperty('--st-left', rect.left + 'px');
+    host.style.setProperty('--st-top', rect.bottom - rect.height * 0.1 + 'px');
+    host.style.setProperty('--st-width', rect.width + 'px');
+    host.style.setProperty('--st-font-size', Math.max(14, Math.min(42, rect.height * 0.049)) + 'px');
+  }
+
+  function paintCue(text) {
+    const { line } = overlay;
+    if (overlay.text === text) return;
+    overlay.text = text;
+    line.hidden = !text;
+    const words = (text || '').split(/([\p{L}\p{M}\p{N}]+(?:['’\u002D][\p{L}\p{M}\p{N}]+)*)/u);
+    line.replaceChildren(...words.map((word, i) => {
+      if (i % 2 === 0) return document.createTextNode(word);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'word';
+      button.textContent = button.dataset.word = word;
+      return button;
+    }));
+  }
+
+  function overlayTrack() {
+    if (!subVideo?.enabled) return emptyTrack;
+    return subVideo.author?.lines.length ? subVideo.author : subVideo.wantsStream ? subVideo.stream : emptyTrack;
+  }
+
+  function renderOverlay() {
+    const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
+    const track = enabled ? overlayTrack() : emptyTrack;
+    const cue = track.lines[cueIndex(track, main?.currentTime)];
+    const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
+    const translated = enabled && translation?.text;
+    if (!cue && !waiting && !translated) {
+      if (overlay) overlay.host.hidden = true;
+    } else {
+      if (!overlay) createOverlay();
+      const wasHidden = overlay.host.hidden;
+      paintCue(cue?.text);
+      overlay.status.hidden = !waiting || !!translated;
+      if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
+      overlay.translated.hidden = !translated;
+      overlay.line.classList.toggle('with-translation', !!translated);
+      overlay.host.hidden = false;
+      if (wasHidden) positionOverlay();
+    }
+    if (enabled && !main.paused && !main.ended && !overlayFrame) {
+      overlayFrame = requestAnimationFrame(() => {
+        overlayFrame = 0;
+        renderOverlay();
+      });
+    }
+  }
+
+  function clearOverlayForSeek() {
+    translationRequest++;
+    translation = null;
+    if (!overlay) return;
+    paintCue(undefined);
+    overlay.host.hidden = true;
+  }
+
+  async function translateCurrentCue() {
+    const track = overlayTrack();
+    const { lines, index } = neighbours(track.lines, cueIndex(track, main.currentTime));
+    if (index < 0 || main.seeking || isYouTubeAd()) return;
+    const id = ++translationRequest;
+    const result = await chrome.runtime.sendMessage({
+      type: 'cs:asr-translate', lines: lines.map((line) => line.text), from: lines[index].lang === 'ru' ? 'ru' : 'en',
+    }).catch(() => null);
+    if (id !== translationRequest || !subVideo?.enabled) return;
+    const key = result?.error === 'local_busy' ? 'local_busy' : 'local_down';
+    const text = result?.lines?.[index] || overlayStrings?.t(key);
+    if (!text) return;
+    const shown = translation = { text };
+    renderOverlay();
+    setTimeout(() => {
+      if (translation !== shown) return;
+      translation = null;
+      renderOverlay();
+    }, 5000);
+  }
+
+  window.addEventListener('scroll', positionOverlay, true);
+  window.addEventListener('resize', positionOverlay);
+  document.addEventListener('fullscreenchange', positionOverlay);
+
+  // ---------------- hotkeys ----------------
   let pttDown = false;
   const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!panelActive() || !e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (!panelActive()) return;
       if (e.code === 'Space') {
         e.preventDefault();
         e.stopPropagation();
@@ -485,22 +946,31 @@
   });
 
   // ---------------- YouTube metadata and transcript relay ----------------
-  if (isTop && isYouTube) {
+  if (isYouTube) {
     window.addEventListener('message', (e) => {
       if (e.source !== window || !e.data) return;
       if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
         ytMeta = e.data;
+        ytMetaPage = webVideoId(location.href);
         watchTick();
+        syncSubtitles();
       }
-      if (e.data.__subtitleTutor === 'yt-transcript' && panelActive()) {
+      if (e.data.__subtitleTutor === 'yt-transcript' && isTop && panelActive()) {
         const { videoId, lang, kind, lines, error } = e.data;
         send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+      }
+      if (e.data.__subtitleTutor === 'yt-overlay-transcript' && subVideo &&
+          e.data.videoId === subVideo.youtubeId && e.data.requestId === subVideo.captionRequest) {
+        const { lang, kind, lines } = e.data;
+        subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
+          ? makeTrack(lines) : null;
+        syncSubtitles();
       }
     });
     window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
   }
 
-  // ---------------- buffered audio of the player (mse_tap.js, MAIN world -> side panel) ----------------
+  // ---------------- buffered audio of the player (mse_tap.js -> background port) ----------------
   const b64 = (buf) => {
     const u8 = new Uint8Array(buf);
     let s = '';
@@ -508,11 +978,12 @@
     return btoa(s);
   };
   window.addEventListener('message', (e) => {
-    if (e.source !== window || !e.data || e.data.__stMse !== 'frag' || !panelActive()) return;
+    if (e.source !== window || !e.data || e.data.__stMse !== 'frag' || !bgAsrOn || !asrPort) return;
     const f = e.data;
     // only the main video's buffer, not an ad player's
-    if (!main || (f.src && main.currentSrc !== f.src)) return;
-    send({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
+    if (!main || isYouTubeAd() || (f.src && main.currentSrc !== f.src)) return;
+    if (!(f.data instanceof ArrayBuffer) || (f.init && !(f.init instanceof ArrayBuffer))) return;
+    portSend({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
   });
 
   // ---------------- SPA navigation (top frame) ----------------
@@ -523,6 +994,11 @@
     sampleAndFlushWatch();
     watchSession = null;
     watchGrantedAt = -Infinity;
+    subtitleGrantedAt = -Infinity;
+    portSend({ type: 'cs:asr-leave' });
+    closeSubtitlePort();
+    subVideo = null;
+    clearOverlayForSeek();
     if (watchAdvertised) {
       window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
       watchAdvertised = false;
@@ -544,6 +1020,8 @@
     const score = pickMain();
     updateWatchOwner(score, nowMs);
     watchTick(nowMs);
+    syncSubtitles();
+    reportSubtitleTime();
     report(score);
     // Safety: never leave the video ducked if the panel disappeared.
     if (!panelActive() && duckedFrom != null) unduck();

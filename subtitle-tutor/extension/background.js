@@ -1,6 +1,6 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
-importScripts('lib/watch.js');
+importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -30,6 +30,25 @@ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
 const { prorateWatchSeconds } = globalThis.ST_Watch;
 let watchStorage = Promise.resolve();
 let watchFlush = null;
+
+async function localServerUrl() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+}
+
+async function postLocalJson(route, body, timeout, server) {
+  const response = await fetch((server || await localServerUrl()) + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeout),
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+  return json;
+}
+
+importScripts('bg-asr.js');
 
 function serializeWatchStorage(operation) {
   const result = watchStorage.then(operation);
@@ -68,15 +87,7 @@ async function postWatchBatches() {
   while (true) {
     const batch = await withWatchQueue((items) => items.slice(0, 100));
     if (!batch.length) return;
-    const { settings } = await chrome.storage.local.get('settings');
-    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
-    const response = await fetch(server + '/journal/watch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: batch }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) return;
+    await postLocalJson('/journal/watch', { items: batch }, 10_000);
     // Appends can run during the request. Remove only the prefix the server accepted.
     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
   }
@@ -110,6 +121,11 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 // ---------------- hotkeys ----------------
 chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command === 'toggle-subs') {
+    const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+    if (target) chrome.tabs.sendMessage(target.id, { type: 'asr:toggle-subs' }, { frameId: 0 }).catch(() => {});
+    return;
+  }
   if (panelPorts.size) {
     chrome.runtime.sendMessage({ type: 'bg:command', command }).catch(() => {});
     return;
@@ -133,7 +149,11 @@ chrome.runtime.onConnect.addListener((port) => {
       await stopCapture();
       // Restore video volume / stop hotkey interception in all tabs.
       const tabs = await chrome.tabs.query({});
-      for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: 'panel:bye' }).catch(() => {});
+      if (panelPorts.size) return;
+      for (const t of tabs) {
+        chrome.tabs.sendMessage(t.id, { type: 'panel:bye' }).catch(() => {});
+        globalThis.ST_BgAsr.releasePanel(t.id).catch(() => {});
+      }
       chrome.runtime.sendMessage({ type: 'panel:bye' }).catch(() => {}); // player pages
     }
   });

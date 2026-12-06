@@ -1,8 +1,8 @@
 // MAIN world, all frames. Taps the audio that the page's own player has already downloaded and buffered
 // ahead (Media Source Extensions), so the server can recognize speech before it is heard. Nothing is
 // fetched: these are the bytes the player appended to its audio SourceBuffer. Recent fragments are kept
-// in memory; they go out (window.postMessage -> content.js -> side panel -> server) only while the
-// panel asks for them.
+// in memory; they go out (window.postMessage -> content.js -> background -> server) only while
+// a stream is active.
 (() => {
   if (window.__stMseTap || typeof MediaSource === 'undefined' || typeof SourceBuffer === 'undefined') return;
   window.__stMseTap = true;
@@ -14,6 +14,8 @@
   let kept = []; // {id, mime, src, start, end, init, data}
   let bytes = 0;
   let forward = false;
+  const isYouTube = /(^|\.)(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(location.hostname);
+  const isAd = () => isYouTube && !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
 
   const origUrl = URL.createObjectURL;
   URL.createObjectURL = function (obj) {
@@ -77,6 +79,7 @@
         const copy = src.slice().buffer; // the player may reuse its buffer
         const before = ranges(this);
         const init = src.length >= 8 && isInit(src);
+        const appendingAd = isAd();
         this.addEventListener(
           'updateend',
           () => {
@@ -85,6 +88,7 @@
               if (init) m.init = copy; // initialization segment: needed to decode the fragments after it
               return;
             }
+            if (appendingAd || isAd()) return;
             // a fragment that carries its own header decodes without the stored one
             const f = { id: m.id, mime: m.mime, src: msUrl.get(m.ms) || '', start: parts[0][0], end: parts[parts.length - 1][1], init: init ? null : m.init, data: copy };
             keep(f);

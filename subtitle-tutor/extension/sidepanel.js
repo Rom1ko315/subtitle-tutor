@@ -5,8 +5,10 @@ import { t, setLang, applyI18n } from './i18n.js';
 import { PcmCapture, Vad, encodeWav, Player } from './audio.js';
 import { createLearning } from './learning-panel.js';
 import { createTabAsr } from './tabasr.js';
+import './lib/video-id.js';
 
 const $ = (id) => document.getElementById(id);
+const { hashStr, webVideoId } = globalThis.ST_VideoId;
 
 // ============================================================ settings
 const DEFAULTS = {
@@ -21,7 +23,7 @@ const DEFAULTS = {
   micMode: 'ptt',
   userSpeech: 'pause',
   autoResume: true,
-  autoAsr: true,
+  autoAsr: false,
   duckLevel: 0.2,
   server: 'http://127.0.0.1:8765',
   profile: 'balance',
@@ -102,11 +104,6 @@ function tabState(id) {
 }
 const cur = () => (tabId != null ? tabState(tabId) : null);
 
-function hashStr(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return h.toString(36);
-}
 // Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
 const PLAYER_URL = chrome.runtime.getURL('player.html');
 const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
@@ -118,15 +115,7 @@ function videoIdFromUrl(url) {
       return h ? 'file:' + h : 'player:none';
     }
     if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
-    const u = new URL(url);
-    if (/(^|\.)youtube\.com$/.test(u.hostname)) {
-      const v = u.searchParams.get('v') || (u.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
-      if (v) return 'yt:' + v;
-    }
-    if (u.hostname === 'youtu.be') return 'yt:' + u.pathname.slice(1, 12);
-    [...u.searchParams.keys()].filter((k) => /^utm_|^fbclid$|^gclid$/.test(k)).forEach((k) => u.searchParams.delete(k));
-    // Hash is kept: sites like HDRezka encode season/episode in it.
-    return u.hostname + ':' + hashStr(u.pathname + u.search + u.hash);
+    return webVideoId(url);
   } catch {
     return 'unknown';
   }
@@ -295,6 +284,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'off:result') return onAsrResult(msg);
   if (msg.type === 'off:error') return onAsrError(msg);
   if (msg.type === 'off:chunk') return onAsrChunk(msg);
+  if (msg.type === 'asr:lines') return onBackgroundAsr(msg);
   if (msg.type === 'off:ended') {
     asrRunning = false;
     updateSourceUi();
@@ -385,9 +375,6 @@ function onContent(msg, sender) {
       updateSourceUi();
       break;
     }
-    case 'cs:mse':
-      if (streamAsr && sender.tab.id === streamAsr.tabId && ts.videoId === streamAsr.videoId && (ts.mainFrame == null || fid === ts.mainFrame)) pushMse(msg);
-      break;
     case 'cs:hotkey':
       if (sender.tab.id === tabId) onHotkey(msg.key, msg.phase);
       break;
@@ -478,76 +465,59 @@ function asrConfig(msg) {
   else chrome.runtime.sendMessage({ type: 'off:config', target: 'offscreen', ...msg }).catch(() => {});
 }
 
-// Look-ahead recognition from the player's own buffer (mse_tap.js -> /stream/*): the text is ready
-// before it is heard. Tab capture stays as the fallback for players without Media Source, DRM, or
-// pages opened before the extension was (re)loaded.
-let streamAsr = null; // {videoId, tabId, frags, since, pushing, ahead, buffered, askedAt, busy}
+// The worker owns MSE recognition. The panel can fall back to tab capture when no audio arrives.
+let streamAsr = null;
+let asrStarting = false;
 
-async function startStreamAsr(ts) {
-  if (/^(file|fileurl|player):/.test(ts.videoId)) return false;
-  const s = { videoId: ts.videoId, tabId, frags: 0, since: 0, pushing: Promise.resolve(), ahead: 0, buffered: 0, askedAt: Date.now(), busy: false };
+async function startStreamAsr(ts, id, videoId) {
+  if (/^(file|fileurl|player):/.test(videoId)) return false;
+  const s = { videoId, tabId: id, fragments: 0, ahead: 0 };
   streamAsr = s;
-  chrome.tabs.sendMessage(tabId, { type: 'panel:mse', on: true }).catch(() => {});
-  // the player keeps up to a minute or two buffered: an MSE player answers at once
-  for (let i = 0; i < 20 && !s.frags && streamAsr === s; i++) await new Promise((r) => setTimeout(r, 150));
-  if (s.frags && streamAsr === s) return true;
-  stopStreamAsr();
+  const reply = await chrome.runtime.sendMessage({
+    type: 'bg:asr-start', tabId: id, frameId: ts.mainFrame ?? 0, videoId,
+  }).catch(() => null);
+  if (reply?.state) onBackgroundAsr(reply.state);
+  if (reply?.ok) {
+    for (let i = 0; i < 20 && !s.fragments && streamAsr === s; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    if (streamAsr === s && s.fragments) return true;
+  }
+  if (streamAsr === s) await stopStreamAsr();
   return false;
 }
 
-function stopStreamAsr() {
+async function stopStreamAsr() {
   const s = streamAsr;
   if (!s) return;
   streamAsr = null;
-  chrome.tabs.sendMessage(s.tabId, { type: 'panel:mse', on: false }).catch(() => {});
-  api('/stream/stop', { videoId: s.videoId }).catch(() => {});
+  await chrome.runtime.sendMessage({ type: 'bg:asr-stop', tabId: s.tabId, videoId: s.videoId }).catch(() => {});
 }
 
-function pushMse(m) {
+function onBackgroundAsr(msg) {
+  const ts = tabs.get(msg.tabId);
   const s = streamAsr;
-  s.frags++;
-  if (asrStat) asrStat.chunkAt = asrStat.soundAt = Date.now();
-  // one at a time, in order
-  s.pushing = s.pushing
-    .then(() => api('/stream/push', { videoId: s.videoId, sb: m.sb, mime: m.mime, start: m.start, end: m.end, init: m.init, data: m.data }, { timeoutMs: 30000 }))
-    .catch((e) => onAsrError({ error: e.message }));
-}
-
-async function streamTick() {
-  const s = streamAsr;
-  if (!s || s.busy) return;
-  const ts = tabState(s.tabId);
-  if (ts.videoId !== s.videoId) return stopAsr(); // another video in that tab
-  const n = now(ts);
-  s.busy = true;
-  try {
-    const r = await api('/stream/tick', { videoId: s.videoId, t: n ? n.t : null, paused: !n || n.paused, rate: n ? n.rate : 1, since: s.since }, { timeoutMs: 5000 });
-    if (streamAsr !== s) return;
-    if (r.status === 'none') {
-      // the server restarted (or dropped the video): send the buffer again
-      if (Date.now() - s.askedAt > 10000) {
-        s.askedAt = Date.now();
-        s.since = 0;
-        chrome.tabs.sendMessage(s.tabId, { type: 'panel:mse', on: true }).catch(() => {});
-      }
-      return;
-    }
-    s.ahead = r.ahead;
-    s.buffered = r.buffered;
+  const own = s?.tabId === msg.tabId && s.videoId === msg.videoId;
+  if (!s && msg.overlay && msg.fragments && asrRunning && asrTabId === msg.tabId && asrVideoId === msg.videoId) {
+    void stopAsr();
+  }
+  if (own && msg.status === 'stopped') {
+    streamAsr = null;
+    asrRunning = false;
+    asrTabId = asrVideoId = null;
+    updateSourceUi();
+    return;
+  }
+  if (own) {
+    s.fragments = Math.max(s.fragments, msg.fragments);
+    s.ahead = msg.ahead;
     if (asrStat) {
       asrStat.replyAt = Date.now();
-      asrStat.error = r.error || '';
-      if (r.error) asrStat.errorAt = Date.now();
+      asrStat.error = msg.status === 'offline' ? 'offline' : msg.error || '';
+      if (asrStat.error) asrStat.errorAt = Date.now();
     }
-    if (r.lines.length) {
-      s.since = r.seq;
-      onStreamLines(ts, r.lines, r.lang);
-    }
-  } catch (e) {
-    onAsrError({ error: e.message });
-  } finally {
-    s.busy = false;
   }
+  if (ts?.videoId === msg.videoId && msg.lines.length) onStreamLines(ts, msg.lines, msg.lang);
 }
 
 // Lines come with their exact video time, usually well before playback reaches them.
@@ -555,14 +525,18 @@ function onStreamLines(ts, lines, lang) {
   const st = trStore(ts.videoId);
   if (!st.asr) st.asr = { lang, lines: [] };
   // already one sentence per line with exact times: the cleanup pass must not join them
-  const add = lines.map((l) => ({ start: l.start, end: l.end, text: l.text, lang: l.lang, clean: true }));
+  const key = (l) => JSON.stringify([l.start, l.end, l.text]);
+  const seen = new Set(st.asr.lines.map(key));
+  const add = lines.filter((l) => !seen.has(key(l)))
+    .map((l) => ({ start: l.start, end: l.end, text: l.text, lang: l.lang || lang || 'en', clean: true }));
+  if (!add.length) return;
   for (const l of add) st.asr.lines = st.asr.lines.filter((x) => x.end <= l.start + 0.2 || x.start >= l.end - 0.2);
   st.asr.lines = st.asr.lines.concat(add).sort((a, b) => a.start - b.start);
   persistTranscript(ts.videoId);
   const votes = asrLangVotes.get(ts.videoId) || {};
   for (const l of add) votes[l.lang] = (votes[l.lang] || 0) + l.text.length;
   asrLangVotes.set(ts.videoId, votes);
-  if (asrStat) {
+  if (asrStat && asrVideoId === ts.videoId) {
     asrStat.phrases += add.length;
     asrStat.lastText = add[add.length - 1].text;
     asrStat.phraseAt = Date.now();
@@ -571,14 +545,35 @@ function onStreamLines(ts, lines, lang) {
 }
 
 async function startAsr(fromUser = false) {
+  if (asrStarting || asrRunning) return;
+  asrStarting = true;
+  try {
+    await startAvailableAsr(fromUser);
+  } finally {
+    asrStarting = false;
+  }
+}
+
+function markAsrRunning(id, videoId) {
+  asrRunning = true;
+  asrTabId = id;
+  asrVideoId = videoId;
+  asrStat = { startedAt: Date.now(), chunkAt: 0, soundAt: 0, replyAt: 0, phraseAt: 0, phrases: 0, lastText: '', error: '', errorAt: 0 };
+  clearBanner('asr');
+}
+
+async function startAvailableAsr(fromUser) {
   const ts = cur();
-  if (!ts || !ts.videoId) return;
-  if (await startStreamAsr(ts)) {
-    asrRunning = true;
-    asrTabId = tabId;
-    asrVideoId = ts.videoId;
-    asrStat = { startedAt: Date.now(), chunkAt: 0, soundAt: 0, replyAt: 0, phraseAt: 0, phrases: 0, lastText: '', error: '', errorAt: 0 };
-    clearBanner('asr');
+  const id = tabId;
+  const videoId = ts?.videoId;
+  if (!videoId) return;
+  const foundStream = await startStreamAsr(ts, id, videoId);
+  if (id !== tabId || videoId !== ts.videoId) {
+    if (foundStream) await stopStreamAsr();
+    return;
+  }
+  if (foundStream) {
+    markAsrRunning(id, videoId);
     updateSourceUi();
     return;
   }
@@ -598,11 +593,7 @@ async function startAsr(fromUser = false) {
       if (!fromUser || !/not been invoked|activeTab|Chrome pages/i.test(err)) throw new Error(err);
       await startPickedAsr(ts);
     }
-    asrRunning = true;
-    asrTabId = tabId;
-    asrVideoId = ts.videoId;
-    asrStat = { startedAt: Date.now(), chunkAt: 0, soundAt: 0, replyAt: 0, phraseAt: 0, phrases: 0, lastText: '', error: '', errorAt: 0 };
-    clearBanner('asr');
+    markAsrRunning(id, videoId);
   } catch (e) {
     asrRunning = false;
     const why = /not been invoked|activeTab|Chrome pages/i.test(e.message) ? t('asr_need_click') : e.message;
@@ -646,8 +637,8 @@ async function startPickedAsr(ts) {
 
 async function stopAsr() {
   asrRunning = false;
-  asrTabId = null;
-  stopStreamAsr();
+  asrTabId = asrVideoId = null;
+  await stopStreamAsr();
   await pickedAsr.stop();
   await chrome.runtime.sendMessage({ type: 'bg:capture-stop' }).catch(() => {});
   updateSourceUi();
@@ -1985,12 +1976,21 @@ async function setActiveTab(id) {
   if (vid !== ts.videoId) await onVideoChanged(id, vid);
   else await loadChat(vid);
   hello();
+  const { state } = await chrome.runtime.sendMessage({ type: 'bg:asr-state', tabId: id }).catch(() => ({}));
+  if (id !== tabId) return;
+  if (state?.videoId === ts.videoId) {
+    if (state.panel && !asrStarting && !asrRunning) {
+      streamAsr = { videoId: state.videoId, tabId: id, fragments: 0, ahead: 0 };
+      markAsrRunning(id, state.videoId);
+    }
+    onBackgroundAsr(state);
+  }
   updateSourceUi();
   lastSubText = null;
   setTimeout(() => ensureInjected(id), 1500);
 }
 
-// Heartbeat: content scripts only talk while the panel is open.
+// Heartbeat for panel reports and controls.
 function hello() {
   if (tabId == null) return;
   if (isPlayerUrl(tabState(tabId).url)) chrome.runtime.sendMessage({ type: 'panel:hello', tabId }).catch(() => {});
@@ -2002,7 +2002,7 @@ async function ensureInjected(id) {
   const ts = tabState(id);
   if (ts.frames.size || id !== tabId || isPlayerUrl(ts.url)) return;
   try {
-    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'lib/cues.js', 'lib/video-id.js', 'content.js'] });
     if (/youtube\.com/.test(ts.url)) await chrome.scripting.executeScript({ target: { tabId: id }, files: ['yt_main.js'], world: 'MAIN' });
     hello();
     requestYoutube(id);
@@ -2063,7 +2063,14 @@ async function main() {
   renderSettings();
   fillVoices(null);
   setActivity('idle');
-  chrome.runtime.connect({ name: 'panel' });
+  function connectPanel() {
+    const port = chrome.runtime.connect({ name: 'panel' });
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      if (chrome.runtime.id) setTimeout(connectPanel, 250);
+    });
+  }
+  connectPanel();
 
   const win = await chrome.windows.getCurrent();
   windowId = win.id;
@@ -2087,7 +2094,6 @@ async function main() {
   setInterval(renderSubline, 250);
   setInterval(proactiveTick, 1000);
   setInterval(autoAsrTick, 1000);
-  setInterval(streamTick, 1000);
   setInterval(cleanupAsr, 30000);
   setInterval(fileTranscriptTick, 5000);
   setInterval(pollStatus, 5000);
