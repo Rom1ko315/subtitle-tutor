@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { subtitleChannelKey, webVideoId } = require('../../extension/lib/video-id.js');
+const { subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds } = require('../../extension/lib/video-id.js');
 
 const videoId = 'a1b2c3d4e5f';
 const meta = { videoId, channelId: 'UC-example' };
@@ -31,4 +31,26 @@ test('ordinary web videos retain hostname preferences and page identity', () => 
   assert.equal(subtitleChannelKey(url, meta), '127.0.0.1');
   assert.equal(webVideoId(url.href), webVideoId(url.href + '&utm_source=test'));
   assert.notEqual(webVideoId(url.href), webVideoId('http://127.0.0.1:8765/video.html?episode=3'));
+});
+
+test('capture IDs only conflict when both identify different logical videos', () => {
+  const youtube = 'https://youtu.be/' + videoId;
+  assert.equal(differentVideoIds('', 'yt:' + videoId), false);
+  assert.equal(differentVideoIds('yt:' + videoId, undefined), false);
+  assert.equal(differentVideoIds('unknown', 'yt:' + videoId), false);
+  assert.equal(differentVideoIds('yt:' + videoId, youtube), false);
+  assert.equal(differentVideoIds(youtube, 'yt:different'), true);
+
+  const player = 'chrome-extension://example/player.html';
+  const file = 'file:///D:/Video%20library/episode.mp4';
+  const provisional = fileUrlVideoId(file);
+  const aliases = new Map([[provisional, 'file:abc']]);
+  assert.equal(differentVideoIds('player:none', 'file:abc'), false);
+  assert.equal(differentVideoIds(player + '?h=abc', 'file:abc'), false);
+  assert.equal(differentVideoIds(player + '?h=abc', 'file:def'), true);
+  assert.equal(differentVideoIds(file, provisional), false);
+  assert.equal(differentVideoIds(provisional, 'file:abc'), false);
+  assert.equal(differentVideoIds(file, player + '?h=abc', aliases), false);
+  assert.equal(differentVideoIds('file:def', provisional, aliases), true);
+  assert.equal(differentVideoIds(file, 'file:///D:/other.mp4'), true);
 });

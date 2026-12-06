@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS watch_log (
 );
 CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
 CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+CREATE TABLE IF NOT EXISTS marks (
+  id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
+  prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT,
+  title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
 `);
 

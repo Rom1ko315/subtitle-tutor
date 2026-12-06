@@ -120,7 +120,19 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 // ---------------- hotkeys ----------------
+async function requestMark(tab, key) {
+  const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!target) return;
+  if (target.url?.startsWith(PLAYER_URL)) {
+    await chrome.runtime.sendMessage({ type: 'player:mark', tabId: target.id, key }).catch(() => {});
+    return;
+  }
+  const message = key ? { type: 'mark:make', key } : { type: 'mark:make' };
+  await chrome.tabs.sendMessage(target.id, message).catch(() => {});
+}
+
 chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command === 'mark') return requestMark(tab);
   if (command === 'toggle-subs') {
     const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     if (target) chrome.tabs.sendMessage(target.id, { type: 'asr:toggle-subs' }, { frameId: 0 }).catch(() => {});
@@ -133,7 +145,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   // Panel closed: basic video control still works.
   const t = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!t) return;
-  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'seek-forward': { cmd: 'seekRel', value: 5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
+  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
   if (cmd && t.url && t.url.startsWith(PLAYER_URL)) chrome.runtime.sendMessage({ type: 'player:cmd', tabId: t.id, ...cmd }).catch(() => {});
   else if (cmd) chrome.tabs.sendMessage(t.id, { type: 'cmd', ...cmd }).catch(() => {});
   if (command === 'pause-listen') chrome.sidePanel.open({ tabId: t.id }).catch(() => {});
@@ -194,6 +206,17 @@ async function stopCapture() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'bg:mark') {
+    const key = msg.key === 'm' ? 'm' : 'right';
+    requestMark(sender.tab, key).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
+  if (sender.tab && (msg.type === 'cs:mark' || msg.type === 'cs:dictionary')) {
+    const route = msg.type === 'cs:mark' ? '/marks' : '/dictionary';
+    postLocalJson(route, msg.body, route === '/marks' ? 10_000 : 28_000)
+      .then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   if (msg.type === 'cs:watch') {
     if (sender.tab?.id == null || !msg.item) return;
     enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));

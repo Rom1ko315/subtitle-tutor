@@ -3,6 +3,9 @@
 // panel can map them to video time. Used by the offscreen document (chrome.tabCapture stream) and by
 // the side panel itself (stream from the "share a tab" picker).
 import { PcmCapture, encodeWav, rms } from './audio.js';
+import './lib/video-id.js';
+
+const { differentVideoIds } = globalThis.ST_VideoId;
 
 const FRAME_MS = 20;
 const MIN_MS = 4500;
@@ -86,16 +89,18 @@ export function createTabAsr({ onResult, onError, onChunk }) {
   }
 
   async function send(chunk, startWall, endWall) {
+    const { server, tabId, videoId } = cfg;
     const wav = encodeWav(chunk);
-    const q = new URLSearchParams({ source: 'tab', videoId: cfg.videoId || '' });
+    const q = new URLSearchParams({ source: 'tab', videoId: videoId || '' });
     if (prompt) q.set('prompt', prompt.slice(-200));
     try {
-      const r = await fetch(`${cfg.server}/transcribe?${q}`, { method: 'POST', body: wav, headers: { 'content-type': 'audio/wav' } });
+      const r = await fetch(`${server}/transcribe?${q}`, { method: 'POST', body: wav, headers: { 'content-type': 'audio/wav' } });
       const j = await r.json().catch(() => ({}));
       if (r.status === 429) return;
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (tabId !== cfg.tabId || differentVideoIds(videoId, cfg.videoId)) return;
       if (j.text) prompt = j.text;
-      onResult({ tabId: cfg.tabId, videoId: cfg.videoId, startWall, endWall, result: j });
+      onResult({ tabId, videoId, startWall, endWall, result: j });
     } catch (e) {
       onError({ tabId: cfg.tabId, error: e.message });
     }

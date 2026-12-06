@@ -2,7 +2,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
-const { chromium, test: base } = require('@playwright/test');
+const { chromium, expect, test: base } = require('@playwright/test');
 const { startFakeServer, startLoopbackServer } = require('./fake-server');
 
 const extensionDir = path.resolve(__dirname, '../../extension');
@@ -60,6 +60,57 @@ async function startStaticServer() {
   return startLoopbackServer(server);
 }
 
+async function openVideo(extension, url) {
+  const page = await extension.context.newPage();
+  await page.goto(url);
+  await page.evaluate(() => window.videoReady);
+  await expect.poll(() => extension.sw.evaluate(async (url) => {
+    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+    if (!tab) return false;
+    return (await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 }))?.ok;
+  }, url).catch(() => false)).toBe(true);
+  const video = page.locator('video');
+  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
+  return { page, video };
+}
+
+async function seek(video, position) {
+  return video.evaluate((v, t) => new Promise((resolve) => {
+    if (v.currentTime === t) return resolve(t);
+    v.addEventListener('seeked', () => resolve(v.currentTime), { once: true });
+    v.currentTime = t;
+  }), position);
+}
+
+const attribute = (node, name) => node.attributes?.filter((_, i) => i % 2 === 0).includes(name);
+const children = (node) => node.children || [];
+const text = (node) => node.nodeType === 3 ? node.nodeValue : children(node).map(text).join('');
+function find(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of children(node)) {
+    const match = find(child, predicate);
+    if (match) return match;
+  }
+}
+
+async function readOverlay(cdp) {
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+  const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
+  if (!host) return { cue: '', translation: '', markDot: false };
+  const shadow = host.shadowRoots[0];
+  const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
+  const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
+  const cue = part('line') || part('line with-translation');
+  const translation = part('translation');
+  return {
+    cue: visible(cue) ? text(cue) : '',
+    translation: visible(translation) ? text(translation) : '',
+    markDot: visible(part('mark-dot')),
+    mode: shadow.shadowRootType,
+    hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
+  };
+}
+
 const test = base.extend({
   staticServer: async ({}, use) => {
     const server = await startStaticServer();
@@ -91,4 +142,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { launchWithExtension, startStaticServer, test };
+module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test };

@@ -21,7 +21,7 @@
       "matches": ["<all_urls>"],
       "all_frames": true,
       "match_about_blank": true,
-      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "content.js"],
+      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "content.js"],
       "run_at": "document_idle"
     },
     {
@@ -43,7 +43,7 @@
   "commands": {
     "pause-listen": { "suggested_key": { "default": "Alt+S" }, "description": "Пауза и слушать / Pause and listen" },
     "seek-back": { "suggested_key": { "default": "Alt+Left" }, "description": "Назад 5 с / Back 5 s" },
-    "seek-forward": { "suggested_key": { "default": "Alt+Right" }, "description": "Вперёд 5 с / Forward 5 s" },
+    "mark": { "suggested_key": { "default": "Alt+Right" }, "description": "Метка / Mark" },
     "replay-line": { "suggested_key": { "default": "Alt+R" }, "description": "Повторить фразу / Replay line" },
     "toggle-subs": { "description": "__MSG_toggle_subs__" }
   }

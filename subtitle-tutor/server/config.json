@@ -10,6 +10,9 @@
   "journal": {
     "excludeChannels": []
   },
+  "marks": {
+    "tabCaptureLagSec": 3
+  },
   "features": {
     "companionMode": false,
     "proactive": false,

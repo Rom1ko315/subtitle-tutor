@@ -8,7 +8,7 @@ import { createTabAsr } from './tabasr.js';
 import './lib/video-id.js';
 
 const $ = (id) => document.getElementById(id);
-const { hashStr, webVideoId } = globalThis.ST_VideoId;
+const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
 
 // ============================================================ settings
 const DEFAULTS = {
@@ -32,6 +32,7 @@ const DEFAULTS = {
 };
 let S = structuredClone(DEFAULTS);
 let features = null;
+let tabCaptureLagSec = 0;
 let claudeEnabled = false;
 const companion = () => features?.companionMode && S.mode === 'companion';
 const proactiveEnabled = () => features?.proactive && companion();
@@ -107,14 +108,17 @@ const cur = () => (tabId != null ? tabState(tabId) : null);
 // Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
 const PLAYER_URL = chrome.runtime.getURL('player.html');
 const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
-const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
+const fileUrlIds = new Map(); // "fileurl:<hash>" -> "file:<fingerprint>"
 function videoIdFromUrl(url) {
   try {
     if (isPlayerUrl(url)) {
       const h = new URL(url).searchParams.get('h');
       return h ? 'file:' + h : 'player:none';
     }
-    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
+    if (url.startsWith('file://')) {
+      const id = fileUrlVideoId(url);
+      return fileUrlIds.get(id) || id;
+    }
     return webVideoId(url);
   } catch {
     return 'unknown';
@@ -303,7 +307,8 @@ function onContent(msg, sender) {
 
   switch (msg.type) {
     case 'cs:video': {
-      ts.frames.set(fid, { score: msg.score, state: msg.state, isTop: msg.isTop, seen: Date.now() });
+      ts.frames.set(fid, { score: msg.score, state: msg.state, isTop: msg.isTop, seen: Date.now(),
+        url: msg.frameUrl, channelId: msg.channelId, channel: msg.channel });
       if (msg.file) ts.file = msg.file;
       pickMainFrame(ts);
       if (fid === ts.mainFrame && msg.state) pushHistory(ts, msg.state);
@@ -414,7 +419,7 @@ async function resolveFileUrl(id, url) {
   try {
     const p = decodeURIComponent(new URL(url).pathname).replace(/^\/([a-zA-Z]:)/, '$1');
     const info = await api('/local/open', { path: p }, { timeoutMs: 60000 });
-    fileUrlIds.set(url, 'file:' + info.hash);
+    fileUrlIds.set(fileUrlVideoId(url), 'file:' + info.hash);
     if (ts.url === url) await onVideoChanged(id, 'file:' + info.hash);
     if (id === tabId) banner('fileurl', t('file_url_hint'), 'info', [{ label: t('open_in_player'), fn: () => openPlayer(info.hash) }]);
   } catch (e) {
@@ -650,7 +655,7 @@ function onAsrChunk({ silent }) {
   if (!silent) asrStat.soundAt = Date.now();
 }
 
-function onAsrResult({ tabId: tid, startWall, endWall, result }) {
+function onAsrResult({ tabId: tid, videoId, startWall, endWall, result }) {
   const ts = tabState(tid);
   if (asrStat && result) {
     asrStat.replyAt = Date.now();
@@ -662,7 +667,7 @@ function onAsrResult({ tabId: tid, startWall, endWall, result }) {
       asrStat.phraseAt = Date.now();
     }
   }
-  if (!result || !result.segments || !result.segments.length || !ts.videoId) return;
+  if (!result?.segments?.length || !ts.videoId || differentVideoIds(videoId, ts.videoId, fileUrlIds)) return;
   // Drop chunks that span a seek: their audio belongs to two different places.
   if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
   // ...and chunks during which the video stood still waiting for data: wall time and video time
@@ -674,6 +679,11 @@ function onAsrResult({ tabId: tid, startWall, endWall, result }) {
   const t0 = snap.paused || snap.stalled ? snap.t : snap.t + ((startWall - snap.wall) / 1000) * rate;
   const lines = result.segments.map((s) => ({ start: t0 + s.start * rate, end: t0 + s.end * rate, text: s.text, lang: result.language }));
   mergeAsrLines(ts.videoId, lines, result.language);
+  const frame = ts.frames.get(ts.mainFrame);
+  if (frame?.url) {
+    chrome.tabs.sendMessage(tid, { type: 'mark:capture-lines', url: frame.url, lines, lag: tabCaptureLagSec },
+      { frameId: ts.mainFrame }).catch(() => {});
+  }
   const votes = asrLangVotes.get(ts.videoId) || {};
   votes[result.language] = (votes[result.language] || 0) + result.text.length;
   asrLangVotes.set(ts.videoId, votes);
@@ -1203,6 +1213,10 @@ function proactiveTick() {
 // ============================================================ hotkeys
 let lastHotkey = { key: null, at: 0 };
 function onHotkey(key, phase) {
+  if (key === 'mark' && phase === 'down') {
+    chrome.runtime.sendMessage({ type: 'bg:mark' }).catch(() => {});
+    return;
+  }
   if (phase === 'down' && key !== 'ptt') {
     if (lastHotkey.key === key && Date.now() - lastHotkey.at < 350) return; // command + content script
     lastHotkey = { key, at: Date.now() };
@@ -1217,9 +1231,6 @@ function onHotkey(key, phase) {
       break;
     case 'seek-back':
       cmd('seekRel', -5);
-      break;
-    case 'seek-forward':
-      cmd('seekRel', 5);
       break;
     case 'replay-line':
       replayLine();
@@ -1477,7 +1488,7 @@ function initPane() {
     const line = e.target.closest('.ln[data-text]');
     if (e.altKey && line) return translatePaneLine(line);
     const w = e.target.closest('.w');
-    if (w) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), w.parentElement.dataset.text, e);
+    if (w && line) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), line);
   });
   box.addEventListener('scroll', () => {
     paneFollow = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
@@ -1539,14 +1550,23 @@ function updateChatBusy() {
   document.body.classList.toggle('chat-busy', chat.some((m) => m.role !== 'system'));
 }
 
-async function lookup(word, context) {
+async function lookup(word, line) {
   if (!word) return;
   const d = $('dict');
   d.classList.remove('hidden');
   d.innerHTML = `<div class="head"><span>${escapeHtml(word)}</span></div><div>…</div>`;
   try {
     const ts = cur();
-    const r = await api('/dictionary', { word, context, nativeLang: nativeLang(), targetLang: targetLang(), videoId: ts && ts.videoId, title: ts && ts.title });
+    const [, videoId, src, index, time] = JSON.parse(line.dataset.cue);
+    const transcript = trStore(videoId)[src];
+    const frame = ts?.frames.get(ts.mainFrame);
+    const r = await api('/dictionary', {
+      word, context: line.dataset.text, nativeLang: nativeLang(), targetLang: targetLang(),
+      videoId, title: ts?.title, url: ts?.url, channelId: frame?.channelId, channel: frame?.channel,
+      t: time, lang: transcript?.lines[index]?.lang || transcript?.lang,
+      prev: transcript?.lines[index - 1]?.text, next: transcript?.lines[index + 1]?.text,
+      source: src === 'file' ? 'asr' : src,
+    });
     const lang = detectLang(r.word || word) || targetLang();
     d.innerHTML =
       `<div class="head"><span>${escapeHtml(r.word || word)}<span class="ipa">${escapeHtml(r.ipa || '')} · ${escapeHtml(r.pos || '')}</span></span>` +
@@ -1605,8 +1625,9 @@ async function pollStatus() {
   }
   if (!serverOk || !features) {
     try {
-      const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
+      const { features: next, marks } = await api('/settings', undefined, { timeoutMs: 4000 });
       if (server !== S.server) return;
+      tabCaptureLagSec = Number.isFinite(marks?.tabCaptureLagSec) ? Math.max(0, marks.tabCaptureLagSec) : 0;
       applyFeatures(next || {});
       learning.refresh();
     } catch {}
@@ -1950,7 +1971,13 @@ function bindUi() {
       }
     } else if (e.code === 'KeyS') { e.preventDefault(); onHotkey('pause-listen', 'down'); }
     else if (e.code === 'ArrowLeft') { e.preventDefault(); onHotkey('seek-back', 'down'); }
-    else if (e.code === 'ArrowRight') { e.preventDefault(); onHotkey('seek-forward', 'down'); }
+    else if (e.code === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
+        !e.composedPath().some((el) => el instanceof HTMLElement &&
+          (el.isContentEditable || el.matches('input, textarea, select, [role="textbox"]')))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) onHotkey('mark', 'down');
+    }
     else if (e.code === 'KeyR') { e.preventDefault(); onHotkey('replay-line', 'down'); }
   });
   document.addEventListener('keyup', (e) => {

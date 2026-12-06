@@ -177,6 +177,7 @@
     adObserver?.disconnect();
     closeSubtitlePort();
     subVideo = null;
+    hideMarkDot();
     if (overlayFrame) cancelAnimationFrame(overlayFrame);
     overlayFrame = 0;
     overlay?.resize.disconnect();
@@ -299,7 +300,8 @@
     if (!panelActive() || !alive()) return;
     const s = score ?? pickMain();
     if (main) {
-      send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state() });
+      const { channelId, channel } = markMetadata();
+      send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state(), channelId, channel });
       scanTracks();
     } else if (isTop) {
       send({ type: 'cs:video', isTop, frameUrl: location.href, score: 0, state: null });
@@ -416,6 +418,21 @@
 
   // ---------------- commands from the side panel ----------------
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'mark:make') {
+      if (!ownsSubtitleVideo() || editableFocus()) return;
+      if (!main) pickMain();
+      const selection = !main && isTop ? markSelection() : '';
+      if (!main && !selection) return;
+      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+      return true;
+    }
+    if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+      if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+      if (!subVideo) return;
+      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines).slice(-400));
+      subVideo.captureLag = msg.lag;
+      return;
+    }
     if (msg.type === 'panel:hello') {
       const wasActive = panelActive();
       panelSeenAt = Date.now();
@@ -496,7 +513,7 @@
   }
 
   // ---------------- subtitles over the video ----------------
-  const { createCueTrack, cueIndex, neighbours, mergeCueLines } = globalThis.ST_Cues;
+  const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = globalThis.ST_Cues;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
   let subChoices = {};
@@ -510,6 +527,8 @@
   let overlayFrame = 0;
   let overlayStrings = null;
   let overlayLang = 'ru';
+  let markDotTimer = 0;
+  const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
   let observedPlayer = null;
   let adWasShowing = false;
   const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
@@ -600,6 +619,8 @@
   function followSubtitleVideo() {
     if (subVideo.video === main) return;
     subVideo.video = main;
+    subVideo.capture = null;
+    hideMarkDot();
     clearOverlayForSeek();
     if (overlay) {
       overlay.resize.disconnect();
@@ -697,6 +718,7 @@
             subVideo.key === webVideoId(location.href)) syncSubtitles();
       } else if (msg.type === 'asr:lines' && msg.lines.length) {
         subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+        subVideo.streamLang = msg.lang;
       }
       renderOverlay();
     });
@@ -763,6 +785,10 @@
       }
       .word:hover, .word:focus-visible { text-decoration: underline; }
       .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
+      .mark-dot {
+        position: absolute; right: 12px; bottom: var(--st-mark-bottom); width: 9px; height: 9px;
+        border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111;
+      }
     `;
     const line = document.createElement('div');
     line.className = 'line';
@@ -772,6 +798,7 @@
       if (!word) return;
       event.stopPropagation();
       word.blur();
+      void lookupOverlayWord(word.dataset.word);
     });
     const translated = document.createElement('div');
     translated.className = 'translation';
@@ -780,10 +807,14 @@
     status.className = 'status';
     status.setAttribute('role', 'status');
     status.hidden = true;
-    root.append(style, line, translated, status);
+    const markDot = document.createElement('span');
+    markDot.className = 'mark-dot';
+    markDot.setAttribute('aria-hidden', 'true');
+    markDot.hidden = true;
+    root.append(style, line, translated, status, markDot);
     const resize = new ResizeObserver(positionOverlay);
     resize.observe(main);
-    overlay = { host, line, translated, status, resize };
+    overlay = { host, line, translated, status, markDot, resize };
     import(chrome.runtime.getURL('i18n.js')).then((strings) => {
       overlayStrings = strings;
       strings.setLang(overlayLang);
@@ -812,6 +843,7 @@
     host.style.setProperty('--st-left', rect.left + 'px');
     host.style.setProperty('--st-top', rect.bottom - rect.height * 0.1 + 'px');
     host.style.setProperty('--st-width', rect.width + 'px');
+    host.style.setProperty('--st-mark-bottom', rect.height * 0.9 - 21 + 'px');
     host.style.setProperty('--st-font-size', Math.max(14, Math.min(42, rect.height * 0.049)) + 'px');
   }
 
@@ -842,7 +874,7 @@
     const cue = track.lines[cueIndex(track, main?.currentTime)];
     const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
     const translated = enabled && translation?.text;
-    if (!cue && !waiting && !translated) {
+    if (!cue && !waiting && !translated && (!main || !overlay || overlay.markDot.hidden)) {
       if (overlay) overlay.host.hidden = true;
     } else {
       if (!overlay) createOverlay();
@@ -868,7 +900,7 @@
     translation = null;
     if (!overlay) return;
     paintCue(undefined);
-    overlay.host.hidden = true;
+    overlay.host.hidden = overlay.markDot.hidden;
   }
 
   async function translateCurrentCue() {
@@ -896,13 +928,112 @@
   window.addEventListener('resize', positionOverlay);
   document.addEventListener('fullscreenchange', positionOverlay);
 
+  // ---------------- marks ----------------
+  function markMetadata() {
+    const url = location.href;
+    const videoId = webVideoId(url);
+    const id = isYouTube ? youtubeId(new URL(url)) : null;
+    const meta = isYouTube && ytMetaPage === videoId && (!id || id === ytMeta?.videoId) ? ytMeta : null;
+    return { videoId, url, title: meta?.title || document.title, channelId: meta?.channelId || '',
+      channel: meta?.channel || '', lang: meta?.audioLang || document.documentElement.lang };
+  }
+
+  function videoMark() {
+    const metadata = markMetadata();
+    const t = main.currentTime;
+    let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
+    let source = track === subVideo?.author ? 'youtube' : 'asr';
+    let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
+    if (!track.lines.length && !isYouTubeAd()) {
+      const nativeTracks = [...main.textTracks].filter((item) => item.mode !== 'disabled' && item.cues?.length &&
+        (item.kind === 'captions' || item.kind === 'subtitles'));
+      const nativeTrack = nativeTracks.find((item) => item.mode === 'showing') || nativeTracks[0];
+      if (nativeTrack) {
+        track = makeTrack([...nativeTrack.cues].map((cue) => ({
+          start: cue.startTime, end: cue.endTime, text: cleanCue(cue.text || ''),
+        })));
+        source = 'track';
+        lang = nativeTrack.language;
+      }
+    }
+    if (!track.lines.length && !isYouTubeAd()) {
+      const text = domSubtitleText();
+      if (text) return { ...metadata, kind: 'video', t, text, prev: '', next: '', source: 'dom' };
+      if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
+        track = subVideo.capture;
+        source = 'asr';
+      }
+    }
+    let context = markNeighbours(track, t);
+    // Capture lines already use video time. Only look back if recognition has not reached it yet.
+    if (track === subVideo?.capture && !context.cue && !context.next && context.prev) {
+      const recent = markNeighbours(track, Math.max(0, t - subVideo.captureLag));
+      if (recent.cue) context = recent;
+    }
+    const { cue, prev, next } = context;
+    return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+      source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
+  }
+
+  function hideMarkDot() {
+    clearTimeout(markDotTimer);
+    if (overlay) overlay.markDot.hidden = true;
+  }
+
+  function showMarkDot(video, url) {
+    if (!video || video !== main || url !== location.href) return;
+    if (!overlay) createOverlay();
+    hideMarkDot();
+    overlay.markDot.hidden = false;
+    renderOverlay();
+    markDotTimer = setTimeout(() => {
+      hideMarkDot();
+      renderOverlay();
+    }, 1000);
+  }
+
+  function markSelection() {
+    return window.getSelection()?.toString().trim() || '';
+  }
+
+  async function makeMark(key, video, selection) {
+    if (!acceptMarkKey(key, performance.now())) return;
+    const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
+      title: document.title, lang: document.documentElement.lang, text: selection };
+    const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+    if (response?.ok) showMarkDot(video, mark.url);
+    return response;
+  }
+
+  async function lookupOverlayWord(word) {
+    if (!main || !overlay?.text) return;
+    const video = main;
+    const { text, ...mark } = videoMark();
+    const targetLang = /^ru(?:-|$)/i.test(mark.lang) ? 'ru' : 'en';
+    const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
+      ...mark, word, context: overlay.text, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en',
+    } }).catch(() => null);
+    if (result?.word || result?.meaning) showMarkDot(video, mark.url);
+  }
+
   // ---------------- hotkeys ----------------
   let pttDown = false;
-  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
+  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
   window.addEventListener(
     'keydown',
     (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
+        const owner = ownsSubtitleVideo();
+        if (owner && !main && !e.repeat) pickMain();
+        const video = owner ? main : null;
+        const selection = video ? '' : markSelection();
+        if (!video && !selection) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+        return;
+      }
       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
         e.preventDefault();
         e.stopPropagation();
@@ -964,6 +1095,7 @@
         const { lang, kind, lines } = e.data;
         subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
           ? makeTrack(lines) : null;
+        subVideo.authorLang = lang;
         syncSubtitles();
       }
     });
@@ -998,6 +1130,7 @@
     portSend({ type: 'cs:asr-leave' });
     closeSubtitlePort();
     subVideo = null;
+    hideMarkDot();
     clearOverlayForSeek();
     if (watchAdvertised) {
       window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');

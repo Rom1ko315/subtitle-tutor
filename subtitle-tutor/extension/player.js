@@ -6,8 +6,12 @@
 import { t, setLang, applyI18n } from './i18n.js';
 import { fingerprint } from './fingerprint.js';
 import { PcmCapture, encodeWav, rms } from './audio.js';
+import './lib/cues.js';
+import './lib/mark-key.js';
 
 const $ = (id) => document.getElementById(id);
+const { createCueTrack, markNeighbours } = globalThis.ST_Cues;
+const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
 const video = $('video');
 const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
 const VIDEO_EXT = /\.(mp4|mkv|webm|mov|avi|m4v)$/i;
@@ -704,9 +708,38 @@ async function handleCmd(msg) {
   return { ok: true, state: state() };
 }
 
+let markDotTimer;
+const editable = (el) => el instanceof HTMLElement &&
+  (el.isContentEditable || el.matches('input, textarea, select, [role="textbox"]'));
+
+async function makeMark(key) {
+  if (!F || editable(document.activeElement) || !acceptMarkKey(key, performance.now())) return;
+  const file = F;
+  const t = vt();
+  const lines = subChoice === 'off' ? [] : subChoice === 'whisper' ? trLines : cues;
+  const { cue, prev, next } = markNeighbours(createCueTrack(lines), t);
+  const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: {
+    kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+    source: lines.length ? (subChoice === 'whisper' ? 'asr' : 'track') : 'none',
+    videoId: 'file:' + file.hash, title: file.name, url: location.href,
+    lang: cue?.lang || prev?.lang || next?.lang || lines.lang || '',
+  } }).catch(() => null);
+  if (response?.ok && file === F) {
+    const dot = $('markDot');
+    clearTimeout(markDotTimer);
+    dot.hidden = false;
+    markDotTimer = setTimeout(() => { dot.hidden = true; }, 1000);
+  }
+  return response;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'panel:bye') return void unduck();
   if (msg.type === 'panel:hello' && (msg.tabId == null || msg.tabId === myTabId)) return void report();
+  if (msg.type === 'player:mark' && msg.tabId === myTabId) {
+    makeMark(msg.key).then(sendResponse);
+    return true;
+  }
   if (msg.type === 'player:cmd' && msg.tabId === myTabId) {
     handleCmd(msg).then(sendResponse);
     return true;
@@ -771,11 +804,15 @@ function bindUi() {
 
   // keyboard: player keys + the extension hotkeys forwarded to the side panel (like content.js)
   let pttDown = false;
-  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
+  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
   window.addEventListener('keydown', (e) => {
     if (!F || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey) return;
     if (e.altKey) {
-      if (e.code === 'Space') {
+      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !e.composedPath().some(editable)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
+      } else if (e.code === 'Space') {
         e.preventDefault();
         if (!pttDown && !e.repeat) {
           pttDown = true;

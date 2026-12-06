@@ -22,6 +22,7 @@ async function startLoopbackServer(server) {
 async function startFakeServer() {
   const requests = [];
   const streamJobs = new Map();
+  let nextMarkId = 1;
   const server = http.createServer(async (req, res) => {
     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
     const record = { method: req.method, path, body: null };
@@ -45,7 +46,8 @@ async function startFakeServer() {
         response = { ok: true };
         break;
       case '/marks':
-        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
+        if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+        else if (req.method === 'GET') response = { marks: [] };
         break;
       case '/stream/push':
         streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));

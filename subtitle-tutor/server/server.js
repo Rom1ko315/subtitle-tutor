@@ -18,6 +18,7 @@ const local = require('./local');
 const media = require('./local/media');
 const learning = require('./learning/routes');
 const journal = require('./learning/journal');
+const marks = require('./learning/marks');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
@@ -64,6 +65,7 @@ app.use('/local', local.router);
 app.use('/assess', learning.assess);
 app.use('/learning', learning.learning);
 app.use('/journal', journal);
+app.use('/marks', marks.router);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
@@ -330,7 +332,14 @@ app.post('/dictionary', wrap(async (req, res) => {
   if (!b.word) throw bad('Нет слова');
   const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
-  if (b.save !== false && r.result) vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+  if (b.save !== false && r.result) {
+    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+    try {
+      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
+    } catch (e) {
+      log.warn('dictionary mark: ' + e.message);
+    }
+  }
   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
   if (b.save !== false) {
     try {

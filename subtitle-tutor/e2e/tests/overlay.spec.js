@@ -1,54 +1,6 @@
 const { expect } = require('@playwright/test');
 const { streamLines } = require('./fake-server');
-const { test } = require('./helpers');
-
-const attribute = (node, name) => node.attributes?.filter((_, i) => i % 2 === 0).includes(name);
-const children = (node) => node.children || [];
-const text = (node) => node.nodeType === 3 ? node.nodeValue : children(node).map(text).join('');
-function find(node, predicate) {
-  if (predicate(node)) return node;
-  for (const child of children(node)) {
-    const match = find(child, predicate);
-    if (match) return match;
-  }
-}
-
-async function readOverlay(cdp) {
-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
-  const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
-  if (!host) return { cue: '', translation: '' };
-  const shadow = host.shadowRoots[0];
-  const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
-  const visible = (el) => attribute(host, 'hidden') || attribute(el, 'hidden') ? '' : text(el);
-  return {
-    cue: visible(part('line') || part('line with-translation')),
-    translation: visible(part('translation')),
-    mode: shadow.shadowRootType,
-    hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
-  };
-}
-
-async function openVideo(extension, url) {
-  const page = await extension.context.newPage();
-  await page.goto(url);
-  await page.evaluate(() => window.videoReady);
-  await expect.poll(() => extension.sw.evaluate(async (url) => {
-    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
-    if (!tab) return false;
-    return (await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 }))?.ok;
-  }, url).catch(() => false)).toBe(true);
-  const video = page.locator('video');
-  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
-  return { page, video };
-}
-
-async function seek(video, position) {
-  return video.evaluate((v, t) => new Promise((resolve) => {
-    if (v.currentTime === t) return resolve(t);
-    v.addEventListener('seeked', () => resolve(v.currentTime), { once: true });
-    v.currentTime = t;
-  }), position);
-}
+const { openVideo, readOverlay, seek, test } = require('./helpers');
 
 test('Alt+C streams without the panel and selects the cue at the video clock', async ({ extension, staticServer, fakeServer }) => {
   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');

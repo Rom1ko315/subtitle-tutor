@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCueTrack, cueIndex, neighbours, mergeCueLines } = require('../../extension/lib/cues.js');
+const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = require('../../extension/lib/cues.js');
 
 const lines = [
   { start: 1, end: 3.5, text: 'First' },
@@ -38,4 +38,18 @@ test('includes available neighbours and preserves the current cue index in the b
 
 test('merges replayed ASR lines once and keeps timelines sorted', () => {
   assert.deepEqual(mergeCueLines([lines[2], lines[0]], [lines[1], { ...lines[0] }]), lines);
+});
+
+test('marks use the displayed cue or the finished and upcoming cues between lines', () => {
+  assert.deepEqual(markNeighbours(track, 5), { cue: lines[1], prev: lines[0], next: lines[2] });
+  assert.deepEqual(markNeighbours(track, 3.8), { prev: lines[0], next: lines[1] });
+  assert.deepEqual(markNeighbours(track, 0), { prev: undefined, next: lines[0] });
+  assert.deepEqual(markNeighbours(track, 11), { prev: lines[2], next: undefined });
+  assert.deepEqual(markNeighbours(createCueTrack([]), 2), { prev: undefined, next: undefined });
+  assert.deepEqual(markNeighbours(track, NaN), {});
+});
+
+test('a mark in a gap uses the cue that actually finished last', () => {
+  const overlap = [{ start: 1, end: 6 }, { start: 3, end: 4 }, { start: 7, end: 8 }];
+  assert.deepEqual(markNeighbours(createCueTrack(overlap), 6.5), { prev: overlap[0], next: overlap[2] });
 });

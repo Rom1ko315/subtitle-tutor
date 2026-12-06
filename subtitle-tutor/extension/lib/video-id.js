@@ -37,7 +37,40 @@
     }
   }
 
-  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
+  const fileUrlVideoId = (url) => 'fileurl:' + hashStr(new URL(url).href);
+
+  function captureVideoId(value) {
+    const id = typeof value === 'string' ? value.trim() : '';
+    if (!id || id === 'unknown' || id === 'player:none') return '';
+    if (!id.includes('://')) return id;
+    try {
+      const url = new URL(id);
+      if (url.protocol === 'file:') return fileUrlVideoId(url);
+      if (url.protocol === 'chrome-extension:' && url.pathname === '/player.html') {
+        const hash = url.searchParams.get('h');
+        return hash ? 'file:' + hash : '';
+      }
+      return webVideoId(url.href);
+    } catch {
+      return '';
+    }
+  }
+
+  function differentVideoIds(first, second, fileAliases) {
+    const canonical = (value) => {
+      const id = captureVideoId(value);
+      return fileAliases?.get(id) || id;
+    };
+    const a = canonical(first);
+    const b = canonical(second);
+    if (!a || !b || a === b) return false;
+    // A provisional file URL ID and a fingerprint cannot be compared until the file resolves.
+    if ((a.startsWith('fileurl:') && b.startsWith('file:')) ||
+        (b.startsWith('fileurl:') && a.startsWith('file:'))) return false;
+    return true;
+  }
+
+  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
   globalThis.ST_VideoId = videoIds;
   if (typeof module !== 'undefined') module.exports = videoIds;
 })();
