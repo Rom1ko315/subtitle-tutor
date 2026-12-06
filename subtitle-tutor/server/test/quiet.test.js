@@ -126,14 +126,15 @@ test('quiet chat does not log evaluations or open a level check', async (t) => {
   const recordEval = t.mock.method(passive, 'recordEval', () => {});
   const noteUtterance = t.mock.method(passive, 'noteUtterance', () => {});
   const evaluate = t.mock.method(recheck, 'evaluate', () => ({}));
-  t.mock.method(claude, 'ask', async (_id, system) => {
-    assert.doesNotMatch(system, /"eval"|LEARNER PROFILE/);
-    return { reply: {
+  t.mock.method(lm, 'chat', async (messages, options) => {
+    assert.doesNotMatch(messages[0].content, /"eval"|LEARNER PROFILE/);
+    assert.equal(options.role, 'tutor');
+    return { text: JSON.stringify({
       say: [{ lang: 'en', text: 'Let’s keep chatting.' }],
       show: 'Let’s keep chatting.',
       eval: { correct: true },
       actions: [{ type: 'open_assessment' }],
-    } };
+    }) };
   });
   const reply = await request('/chat', { message: 'check my level', videoId: 'quiet-chat' });
   assert.deepEqual(reply.actions, []);
@@ -150,6 +151,8 @@ test('single-line translation uses the local model and has no Claude fallback', 
   assert.deepEqual(result.lines, ['Привет']);
 
   lm.chat.mock.mockImplementation(async () => { throw new Error('test LM Studio unavailable'); });
-  await assert.rejects(router.translateLines({ lines: ['Bye'], from: 'en', to: 'ru' }), /test LM Studio unavailable/);
+  await assert.rejects(router.translateLines({ lines: ['Bye'], from: 'en', to: 'ru' }), {
+    code: 'local_failed', status: 502, detail: 'test LM Studio unavailable',
+  });
   assert.equal(oneShot.mock.callCount(), 0);
 });

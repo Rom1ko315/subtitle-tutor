@@ -125,18 +125,24 @@ class LMStudio:
     def models(self):
         return self.get("/api/v1/models").get("models", [])
 
-    def pick(self, models):
+    def pick(self, models, role="text"):
         llms = [m for m in models if m.get("type") in ("llm", "vlm")]
         want = self.cfg.get("model", "auto")
-        if want and want != "auto":
+        if role == "text" and want and want != "auto":
             return next((m for m in llms if m["key"] == want), None)
-        match = (self.cfg.get("modelMatch") or "").lower()
-        ok = lambda m: not match or match in m["key"].lower()
+        text_match = self.cfg.get("modelMatch") or ""
+        tutor_match = self.cfg.get("tutorModelMatch") or ""
+        if role == "text":
+            match, other = text_match.lower(), tutor_match.lower()
+        else:
+            match = tutor_match.lower()
+            other = (text_match if want == "auto" else want or "").lower()
+        ok = lambda m: match in m["key"].lower() if match else not other or other not in m["key"].lower()
         loaded = [m for m in llms if m.get("loaded_instances") and ok(m)]
         if loaded:
             return loaded[0]
         cands = sorted([m for m in llms if ok(m)], key=lambda m: -(m.get("size_bytes") or 0))
-        return cands[0] if cands else (llms[0] if llms else None)
+        return cands[0] if cands else None
 
     def run(self, args, timeout=300):
         p = subprocess.run([self.lms] + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -252,6 +258,17 @@ def whisper_probe(model_name, compute_type, threads):
                "language": info.language, "text": text[:80]}
 
 
+def measure_whisper(result, model_name, compute_type, threads):
+    log("  пробное распознавание Whisper…")
+    before = gpu_mem()["used"]
+    model, info = whisper_probe(model_name, compute_type, threads)
+    info["vram_gb"] = round(gpu_mem()["used"] - before, 2)
+    result["whisper"].update({"device": info["device"], "compute_type": info["compute_type"], "probe": info})
+    log(f"  Whisper {model_name} на {info['device']}: загрузка {info['load_s']} с, "
+        f"{info['audio_s']} с аудио за {info['transcribe_s']} с, видеопамять {info['vram_gb']} ГБ")
+    return model
+
+
 # ---------------------------------------------------------------- tuning
 def hw_signature(gpu, ram, model_key, profile):
     return {"gpu": gpu["name"] if gpu else None, "vram_total": round(gpu["total"], 1) if gpu else 0,
@@ -309,28 +326,42 @@ def tune(args, cfg):
     }
 
     # ---- LM Studio model
-    model = None
+    model = tutor = None
     try:
-        model = lm.pick(lm.models())
+        models = lm.models()
+        model = lm.pick(models)
+        tutor = lm.pick(models, "tutor")
     except Exception as e:
         result["gemma"] = {"enabled": False, "reason": "lmstudio_unreachable", "error": str(e)}
         log(f"LM Studio недоступна ({lm.root}): {e}")
     if model:
         inst = (model.get("loaded_instances") or [None])[0]
+        config = (inst or {}).get("config") or {}
         log(f"LM Studio: модель {model['key']} ({(model.get('size_bytes') or 0) / GIB:.1f} ГБ на диске), "
-            + (f"загружена, контекст {inst['config'].get('context_length')}, flash attention "
-               f"{inst['config'].get('flash_attention')}" if inst else "не загружена"))
+            + (f"загружена, контекст {config.get('context_length')}, flash attention "
+               f"{config.get('flash_attention')}" if inst else "не загружена"))
     result["signature"] = hw_signature(gpu0, ram0, model["key"] if model else None, profile)
+
+    if model and tutor and model["key"] == tutor["key"]:
+        result["gemma"] = {"enabled": False, "reason": "shared_model", "model": model["key"], "context": 8192}
+        if gpu0 and P["gemma"] and not args.whisper_resident:
+            measure_whisper(result, whisper_model, compute_type, threads)
+        return finish(result, args, whisper_model, compute_type, threads, None)
 
     if not P["gemma"] or not model:
         if model and not P["gemma"]:
             result["gemma"] = {"enabled": False, "reason": "economy_profile", "model": model["key"]}
             if model.get("loaded_instances") and lcfg.get("manageLoading", True):
                 lm.unload(model["key"])
-                log("Профиль «Экономный»: Gemma выгружена, все задачи у Claude.")
+                log("Профиль «Экономный»: Gemma выгружена.")
         return finish(result, args, whisper_model, compute_type, threads, None)
 
     key = model["key"]
+    tutor_match = (lcfg.get("tutorModelMatch") or "gemma-4-12b").lower()
+    for candidate in models:
+        if candidate["key"] != key and tutor_match in candidate["key"].lower():
+            for instance in candidate.get("loaded_instances", []):
+                lm.run(["unload", instance.get("id") or candidate["key"]], timeout=60)
     if model.get("loaded_instances"):
         log("Выгружаю Gemma, чтобы измерить свободную память без неё…")
         lm.unload(key)
@@ -371,13 +402,7 @@ def tune(args, cfg):
         gemma_real = gpu_mem()["used"] - before
         gemma_ram_real = ram_before - ram_mem()["free"]
         if whisper_obj is None and not args.whisper_resident:
-            log("  пробное распознавание Whisper…")
-            w_before = gpu_mem()["used"]
-            whisper_obj, winfo = whisper_probe(whisper_model, compute_type, threads)
-            winfo["vram_gb"] = round(gpu_mem()["used"] - w_before, 2)
-            result["whisper"].update({"device": winfo["device"], "compute_type": winfo["compute_type"], "probe": winfo})
-            log(f"  Whisper {whisper_model} на {winfo['device']}: загрузка {winfo['load_s']} с, "
-                f"{winfo['audio_s']} с аудио за {winfo['transcribe_s']} с, видеопамять {winfo['vram_gb']} ГБ")
+            whisper_obj = measure_whisper(result, whisper_model, compute_type, threads)
         tps = lm.speed(key)
         g, r = gpu_mem(), ram_mem()
         flags = engine_flags()
@@ -458,13 +483,15 @@ def report(t, tuned_file):
     log("")
     log(f"=== Итог автонастройки (профиль «{t['profile']}») ===")
     log(f"Whisper : {w.get('model')} на {w.get('device')}, {w.get('compute_type')}, потоков CPU {w.get('cpu_threads')}")
-    if g.get("enabled"):
+    if g.get("reason") == "shared_model":
+        log(f"Gemma   : общая модель {g['model']}, контекст {g['context']}, без автонастройки GPU")
+    elif g.get("enabled"):
         log(f"Gemma   : {g.get('model')}, доля GPU {g.get('gpu')}, контекст {g.get('context')}, "
             f"{g.get('tokPerSec')} ток/с, видеопамять {g.get('vramGb')} ГБ, ОЗУ ~{g.get('ramGb')} ГБ, "
             f"выгрузка после {int(g.get('ttlSec', 0) / 60)} мин простоя")
         log(f"          flash attention: {g.get('flashAttention')}; квантование KV-кэша: {g.get('kvCacheQuantization')}")
     else:
-        log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''}) — локальные задачи уйдут в Claude")
+        log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''})")
     log(f"Резерв  : видеопамять {t['reserve']['vramGb']} ГБ, ОЗУ {t['reserve']['ramGb']} ГБ (не занимаются)")
     log(f"Свободно: видеопамять {a.get('vramFreeGb')} ГБ, ОЗУ {a.get('ramFreeGb')} ГБ ({a.get('note')})")
     for w in t.get("warnings", []):
@@ -491,23 +518,20 @@ def valid_existing(args, cfg, profile):
         return None
     if abs(round(ram["total"]) - sig.get("ram_total", 0)) > 1:
         return None
-    if (t.get("gemma") or {}).get("reason") == "lmstudio_unreachable":
-        try:
-            LMStudio(cfg.get("lmstudio", {}), args.data_dir).models()
+    # A cached Gemma profile is valid for the same text model and tuning mode.
+    gemma = t.get("gemma") or {}
+    try:
+        lm = LMStudio(cfg.get("lmstudio", {}), args.data_dir)
+        models = lm.models()
+        if gemma.get("reason") == "lmstudio_unreachable":
             return None     # LM Studio is up now: tune again
-        except Exception:
-            pass
-    # Another model was chosen (config modelMatch changed): its GPU share and memory differ.
-    tuned_model = (t.get("gemma") or {}).get("model")
-    if tuned_model:
-        try:
-            lm = LMStudio(cfg.get("lmstudio", {}), args.data_dir)
-            m = lm.pick(lm.models())
-            if m and m["key"] != tuned_model:
-                log(f"Модель сменилась ({tuned_model} -> {m['key']}), настраиваю заново.")
-                return None
-        except Exception:
-            pass
+        text = lm.pick(models)
+        tutor = lm.pick(models, "tutor")
+        shared = bool(text and tutor and text["key"] == tutor["key"])
+        if text and (text["key"] != gemma.get("model") or shared != (gemma.get("reason") == "shared_model")):
+            return None
+    except Exception:
+        pass
     return t
 
 

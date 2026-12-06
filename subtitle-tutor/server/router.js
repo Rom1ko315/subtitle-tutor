@@ -1,12 +1,5 @@
 'use strict';
-// Task router: decides whether a task runs on the local model (LM Studio / Gemma) or on Claude Code,
-// and handles fallbacks in both directions.
-//
-//   local by default : translate, cleanup, segment, proactive, summarize, dictionary
-//   Claude by default: chat (the live conversation)
-//   LM Studio unavailable -> Claude fallback for tasks that allow it
-//   Claude unavailable (no CLI, limits, errors)            -> Gemma leads the conversation
-//   cleanup/segment have a cheaper fallback than a Claude call: raw text / split by alphabet.
+// Route text work locally and keep Claude opt-in for tutor and legacy learning tasks.
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
@@ -45,17 +38,26 @@ const locks = new Map();
 function withLock(key, fn) {
   const prev = locks.get(key) || Promise.resolve();
   const next = prev.catch(() => {}).then(fn);
-  locks.set(key, next.finally(() => locks.get(key) === next && locks.delete(key)));
+  locks.set(key, next);
+  const release = () => { if (locks.get(key) === next) locks.delete(key); };
+  next.then(release, release);
   return next;
 }
 
 // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
-const CLAUDE_TASKS = ['chat', 'evaluate', 'summary', 'insight'];
-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
+const CLAUDE_TASKS = ['evaluate', 'summary', 'insight'];
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
+const TUTOR_TASKS = new Set(['chat', 'review']);
+
+function allowsClaude(task, config) {
+  if (config.claudeEnabled !== true || LOCAL_ONLY_TASKS.has(task)) return false;
+  return !TUTOR_TASKS.has(task) || config.tutorProvider === 'claude';
+}
 
 function wantedProvider(task) {
-  if (LOCAL_ONLY_TASKS.has(task)) return 'local';
   const s = settings.get();
+  if (!allowsClaude(task, s)) return 'local';
+  if (TUTOR_TASKS.has(task)) return 'claude';
   if (s.profile === 'economy') return 'claude';
   if (s.allLocal) return 'local';
   return (s.routing && s.routing[task]) || (CLAUDE_TASKS.includes(task) ? 'claude' : 'local');
@@ -76,6 +78,10 @@ function localStatus() {
     loaded: lm.state.loaded,
     loading: lm.state.loading,
     model: lm.state.model,
+    textModel: lm.state.textModel,
+    tutorModel: lm.state.tutorModel,
+    loadedModel: lm.state.loadedModel,
+    loadedModels: lm.state.loadedModels,
     blocked: localBlockReason(),
     error: lm.state.lastError,
   };
@@ -93,24 +99,28 @@ async function gemma(system, user, opts = {}) {
  * Generic runner. impl = {local: async () => result, claude: async () => result, cheap?: () => result}
  * Returns {result, provider, fallback}.
  */
-async function run(task, impl) {
+async function run(task, impl, signal) {
+  signal?.throwIfAborted();
   const wanted = wantedProvider(task);
+  const claudeAllowed = allowsClaude(task, settings.get());
   const block = localBlockReason();
   let order;
   if (wanted === 'local') {
     order = block ? [] : ['local'];
     if (impl.cheap) order.push('cheap');
-    else if (!LOCAL_ONLY_TASKS.has(task)) order.push('claude');
+    else if (claudeAllowed) order.push('claude');
   } else {
     order = ['claude'];
     if (!block) order.push('local');
     if (impl.cheap) order.push('cheap');
   }
 
-  const errors = block && LOCAL_ONLY_TASKS.has(task) ? [block] : [];
+  const errors = block ? [block] : [];
+  let localError;
   for (let i = 0; i < order.length; i++) {
     const provider = order[i];
     try {
+      if (provider === 'cheap' && localError && localError.code !== 'local_unavailable') continue;
       const fn = provider === 'local' ? impl.local : provider === 'claude' ? impl.claude : impl.cheap;
       if (!fn) continue;
       // Known-missing CLI: skip straight to the next option instead of waiting for a spawn error.
@@ -119,33 +129,42 @@ async function run(task, impl) {
         continue;
       }
       const result = await fn();
+      signal?.throwIfAborted();
       const fallback = i === 0 && !(wanted === 'local' && block) ? null : wanted === 'local' ? block || 'local_failed' : 'claude_unavailable';
       if (fallback) log.info(`${task}: ${provider} (wanted ${wanted}; ${fallback}; ${errors.join(' | ')})`);
       return { result, provider: provider === 'local' ? 'gemma' : provider === 'cheap' ? 'rules' : 'claude', fallback, errors };
     } catch (e) {
+      signal?.throwIfAborted();
+      if (provider === 'local') {
+        localError = e;
+        if (e.code === 'local_busy') {
+          throw Object.assign(new Error('local_busy', { cause: e }), { code: 'local_busy', status: 503 });
+        }
+      }
       errors.push(`${provider}: ${e.message}`);
       log.warn(`${task} via ${provider} failed: ${e.message}`);
     }
   }
-  const err = new Error(`Задача «${task}» не выполнена: ${errors.join(' | ')}`);
-  err.errors = errors;
-  throw err;
+  const unavailable = block || localError?.code === 'local_unavailable';
+  const code = unavailable ? 'local_unavailable' : 'local_failed';
+  const detail = localError?.message || errors.join(' | ');
+  throw Object.assign(new Error(code), { code, detail, status: unavailable ? 503 : 502 });
 }
 
 // ---------------- tasks ----------------
 
-async function translate({ text, from, to }) {
+async function translate({ text, from, to, signal }) {
   from = from || detectLang(text);
   to = to || (from === 'ru' ? 'en' : 'ru');
   const sys = prompts.local.translate(from, to);
   return run('translate', {
-    local: () => gemma(sys, text, { maxTokens: 300, temperature: 0.2 }),
+    local: () => gemma(sys, text, { maxTokens: 300, temperature: 0.2, signal }),
     claude: () => claude.oneShot(sys, text),
-  });
+  }, signal);
 }
 
 // Subtitle lines for the bilingual pane: texts -> translations ('' where the model skipped a line).
-async function translateLines({ lines, from, to }) {
+async function translateLines({ lines, from, to, signal }) {
   const input = lines.map((l, i) => `${i + 1}. ${l.replace(/\s+/g, ' ').trim()}`).join('\n');
   const parse = (out) => {
     const res = lines.map(() => '');
@@ -157,13 +176,13 @@ async function translateLines({ lines, from, to }) {
   };
   const sys = prompts.local.translateLines(from, to);
   return run('translate', {
-    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0.2, timeoutMs: 20000 })),
+    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0.2, timeoutMs: 20000, signal })),
     claude: async () => parse(await claude.oneShot(sys, input)),
-  });
+  }, signal);
 }
 
 // lines: [{start, text}] -> [{start, text}]
-async function cleanup({ lines }) {
+async function cleanup({ lines, signal }) {
   const input = lines.map((l) => `[${Number(l.start).toFixed(1)}] ${l.text}`).join('\n');
   const parse = (out) => {
     const res = [];
@@ -175,13 +194,13 @@ async function cleanup({ lines }) {
   };
   const sys = prompts.local.cleanup();
   return run('cleanup', {
-    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 40 + input.length), temperature: 0.1, timeoutMs: 20000 })),
+    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 40 + input.length), temperature: 0.1, timeoutMs: 20000, signal })),
     claude: async () => parse(await claude.oneShot(sys, input)),
     cheap: () => lines,
-  });
+  }, signal);
 }
 
-async function segment({ text, nativeLang }) {
+async function segment({ text, nativeLang, signal }) {
   const sys = prompts.local.segment();
   const toSegs = (out) => {
     const j = claude.parseJsonLoose(out);
@@ -190,28 +209,28 @@ async function segment({ text, nativeLang }) {
     return segs;
   };
   return run('segment', {
-    local: async () => toSegs(await gemma(sys, text, { maxTokens: 600, temperature: 0 })),
+    local: async () => toSegs(await gemma(sys, text, { maxTokens: 600, temperature: 0, signal })),
     claude: async () => toSegs(await claude.oneShot(sys, text)),
     cheap: () => segmentByScript(text, nativeLang),
-  });
+  }, signal);
 }
 
-async function dictionary({ word, context, nativeLang = 'ru', targetLang = 'en' }) {
+async function dictionary({ word, context, nativeLang = 'ru', targetLang = 'en', signal }) {
   const sys = prompts.local.dictionary(nativeLang, targetLang) + adapt.dictionaryHint(targetLang, nativeLang);
   const user = `Word: ${word}\nContext: ${context || '-'}`;
   const parse = (out) => {
     const j = claude.parseJsonLoose(out);
-    if (!j || typeof j !== 'object') throw new Error('bad dictionary output');
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('bad dictionary output');
     return j;
   };
   return run('dictionary', {
-    local: async () => parse(await gemma(sys, user, { maxTokens: 250, temperature: 0.1 })),
+    local: async () => parse(await gemma(sys, user, { maxTokens: 250, temperature: 0.1, signal })),
     claude: async () => parse(await claude.oneShot(sys, user, { json: true })),
-  });
+  }, signal);
 }
 
 // Rolling summary of the watched part (context compression). Runs in the background.
-async function summarize({ videoId, lines, videoLang, nativeLang = 'ru' }) {
+async function summarize({ videoId, lines, videoLang, nativeLang = 'ru', signal }) {
   const v = video(videoId);
   const fresh = (lines || []).filter((l) => l.start >= v.summarizedUntil);
   if (!fresh.length) return { result: v.summary, provider: null };
@@ -219,9 +238,9 @@ async function summarize({ videoId, lines, videoLang, nativeLang = 'ru' }) {
   const user = (v.summary ? `Previous summary: ${v.summary}\n\nNew transcript:\n` : 'Transcript:\n') + text;
   const sys = prompts.local.summarize(nativeLang);
   const r = await run('summarize', {
-    local: () => gemma(sys, user, { maxTokens: 260, temperature: 0.2, timeoutMs: 30000 }),
+    local: () => gemma(sys, user, { maxTokens: 260, temperature: 0.2, timeoutMs: 30000, signal }),
     claude: () => claude.oneShot(sys, user),
-  });
+  }, signal);
   v.summary = String(r.result || '').trim().slice(0, 1500);
   v.summarizedUntil = Math.max(v.summarizedUntil, fresh[fresh.length - 1].end || fresh[fresh.length - 1].start);
   v.summaryVersion++;
@@ -243,16 +262,16 @@ function sanitizeActions(actions) {
 }
 
 // JSON tasks of the learning module: runner(task, system, user) -> parsed object (+ _provider).
-async function learningTask(task, system, user) {
+async function learningTask(task, system, user, signal) {
   const parse = (out) => {
     const j = claude.parseJsonLoose(out);
     if (!j || typeof j !== 'object') throw new Error(`bad ${task} output: ${String(out).slice(0, 160)}`);
     return j;
   };
   const r = await run(task, {
-    local: async () => parse(await gemma(system, user, { maxTokens: 600, temperature: 0.2, timeoutMs: 40000 })),
+    local: async () => parse(await gemma(system, user, { role: TUTOR_TASKS.has(task) ? 'tutor' : 'text', maxTokens: 600, temperature: 0.2, timeoutMs: 40000, signal })),
     claude: async () => parse(await claude.oneShot(system, user, { json: true })),
-  });
+  }, signal);
   return { ...r.result, _provider: r.provider };
 }
 
@@ -281,7 +300,7 @@ function levelNote(target) {
 }
 
 // Makes sure `say` is a list of language-tagged fragments (Claude usually tags them itself).
-async function finalizeReply(reply, nativeLang) {
+async function finalizeReply(reply, nativeLang, signal) {
   reply = reply && typeof reply === 'object' ? reply : { say: String(reply || ''), show: String(reply || '') };
   let say = reply.say;
   let segmentedBy = 'model';
@@ -289,10 +308,11 @@ async function finalizeReply(reply, nativeLang) {
   if (!tagged) {
     const text = Array.isArray(say) ? say.map((s) => (typeof s === 'string' ? s : s && s.text) || '').join(' ') : String(say || reply.show || '');
     try {
-      const r = await segment({ text, nativeLang });
+      const r = await segment({ text, nativeLang, signal });
       say = r.result;
       segmentedBy = r.provider;
     } catch {
+      signal?.throwIfAborted();
       say = segmentByScript(text, nativeLang);
       segmentedBy = 'rules';
     }
@@ -334,37 +354,38 @@ function tutorPrompt(req) {
 async function gemmaConversation(req, v, instruction) {
   const sys = tutorPrompt(req) + '\nOutput ONLY the JSON object.';
   const user = prompts.contextBlock(req, { summary: v.summary }) + '\n\n' + instruction;
-  const out = await gemma(sys, user, { history: gemmaHistory(v), maxTokens: 700, temperature: 0.5, timeoutMs: 30000 });
+  const out = await gemma(sys, user, { role: 'tutor', history: gemmaHistory(v), maxTokens: 700, temperature: 0.5, timeoutMs: 30000, signal: req.signal });
   return claude.parseReply(out);
 }
 
-// Main conversation.
-async function chat(req) {
+async function conversation(req, task) {
   const videoId = req.videoId || 'default';
   return withLock(videoId, async () => {
     const v = video(videoId);
     const { assessment, evalTracking, recheck: recheckEnabled } = settings.get().features;
     const sys = tutorPrompt(req);
     const t0 = Date.now();
-    const r = await run('chat', {
+    const instruction = task === 'review'
+      ? 'Give a brief review of the requested material, with at most three points and no playback actions.\n\n' + prompts.userBlock(req)
+      : prompts.userBlock(req);
+    const r = await run(task, {
       claude: async () => {
         const extra = claudeExtras(v, videoId);
-        const note = evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
+        const note = task === 'chat' && evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
         if (note) extra.notes.push(note);
-        const msg = prompts.contextBlock(req, extra) + '\n\n' + prompts.userBlock(req);
+        const msg = prompts.contextBlock(req, extra) + '\n\n' + instruction;
         const res = await claude.ask(videoId, sys, msg);
         v.notes = [];
         if (extra.summary) v.summarySent = v.summaryVersion;
         return res.reply;
       },
-      local: async () => {
-        const reply = await gemmaConversation(req, v, prompts.userBlock(req));
-        return reply;
-      },
-    });
-    const out = await finalizeReply(r.result, req.nativeLang);
+      local: () => gemmaConversation(req, v, instruction),
+    }, req.signal);
+    const out = await finalizeReply(r.result, req.nativeLang, req.signal);
+    req.signal?.throwIfAborted();
     if (!assessment) out.actions = out.actions.filter((a) => a.type !== 'open_assessment');
-    if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
+    if (task === 'review') out.actions = [];
+    else if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
     pushHistory(v, 'user', req.message);
     pushHistory(v, 'assistant', out.show);
     if (r.provider === 'gemma') addNote(v, `User: "${req.message}" -> local assistant replied: "${out.show.slice(0, 300)}"`);
@@ -380,6 +401,9 @@ async function chat(req) {
   });
 }
 
+const chat = (req) => conversation(req, 'chat');
+const review = (req) => conversation(req, 'review');
+
 // "Companion" mode: ask the user a question about the latest fragment.
 async function proactive(req) {
   const videoId = req.videoId || 'default';
@@ -390,7 +414,7 @@ async function proactive(req) {
       local: async () => {
         const sys = prompts.local.proactive(req.nativeLang, req.targetLang) + adapt.shortHint(req.targetLang, req.nativeLang);
         const user = prompts.contextBlock(req, { summary: v.summary });
-        return claude.parseReply(await gemma(sys, user, { maxTokens: 200, temperature: 0.7 }));
+        return claude.parseReply(await gemma(sys, user, { maxTokens: 200, temperature: 0.7, signal: req.signal }));
       },
       claude: async () => {
         const extra = claudeExtras(v, videoId);
@@ -399,8 +423,9 @@ async function proactive(req) {
         v.notes = [];
         return res.reply;
       },
-    });
-    const out = await finalizeReply(r.result, req.nativeLang);
+    }, req.signal);
+    const out = await finalizeReply(r.result, req.nativeLang, req.signal);
+    req.signal?.throwIfAborted();
     out.actions = []; // a question never moves the video by itself
     pushHistory(v, 'assistant', out.show);
     if (r.provider !== 'claude') addNote(v, `Local assistant asked the user: "${out.show.slice(0, 300)}"`);
@@ -420,6 +445,6 @@ function videoInfo(videoId) {
 }
 
 module.exports = {
-  translate, translateLines, cleanup, segment, dictionary, summarize, chat, proactive, reset, videoInfo,
+  translate, translateLines, cleanup, segment, dictionary, summarize, chat, review, proactive, reset, videoInfo,
   wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt,
 };

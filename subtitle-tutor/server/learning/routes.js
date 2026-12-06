@@ -15,11 +15,13 @@ const settings = require('../settings');
 const log = require('../log').logger('learning');
 
 const runner = (task, system, user) => router.learningTask(task, system, user);
+const requestRunner = (req) => (task, system, user) => router.learningTask(task, system, user, req.modelSignal);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
+    if (req.modelSignal?.aborted) return;
     log.error(`${req.method} ${req.originalUrl}: ${e.message}`);
-    res.status(e.status || 500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message, detail: e.code === 'local_failed' ? e.detail : undefined });
   });
 
 function pair(src = {}) {
@@ -69,7 +71,7 @@ a.get('/status', (req, res) => res.json(assess.status(pair(req.query).target)));
 
 a.post('/answer', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json(await assess.answer({ ...b, target: pair(b).target }, tts, runner));
+  res.json(await assess.answer({ ...b, target: pair(b).target }, tts, requestRunner(req)));
 }));
 
 // sendBeacon from a closing page sends text/plain
@@ -82,7 +84,7 @@ a.post('/pause', express.text({ type: 'text/plain' }), wrap(async (req, res) => 
       b = {};
     }
   }
-  res.json(await assess.pause({ target: pair(b).target, reason: b.reason === 'abandon' ? 'abandon' : 'pause' }, runner));
+  res.json(await assess.pause({ target: pair(b).target, reason: b.reason === 'abandon' ? 'abandon' : 'pause' }, requestRunner(req)));
 }));
 
 a.post('/cancel', (req, res) => res.json(assess.cancel({ target: pair(req.body).target })));

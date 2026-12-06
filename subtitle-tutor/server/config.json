@@ -5,6 +5,8 @@
     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
   },
   "python": "",
+  "claudeEnabled": false,
+  "tutorProvider": "lmstudio",
   "features": {
     "companionMode": false,
     "proactive": false,
@@ -33,9 +35,11 @@
   "lmstudio": {
     "baseUrl": "http://localhost:1234/v1",
     "model": "auto",
-    "modelMatch": "gemma-4-e4b",
+    "modelMatch": "gemma-4-12b",
+    "tutorModelMatch": "gemma-4-12b",
     "lmsPath": "",
-    "timeoutMs": 10000,
+    "loadTimeoutMs": 180000,
+    "timeoutMs": 20000,
     "idleUnloadMinutes": 15,
     "manageLoading": true
   },

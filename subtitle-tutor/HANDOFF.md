@@ -6,7 +6,7 @@ Subtitle Tutor v2 — личный инструмент для изучения 
 1. English input = YouTube audio-track language (from the player response) + an exclusion list of channels in config; YouTube category "Music" is excluded automatically.
 2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the side panel, off by default, the choice is remembered per channel.
 3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
-4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat` (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by default anywhere; `claude.js` stays in the code (disable, don't delete).
+4. Одна локальная модель LM Studio `gemma-4-12b-it-qat` для всех задач (чистка, перевод, словарь, разбор, разговор). Для текстовых задач можно вернуть e4b, указав `gemma-4-e4b` в `lmstudio.modelMatch`. Распознавание выполняет Whisper. Claude по умолчанию выключен, `claude.js` остаётся в проекте.
 5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
 
 ## История (v1, до 2026-12)
@@ -32,7 +32,7 @@ CEFR и подстройка под него.
   - Whisper: `whisper_worker.py`, faster-whisper large-v3-turbo на CUDA, Python venv `server/.venv`.
   - TTS: `tts_worker.py`, edge-tts.
   - Claude: через **Claude Code CLI** (`claude.js`, `claude -p … --strict-mcp-config`), без API-ключа.
-  - Локальная LLM: LM Studio (`lmstudio.js`, `http://localhost:1234/v1`, Gemma 4 E4B `gemma-4-e4b-it-qat`, целиком на GPU, ~66 ток/с), для дешёвых задач.
+  - В v1 дешёвые задачи выполняла Gemma 4 E4B `gemma-4-e4b-it-qat` через LM Studio (`lmstudio.js`, `http://localhost:1234/v1`, целиком на GPU, ~66 ток/с).
     Модель выбирается по `config.json → lmstudio.modelMatch`; при смене модели autotune перенастраивается сам.
   - Роутер задач `router.js`: translate, cleanup, dictionary и др. идут локально, чат идёт в Claude
     (см. `config.json → routing`).

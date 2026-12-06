@@ -30,6 +30,7 @@ const DEFAULTS = {
 };
 let S = structuredClone(DEFAULTS);
 let features = null;
+let claudeEnabled = false;
 const companion = () => features?.companionMode && S.mode === 'companion';
 const proactiveEnabled = () => features?.proactive && companion();
 const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
@@ -47,22 +48,39 @@ function saveSettings() {
 }
 // Server-side part of the settings (routing, profile, TTS).
 function pushServerSettings(extra = {}) {
-  return api('/settings', { routing: S.routing, allLocal: S.allLocal, tts: { voices: S.voices, rate: S.rate }, ...extra }).catch(() => {});
+  const routing = claudeEnabled ? { routing: S.routing, allLocal: S.allLocal } : {};
+  return api('/settings', { ...routing, tts: { voices: S.voices, rate: S.rate }, ...extra }).catch(() => {});
 }
 
 // ============================================================ server API
+const localStatusKey = (error) => {
+  if (error.body?.error === 'local_unavailable') return 'local_down';
+  if (error.body?.error === 'local_busy') return 'local_busy';
+  return null;
+};
+const TRANSLATION_BACKOFF_MS = 30000;
+let localRetryAfter = 0;
+let localNotice = null;
+
 async function api(path, body, { timeoutMs = 120000, raw } = {}) {
+  const server = S.server;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const opts = { signal: ctrl.signal };
     if (raw) Object.assign(opts, { method: 'POST', body: raw, headers: { 'content-type': 'audio/wav' } });
     else if (body !== undefined) Object.assign(opts, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
-    const r = await fetch(S.server + path, opts);
+    const r = await fetch(server + path, opts);
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status, body: j });
+    if (!r.ok) throw Object.assign(new Error(j.detail || j.error || `HTTP ${r.status}`), { status: r.status, body: j });
     return j;
   } catch (e) {
+    const notice = localStatusKey(e);
+    if (server === S.server && notice) {
+      localRetryAfter = Date.now() + TRANSLATION_BACKOFF_MS;
+      localNotice = notice;
+      banner('lm', t(notice));
+    }
     if (e.name === 'AbortError') throw new Error('timeout');
     if (e instanceof TypeError) throw Object.assign(new Error(t('server_offline')), { offline: true });
     throw e;
@@ -1041,7 +1059,7 @@ async function sendChat(text, { voice } = {}) {
     handleReply(r, { resume: true });
   } catch (e) {
     setActivity('idle');
-    addMsg('system', t('error') + e.message);
+    if (!localStatusKey(e)) addMsg('system', t('error') + e.message);
     maybeResume();
   } finally {
     inFlight--;
@@ -1052,7 +1070,6 @@ function handleReply(r, { resume = false, proactive = false } = {}) {
   addMsg('assistant', r.show, { provider: r.provider, say: r.say });
   setProvider(r.provider);
   if (r.fallback === 'claude_unavailable') banner('fallback', t('claude_unavailable'), 'warn');
-  else if (r.fallback && r.fallback !== 'economy_profile') banner('fallback', t('local_unavailable'), 'warn');
   else clearBanner('fallback');
 
   let explicitPause = false;
@@ -1108,9 +1125,8 @@ async function translateLine() {
     const r = await api('/translate', { text: line, from, to });
     addMsg('assistant', `🌐 ${line}\n→ ${r.text}`, { provider: r.provider, card: true, say: [{ lang: to, text: r.text }] });
     setProvider(r.provider);
-    if (r.fallback) banner('fallback', t('local_unavailable'), 'warn');
   } catch (e) {
-    addMsg('system', t('error') + e.message);
+    if (!localStatusKey(e)) addMsg('system', t('error') + e.message);
   } finally {
     setActivity('idle');
   }
@@ -1340,6 +1356,7 @@ const transCache = new Map(); // `${to}|${text}` -> translation
 const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
 const lineTranslations = new Map(); // cue -> pending or visible translation
 let transBusy = false;
+let rejectedTranslationBatch = null;
 
 function transTo(text) {
   return (detectLang(text) || videoLang()) === nativeLang() ? targetLang() : nativeLang();
@@ -1382,7 +1399,7 @@ async function translatePaneLine(el) {
       fillTranslations(box);
     }, 5000);
   } catch (e) {
-    if (server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
+    if (!localStatusKey(e) && server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
       addMsg('system', t('error') + e.message);
     }
   } finally {
@@ -1395,6 +1412,7 @@ async function requestTranslations(tr, shown, last) {
   if (!paneTrans || transBusy || !tr || !shown.length) return;
   const want = [shown[shown.length - 1], ...tr.lines.slice(last + 1, last + 9), ...shown.slice(0, -1).reverse()];
   const t0 = Date.now();
+  if (localRetryAfter > t0) return;
   const miss = [];
   let to = null;
   for (const { text } of want) {
@@ -1411,15 +1429,22 @@ async function requestTranslations(tr, shown, last) {
   // in video order: neighbouring lines are context for each other
   const order = new Map(tr.lines.map((l, i) => [l.text, i]));
   miss.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
-  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + 30000);
+  const batch = JSON.stringify([cur()?.videoId, to, miss]);
+  if (rejectedTranslationBatch === batch) return;
+  rejectedTranslationBatch = null;
+  const server = S.server;
+  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + TRANSLATION_BACKOFF_MS);
   transBusy = true;
   try {
     const r = await api('/translate/lines', { lines: miss, from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
     miss.forEach((text, i) => (r.lines[i] ? transCache.set(to + '|' + text, r.lines[i]) : failed(text)));
     while (transCache.size > 3000) transCache.delete(transCache.keys().next().value);
     fillTranslations($('subline'));
-  } catch {
-    miss.forEach(failed);
+  } catch (e) {
+    if (server !== S.server) return;
+    // Let explicit actions retry immediately. The pane waits for a new batch.
+    if (e.body?.error === 'local_failed') rejectedTranslationBatch = batch;
+    else miss.forEach(failed);
   } finally {
     transBusy = false;
   }
@@ -1474,6 +1499,7 @@ function initPane() {
   };
   $('subTrans').onclick = () => {
     paneTrans = !paneTrans;
+    rejectedTranslationBatch = null;
     paneTransPreference = paneTrans;
     try {
       localStorage.setItem('paneTrans', paneTrans ? '1' : '0');
@@ -1541,6 +1567,10 @@ async function lookup(word, context) {
     $('dClose').onclick = () => d.classList.add('hidden');
     setProvider(r.provider);
   } catch (e) {
+    if (localStatusKey(e)) {
+      d.classList.add('hidden');
+      return;
+    }
     d.innerHTML = `<div class="head"><span>${escapeHtml(word)}</span><button id="dClose" class="icon">✕</button></div><div>${escapeHtml(e.message)}</div>`;
     $('dClose').onclick = () => d.classList.add('hidden');
   }
@@ -1577,6 +1607,11 @@ async function pollStatus() {
     return;
   }
   if (server !== S.server) return;
+  const enabled = st.claudeEnabled === true;
+  if (enabled !== claudeEnabled) {
+    claudeEnabled = enabled;
+    renderSettings();
+  }
   if (!serverOk || !features) {
     try {
       const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
@@ -1620,9 +1655,10 @@ async function pollStatus() {
   if (st.whisper.status === 'starting') banner('whisper', t('whisper_loading'), 'info');
   else if (st.whisper.status === 'error') banner('whisper', t('whisper_error') + st.whisper.error, 'err');
   else clearBanner('whisper');
-  if (!cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
+  if (claudeEnabled && !cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
   else clearBanner('claude');
-  if (st.profile !== 'economy' && lm.reachable === false && Object.values(st.routing).includes('local')) banner('lm', t('local_unavailable'), 'warn');
+  if (lm.blocked || (lm.reachable && !lm.textModel)) banner('lm', t('local_down'));
+  else if (localRetryAfter > Date.now()) banner('lm', t(localNotice));
   else clearBanner('lm');
 
   const mm = companion() && lm.mismatch;
@@ -1655,16 +1691,19 @@ function renderTuned(st) {
   const g = tu.gemma || {};
   const w = tu.whisper || {};
   const a = tu.after || {};
+  const gemma = g.reason === 'shared_model' ? t('s_shared_model', { context: g.context })
+    : g.enabled ? `Gemma: GPU ${Math.round(g.gpu * 100)}% · ctx ${g.context} · ${g.tokPerSec} tok/s`
+    : `Gemma: off (${g.reason || g.note || ''})`;
   $('tunedInfo').textContent =
     `${t('s_tuned')}: ${tu.tunedAt || ''}\n` +
     `Whisper: ${w.model} · ${w.device} · ${w.compute_type}\n` +
-    (g.enabled ? `Gemma: GPU ${Math.round(g.gpu * 100)}% · ctx ${g.context} · ${g.tokPerSec} tok/s\n` : `Gemma: off (${g.reason || g.note || ''})\n`) +
+    gemma + '\n' +
     `${t('vram')} ${a.vramFreeGb ?? '?'} ${t('gb')} · ${t('ram')} ${a.ramFreeGb ?? '?'} ${t('gb')} free`;
 }
 
 // ============================================================ settings UI
 const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
 const FALLBACK_VOICES = {
   ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural'],
   en: ['en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-AriaNeural', 'en-GB-RyanNeural', 'en-GB-SoniaNeural', 'en-AU-NatashaNeural'],
@@ -1698,10 +1737,11 @@ function renderSettings() {
   $('sAllLocal').checked = S.allLocal;
   $('sServer').value = S.server;
   renderProfile();
+  $('routingSettings').classList.toggle('hidden', !claudeEnabled);
   const box = $('routing');
   box.innerHTML = '';
-  for (const task of TASKS) {
-    if (task === 'proactive' && !features?.proactive) continue;
+  for (const task of claudeEnabled ? TASKS : []) {
+    if (task === 'chat' || (task === 'proactive' && !features?.proactive)) continue;
     const label = document.createElement('span');
     label.textContent = t('t_' + task);
     const sel = document.createElement('select');
@@ -1746,11 +1786,21 @@ function bindSettings() {
   on('sUserSpeech', 'change', (e) => { S.userSpeech = e.target.value; saveSettings(); });
   on('sAutoResume', 'change', (e) => { S.autoResume = e.target.checked; saveSettings(); });
   on('sAutoAsr', 'change', (e) => { S.autoAsr = e.target.checked; saveSettings(); });
-  on('sAllLocal', 'change', (e) => { S.allLocal = e.target.checked; saveSettings(); pushServerSettings(); renderSettings(); });
+  on('sAllLocal', 'change', (e) => {
+    if (!claudeEnabled) return;
+    S.allLocal = e.target.checked;
+    saveSettings();
+    pushServerSettings();
+    renderSettings();
+  });
   on('sServer', 'change', (e) => {
     const server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server;
     if (server === S.server) return;
     S.server = server;
+    claudeEnabled = false;
+    localRetryAfter = 0;
+    rejectedTranslationBatch = null;
+    clearBanner('lm');
     saveSettings();
     serverOk = null;
     applyFeatures(null);

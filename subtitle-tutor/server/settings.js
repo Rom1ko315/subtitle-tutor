@@ -45,7 +45,10 @@ function get() {
 
 function update(patch) {
   const clean = {};
-  for (const k of PANEL_KEYS) if (patch[k] !== undefined) clean[k] = patch[k];
+  for (const k of PANEL_KEYS) {
+    if (current.claudeEnabled !== true && ['routing', 'allLocal', 'claude'].includes(k)) continue;
+    if (patch[k] !== undefined) clean[k] = patch[k];
+  }
   if (clean.profile && !PROFILES.includes(clean.profile)) delete clean.profile;
   if (clean.routing) {
     for (const k of Object.keys(clean.routing)) {

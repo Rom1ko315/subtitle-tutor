@@ -1,9 +1,9 @@
 'use strict';
 // Resource monitor (every 10 s):
-//  - free VRAM < 1 GB or free RAM < 6 GB  -> Whisper switches to `small`, Gemma tasks go to Claude;
+//  - free VRAM < 1 GB or free RAM < 6 GB -> Whisper switches to `small` and local model work is blocked;
 //    restored when memory is back (with hysteresis, 3 calm checks in a row);
 //  - Gemma is unloaded after N idle minutes and loaded again on the next request;
-//  - "economy" profile: Whisper small, Gemma unloaded, everything goes to Claude.
+//  - "economy" profile: Whisper small and Gemma unloaded.
 const { execFile } = require('child_process');
 const os = require('os');
 const settings = require('./settings');
@@ -70,7 +70,7 @@ async function tick() {
     if (!state.degraded) {
       state.degraded = true;
       state.reason = lowVram ? `мало видеопамяти: ${gpu.freeGb.toFixed(1)} ГБ` : `мало ОЗУ: ${(os.freemem() / GB).toFixed(1)} ГБ`;
-      log.warn(`degraded mode ON (${state.reason}): Whisper -> ${s.whisper.degradedModel}, Gemma tasks -> Claude`);
+      log.warn(`degraded mode ON (${state.reason}): Whisper -> ${s.whisper.degradedModel}`);
       whisper.switchModel(s.whisper.degradedModel).catch((e) => log.error(e.message));
     }
   } else if (state.degraded) {
@@ -93,12 +93,12 @@ async function tick() {
     const limit = s.lmstudio.idleUnloadMinutes;
     if (s.profile === 'economy' || (limit > 0 && idleMin >= limit)) {
       log.info(s.profile === 'economy' ? 'economy profile: unloading Gemma' : `Gemma idle ${idleMin.toFixed(0)} min: unloading`);
-      lm.unload().catch((e) => log.warn('unload: ' + e.message));
-      lm.state.lastUsed = 0;
+      const idleBefore = s.profile === 'economy' ? undefined : Date.now() - limit * 60000;
+      lm.unload({ idleBefore }).catch((e) => log.warn('unload: ' + e.message));
     }
   }
 
-  if (claude.state.available === false && Date.now() - claude.state.checkedAt > 60000) claude.check();
+  if (s.claudeEnabled === true && claude.state.available === false && Date.now() - claude.state.checkedAt > 60000) claude.check();
 }
 
 let timer = null;

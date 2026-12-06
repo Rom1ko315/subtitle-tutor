@@ -45,6 +45,18 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => {
+  const controller = new AbortController();
+  const abort = () => { if (!res.writableFinished) controller.abort(); };
+  req.modelSignal = controller.signal;
+  req.once('close', () => {
+    // IncomingMessage also closes after a complete body on a healthy socket.
+    if (!req.complete || req.socket.destroyed) abort();
+  });
+  res.once('close', abort);
+  next();
+});
+
 app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
 app.use(express.json({ limit: '5mb' }));
 app.use('/local', local.router);
@@ -53,8 +65,10 @@ app.use('/learning', learning.learning);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
+    if (req.modelSignal.aborted) return;
     log.error(`${req.method} ${req.path}: ${e.message}`);
-    res.status(e.status || 500).json({ error: e.message, errors: e.errors });
+    const detail = e.code === 'local_failed' ? e.detail : undefined;
+    res.status(e.status || 500).json({ error: e.message, detail, errors: e.errors });
   });
 
 function bad(msg) {
@@ -64,14 +78,24 @@ function bad(msg) {
 // ---------- autotune ----------
 const autotune = { running: false, lastRunAt: null, error: null, result: null, log: [] };
 
-function runAutotune({ force = false, quick = false, profile } = {}) {
+let pendingAutotunes = 0;
+function runAutotune(options = {}) {
+  if (!options.quick) {
+    pendingAutotunes++;
+    autotune.running = true;
+  }
+  return lm.withModelLock(() => startAutotune(options)).finally(() => {
+    if (!options.quick) autotune.running = --pendingAutotunes > 0;
+  });
+}
+
+function startAutotune({ force = false, quick = false, profile } = {}) {
   return new Promise((resolve) => {
     const args = [path.join(__dirname, 'autotune.py'), '--json'];
     if (force) args.push('--force');
     if (quick) args.push('--quick');
     if (profile) args.push('--profile', profile);
     if (whisper.state.status === 'ready') args.push('--whisper-resident');
-    autotune.running = !quick;
     autotune.error = null;
     autotune.log = [];
     log.info('autotune ' + args.slice(1).join(' '));
@@ -100,12 +124,10 @@ function runAutotune({ force = false, quick = false, profile } = {}) {
     });
     p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
     p.on('error', (e) => {
-      autotune.running = false;
       autotune.error = `Python не найден: ${e.message}`;
       resolve(null);
     });
     p.on('close', (code) => {
-      autotune.running = false;
       autotune.lastRunAt = new Date().toISOString();
       if (code !== 0 || !result) {
         autotune.error = `autotune завершился с кодом ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`;
@@ -122,7 +144,7 @@ async function ensureGemma() {
   const t = settings.readTuned();
   if (s.profile === 'economy' || !s.lmstudio.manageLoading || !t || !t.gemma || !t.gemma.enabled) return;
   await lm.refresh();
-  if (lm.state.reachable && !lm.state.loaded) {
+  if (lm.state.reachable && !lm.state.loaded && lm.state.textModel) {
     lm.load().catch((e) => log.warn('Gemma load: ' + e.message));
   } else if (lm.state.mismatch) {
     log.warn(`Gemma loaded with other params: ${JSON.stringify(lm.state.mismatch)} — asking in the panel`);
@@ -146,16 +168,18 @@ app.get('/status', (req, res) => {
   const t = settings.readTuned();
   const routing = {};
   for (const task of settings.TASKS) routing[task] = router.wantedProvider(task);
+  routing.review = router.wantedProvider('review');
   res.json({
     version: VERSION,
     uptimeSec: Math.round((Date.now() - startedAt) / 1000),
     profile: s.profile,
     allLocal: s.allLocal,
+    claudeEnabled: s.claudeEnabled === true,
     routing,
     routingSettings: s.routing,
     whisper: whisper.state,
     tts: tts.state,
-    claude: { ...claude.state, usable: claude.usable(), model: s.claude.model || 'default' },
+    claude: { ...claude.state, usable: s.claudeEnabled === true && claude.usable(), model: s.claude.model || 'default' },
     lmstudio: { ...router.localStatus(), mismatch: lm.state.mismatch, tokPerSec: lm.state.lastTokPerSec, idleUnloadMinutes: s.lmstudio.idleUnloadMinutes, baseUrl: s.lmstudio.baseUrl },
     resources: resources.state,
     ffmpeg: path.isAbsolute(media.ffmpeg()) ? media.ffmpeg() : null,
@@ -171,7 +195,7 @@ app.get('/settings', (req, res) => res.json(settings.get()));
 app.post('/settings', wrap(async (req, res) => {
   const prev = settings.get();
   const next = settings.update(req.body || {});
-  if (next.claude.command !== prev.claude.command) claude.check();
+  if (next.claudeEnabled === true && next.claude.command !== prev.claude.command) claude.check();
   if (next.profile !== prev.profile) {
     log.info(`profile ${prev.profile} -> ${next.profile}`);
     resources.applyProfile(next.profile);
@@ -219,20 +243,22 @@ function maybeSummarize(body) {
     .catch((e) => log.warn('summarize: ' + e.message));
 }
 
-app.post('/chat', wrap(async (req, res) => {
-  const b = req.body || {};
-  if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
-  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000) };
-  const out = await router.chat(body);
-  log.info(`chat [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
-  res.json({ ...out, localStatus: router.localStatus() });
-  maybeSummarize(body);
-}));
+for (const task of ['chat', 'review']) {
+  app.post('/' + task, wrap(async (req, res) => {
+    const b = req.body || {};
+    if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
+    const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000), signal: req.modelSignal };
+    const out = await router[task](body);
+    log.info(`${task} [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+    res.json({ ...out, localStatus: router.localStatus() });
+    if (task === 'chat') maybeSummarize(body);
+  }));
+}
 
 app.post('/proactive', wrap(async (req, res) => {
   if (!settings.get().features.proactive) return res.json({ skipped: true });
   const b = req.body || {};
-  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default' };
+  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', signal: req.modelSignal };
   const out = await router.proactive(body);
   log.info(`proactive [${out.provider}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
   res.json({ ...out, localStatus: router.localStatus() });
@@ -257,7 +283,7 @@ app.post('/translate', wrap(async (req, res) => {
   const b = req.body || {};
   if (!b.text) throw bad('Нет текста');
   const t0 = Date.now();
-  const r = await router.translate({ text: String(b.text).slice(0, 2000), from: b.from, to: b.to });
+  const r = await router.translate({ text: String(b.text).slice(0, 2000), from: b.from, to: b.to, signal: req.modelSignal });
   res.json({ text: r.result, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0, localStatus: router.localStatus() });
   if (b.track !== false) {
     try {
@@ -288,7 +314,7 @@ app.post('/translate/lines', wrap(async (req, res) => {
   let provider = 'cache';
   let fallback = null;
   if (missing.length) {
-    const r = await router.translateLines({ lines: missing, from, to });
+    const r = await router.translateLines({ lines: missing, from, to, signal: req.modelSignal });
     ({ provider, fallback } = r);
     missing.forEach((l, i) => r.result[i] && lineCache.set(key(l), r.result[i]));
     lines.forEach((l, i) => (out[i] = out[i] || lineCache.get(key(l)) || ''));
@@ -300,7 +326,7 @@ app.post('/translate/lines', wrap(async (req, res) => {
 app.post('/dictionary', wrap(async (req, res) => {
   const b = req.body || {};
   if (!b.word) throw bad('Нет слова');
-  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b) });
+  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
   if (b.save !== false && r.result) vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
@@ -320,18 +346,18 @@ app.get('/vocab', (req, res) => {
 app.post('/cleanup', wrap(async (req, res) => {
   const lines = (req.body && req.body.lines) || [];
   if (!lines.length) return res.json({ lines: [] });
-  const r = await router.cleanup({ lines: lines.slice(0, 40) });
+  const r = await router.cleanup({ lines: lines.slice(0, 40), signal: req.modelSignal });
   res.json({ lines: r.result, provider: r.provider, fallback: r.fallback });
 }));
 
 app.post('/segment', wrap(async (req, res) => {
-  const r = await router.segment({ text: String((req.body && req.body.text) || ''), ...langPair(req.body || {}) });
+  const r = await router.segment({ text: String((req.body && req.body.text) || ''), ...langPair(req.body || {}), signal: req.modelSignal });
   res.json({ segments: r.result, provider: r.provider, fallback: r.fallback });
 }));
 
 app.post('/summarize', wrap(async (req, res) => {
   const b = req.body || {};
-  const r = await router.summarize({ videoId: b.videoId || 'default', lines: b.lines || [], ...langPair(b) });
+  const r = await router.summarize({ videoId: b.videoId || 'default', lines: b.lines || [], ...langPair(b), signal: req.modelSignal });
   res.json({ summary: r.result, provider: r.provider, info: router.videoInfo(b.videoId || 'default') });
 }));
 
@@ -369,8 +395,7 @@ async function main() {
   } catch {}
   const s = settings.get();
   log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
-  claude.check();
-  if (claude.state.available) log.info(`Claude CLI: ${claude.state.version}`);
+  if (s.claudeEnabled === true) claude.check();
 
   const port = process.env.ST_PORT ? Number(process.env.ST_PORT) : s.server.port;
   const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
