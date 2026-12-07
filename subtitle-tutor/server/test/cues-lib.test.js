@@ -53,3 +53,22 @@ test('a mark in a gap uses the cue that actually finished last', () => {
   const overlap = [{ start: 1, end: 6 }, { start: 3, end: 4 }, { start: 7, end: 8 }];
   assert.deepEqual(markNeighbours(createCueTrack(overlap), 6.5), { prev: overlap[0], next: overlap[2] });
 });
+
+test('a newer line replaces the old version it mostly covers, keeps the rest', () => {
+  const { replaceCueLines } = require('../../extension/lib/cues.js');
+  const old = [
+    { start: 26, end: 29.9, text: 'Before.' },
+    { start: 30.2, end: 33, text: 'So what we' },
+  ];
+  const fresh = [{ start: 30, end: 38, text: 'So what we did was go to the store.' }];
+  const merged = replaceCueLines(old, fresh);
+  assert.deepEqual(merged.map((l) => l.text), ['Before.', 'So what we did was go to the store.']);
+  // without replacing, the stale line starts later and wins at t=31
+  const t = createCueTrack(merged);
+  assert.equal(merged[cueIndex(t, 31)].text, 'So what we did was go to the store.');
+  // a small overlap between neighbours is not a new version
+  const near = replaceCueLines(old, [{ start: 29.5, end: 31.5, text: 'Next one.' }]);
+  assert.equal(near.length, 3);
+  // a replayed line that is already known does not evict anything
+  assert.equal(replaceCueLines(merged, merged).length, 2);
+});

@@ -13,6 +13,10 @@ const media = require('./local/media');
 const { detectLang } = require('./lang');
 const log = require('./log').logger('stream-asr');
 
+// the same rule as covers() in extension/lib/cues.js: `newer` covers over half of `old`
+const covers = (newer, old) =>
+  Math.min(newer.end, old.end) - Math.max(newer.start, old.start) > 0.5 * Math.max(0, old.end - old.start);
+
 const RATE = 16000;
 const CHUNK = 30; // seconds per Whisper request
 const PAD = 2; // audio past the cut, so a phrase on the boundary is heard to its end
@@ -241,8 +245,14 @@ async function recognize(j, { g, len, full }) {
   // A line that mostly overlaps one recognized before (the re-heard tail of the previous piece) is a
   // duplicate.
   const dup = (x) => j.lines.some((l) => Math.min(l.end, x.end) - Math.max(l.start, x.start) > 0.5 * (x.end - x.start));
+  // A new line that mostly covers an old one is its better version (the old was cut off at the piece
+  // end): the old goes, as clients drop it too (replaceCueLines), so a later replay has no stale lines.
   for (const s of kept) {
-    for (const x of sentences(s.raw, g, len)) if (!dup(x)) j.lines.push({ ...x, lang: detectLang(x.text, res.language || 'en'), seq: ++j.seq });
+    for (const x of sentences(s.raw, g, len)) {
+      if (dup(x)) continue;
+      j.lines = j.lines.filter((l) => !covers(x, l));
+      j.lines.push({ ...x, lang: detectLang(x.text, res.language || 'en'), seq: ++j.seq });
+    }
   }
   j.lines.sort((a, b) => a.start - b.start);
   coverAdd(j, g, covEnd);

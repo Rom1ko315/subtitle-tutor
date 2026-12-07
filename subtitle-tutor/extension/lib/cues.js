@@ -56,7 +56,21 @@
     return [...unique.values()].sort((a, b) => a.start - b.start);
   }
 
-  const cues = { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines };
+  // Speech recognition can hear a stretch again and send a better line for it. A line that is mostly
+  // (over half) covered by a newer one is the old version: the newer replaces it, otherwise the old
+  // one, starting a bit later, would win the overlap and stay on screen.
+  const covers = (newer, old) =>
+    Math.min(newer.end, old.end) - Math.max(newer.start, old.start) > 0.5 * Math.max(0, old.end - old.start);
+
+  function replaceCueLines(lines, added) {
+    const key = (line) => JSON.stringify([line.start, line.end, line.text]);
+    const fresh = added.filter((line) => Number.isFinite(line.end) && line.end > line.start);
+    const known = new Set(lines.map(key));
+    const kept = lines.filter((old) => !fresh.some((line) => !known.has(key(line)) && covers(line, old)));
+    return mergeCueLines(kept, added);
+  }
+
+  const cues = { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines, replaceCueLines, covers };
   globalThis.ST_Cues = cues;
   if (typeof module !== 'undefined') module.exports = cues;
 })();

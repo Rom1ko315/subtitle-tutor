@@ -553,7 +553,7 @@
   }
 
   // ---------------- subtitles over the video ----------------
-  const { createCueTrack, cueIndex, markNeighbours, mergeCueLines } = globalThis.ST_Cues;
+  const { createCueTrack, cueIndex, markNeighbours, mergeCueLines, replaceCueLines } = globalThis.ST_Cues;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
   let subChoices = {};
@@ -773,7 +773,7 @@
       } else if (msg.type === 'asr:lines') {
         subVideo.streamStatus = msg.status;
         if (msg.lines.length) {
-          subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+          subVideo.stream = createCueTrack(replaceCueLines(subVideo.stream.lines, msg.lines));
           subVideo.streamLang = msg.lang;
         }
       }
@@ -975,9 +975,14 @@
   const translationFrom = (line) => (line.lang === 'ru' ? 'ru' : 'en');
   const translationKey = (line) => translationFrom(line) + '|' + line.text;
 
-  // The shown line's translation, or '' while it is being fetched. The next line is fetched ahead.
+  // The shown line's translation, or '' while it is being fetched. A request takes seconds (2-8 s with
+  // Gemma), as long as a line or two is on screen, so the next lines are fetched well ahead.
+  const TRANSLATE_AHEAD = 4;
   function lineTranslation(lines, index) {
-    const missing = [index, index + 1].find((i) => lines[i] && !translations.has(translationKey(lines[i])));
+    let missing;
+    for (let i = index; i <= index + TRANSLATE_AHEAD && missing === undefined; i++) {
+      if (lines[i] && !translations.has(translationKey(lines[i]))) missing = i;
+    }
     if (missing !== undefined) void fetchTranslations(lines, missing);
     return translations.get(translationKey(lines[index])) || '';
   }

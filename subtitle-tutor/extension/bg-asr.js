@@ -1,7 +1,7 @@
 // One look-ahead stream per tab. The video's clock drives ticks through its port.
 (() => {
   const { createAsrQueue } = globalThis.ST_AsrQueue;
-  const { mergeCueLines } = globalThis.ST_Cues;
+  const { replaceCueLines } = globalThis.ST_Cues;
   const { webVideoId } = globalThis.ST_VideoId;
   const sessions = new Map();
   const operations = new Map();
@@ -150,7 +150,7 @@
         s.since = r.seq;
       }
       const lines = r.lines || [];
-      if (lines.length) s.lines = mergeCueLines(s.lines, lines);
+      if (lines.length) s.lines = replaceCueLines(s.lines, lines);
       s.latest = { status: r.status, error: r.error, ahead: r.ahead ?? 0, buffered: r.buffered ?? 0, lang: r.lang };
       publish(s, lines);
     } catch (error) {

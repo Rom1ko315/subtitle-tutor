@@ -537,7 +537,9 @@ function onStreamLines(ts, lines, lang) {
   const add = lines.filter((l) => !seen.has(key(l)))
     .map((l) => ({ start: l.start, end: l.end, text: l.text, lang: l.lang || lang || 'en', clean: true }));
   if (!add.length) return;
-  for (const l of add) st.asr.lines = st.asr.lines.filter((x) => x.end <= l.start + 0.2 || x.start >= l.end - 0.2);
+  // a new line replaces the old version it mostly covers (the rule of replaceCueLines in lib/cues.js)
+  const covers = (l, x) => Math.min(l.end, x.end) - Math.max(l.start, x.start) > 0.5 * Math.max(0, x.end - x.start);
+  for (const l of add) st.asr.lines = st.asr.lines.filter((x) => !covers(l, x));
   st.asr.lines = st.asr.lines.concat(add).sort((a, b) => a.start - b.start);
   persistTranscript(ts.videoId);
   const votes = asrLangVotes.get(ts.videoId) || {};
