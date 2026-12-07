@@ -46,8 +46,8 @@
   "lmstudio": {
     "baseUrl": "http://localhost:1234/v1",
     "model": "auto",
-    "modelMatch": "gemma-4-12b",
-    "tutorModelMatch": "gemma-4-12b",
+    "modelMatch": "gemma-4-e4b",
+    "tutorModelMatch": "gemma-4-e4b",
     "lmsPath": "",
     "loadTimeoutMs": 180000,
     "timeoutMs": 20000,
