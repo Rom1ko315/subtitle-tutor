@@ -1,0 +1,286 @@
+{
+  "model": "gemma-4-e4b-it-qat",
+  "at": "2026-12-07T20:51:37.065Z",
+  "temp": 0,
+  "runs": 2,
+  "prompt": "You translate consecutive subtitle lines of a video from English to Russian. Each input line is \"N. text\"; a sentence may continue on the next line, so use the neighbours as context, but translate each line on its own line. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else.",
+  "translate": {
+    "en>ru": {
+      "ms": 1928,
+      "raw": "1. В общем, я наконец решился и\n2. уволился из банка.\n3. Честно говоря, это назревало давно.\n4. Мой босс постоянно менял правила игры каждый квартал.\n5. Не буду врать, я немного паниковал.\n6. Но как говорится — без боли нет ничего хорошего.\n7. Ладно, перейдём к делу.\n8. С чего начать: как я накопил на этот прыжок.\n9. Спойлер: это было нелегко.\n10. Обязательно досмотрите до конца.",
+      "text": "1. В общем, я наконец решился и\n2. уволился из банка.\n3. Честно говоря, это назревало давно.\n4. Мой босс постоянно менял правила игры каждый квартал.\n5. Не буду врать, я немного паниковал.\n6. Но как говорится — без боли нет ничего хорошего.\n7. Ладно, перейдём к делу.\n8. С чего начать: как я накопил на этот прыжок.\n9. Спойлер: это было нелегко.\n10. Обязательно досмотрите до конца.",
+      "tokens": 132,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1928,
+        1863
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "1. В общем, я наконец решился и\n2. уволился из банка.\n3. Честно говоря, это назревало давно.\n4. Мой босс постоянно менял правила игры каждый квартал.\n5. Не буду врать, я немного паниковал.\n6. Но как говорится — без боли нет ничего хорошего.\n7. Ладно, перейдём к делу.\n8. С чего начать: как я накопил на этот прыжок.\n9. Спойлер: это было нелегко.\n10. Обязательно досмотрите до конца.",
+        "1. В общем, я наконец решился и\n2. уволился из банка.\n3. Честно говоря, это назревало давно.\n4. Мой босс постоянно менял правила игры каждый квартал.\n5. Не буду врать, я немного паниковал.\n6. Но как говорится — без боли нет ничего хорошего.\n7. Ладно, перейдём к делу.\n8. С чего начать: как я накопил на этот прыжок.\n9. Спойлер: это было нелегко.\n10. Обязательно досмотрите до конца."
+      ],
+      "input": [
+        "So I finally decided to bite the bullet and",
+        "quit my job at the bank.",
+        "Honestly, it was a long time coming.",
+        "My boss kept moving the goalposts every single quarter.",
+        "I'm not gonna lie, I was kind of freaking out.",
+        "But you know what they say — no pain, no gain.",
+        "Anyway, let's get into it.",
+        "First up: how I actually saved enough money to make the jump.",
+        "Spoiler alert, it wasn't pretty.",
+        "Make sure to stick around till the end."
+      ],
+      "lines": [
+        "В общем, я наконец решился и",
+        "уволился из банка.",
+        "Честно говоря, это назревало давно.",
+        "Мой босс постоянно менял правила игры каждый квартал.",
+        "Не буду врать, я немного паниковал.",
+        "Но как говорится — без боли нет ничего хорошего.",
+        "Ладно, перейдём к делу.",
+        "С чего начать: как я накопил на этот прыжок.",
+        "Спойлер: это было нелегко.",
+        "Обязательно досмотрите до конца."
+      ],
+      "missing": 0,
+      "wrongLang": 0
+    },
+    "ru>en": {
+      "ms": 1565,
+      "raw": "1. So, we missed the last train,\n2. and had to hail a taxi in the middle of the night.\n3. The driver kept telling jokes the whole way.\n4. I almost died laughing.\n5. In the end, we only got there at three in the morning.\n6. Oh well, at least we have something to talk about.\n7. He said it wasn't his problem.\n8. Let's not worry about what might happen later.",
+      "text": "1. So, we missed the last train,\n2. and had to hail a taxi in the middle of the night.\n3. The driver kept telling jokes the whole way.\n4. I almost died laughing.\n5. In the end, we only got there at three in the morning.\n6. Oh well, at least we have something to talk about.\n7. He said it wasn't his problem.\n8. Let's not worry about what might happen later.",
+      "tokens": 105,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1565,
+        1486
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "1. So, we missed the last train,\n2. and had to hail a taxi in the middle of the night.\n3. The driver kept telling jokes the whole way.\n4. I almost died laughing.\n5. In the end, we only got there at three in the morning.\n6. Oh well, at least we have something to talk about.\n7. He said it wasn't his problem.\n8. Let's not worry about what might happen later.",
+        "1. So, we missed the last train,\n2. and had to hail a taxi in the middle of the night.\n3. The driver kept telling jokes the whole way.\n4. I almost died laughing.\n5. In the end, we only got there at three in the morning.\n6. Oh well, at least we have something to talk about.\n7. He said it wasn't his problem.\n8. Let's not worry about what might happen later."
+      ],
+      "input": [
+        "Короче, мы опоздали на последнюю электричку,",
+        "и пришлось ловить такси посреди ночи.",
+        "Водитель всю дорогу травил анекдоты.",
+        "Я чуть со смеху не помер.",
+        "В итоге доехали только к трём утра.",
+        "Ну и ладно, зато будет что вспомнить.",
+        "Он сказал, что это не его забота.",
+        "Давай не будем загадывать наперёд."
+      ],
+      "lines": [
+        "So, we missed the last train,",
+        "and had to hail a taxi in the middle of the night.",
+        "The driver kept telling jokes the whole way.",
+        "I almost died laughing.",
+        "In the end, we only got there at three in the morning.",
+        "Oh well, at least we have something to talk about.",
+        "He said it wasn't his problem.",
+        "Let's not worry about what might happen later."
+      ],
+      "missing": 0,
+      "wrongLang": 0
+    }
+  },
+  "dictionary": [
+    {
+      "ms": 1671,
+      "raw": "```json\n{\n  \"word\": \"bite the bullet\",\n  \"ipa\": \"/baɪt ðə ˈbʊlɪt/\",\n  \"pos\": \"idiom\",\n  \"meaning\": \"сделать что-то неприятное, но необходимое; смириться с трудным положением\",\n  \"example\": \"I had to bite the bullet and tell my boss that I was leaving.\",\n  \"example_translation\": \"Мне пришлось взять себя в руки и сказать начальнику, что я ухожу.\"\n}\n```",
+      "text": "```json\n{\n  \"word\": \"bite the bullet\",\n  \"ipa\": \"/baɪt ðə ˈbʊlɪt/\",\n  \"pos\": \"idiom\",\n  \"meaning\": \"сделать что-то неприятное, но необходимое; смириться с трудным положением\",\n  \"example\": \"I had to bite the bullet and tell my boss that I was leaving.\",\n  \"example_translation\": \"Мне пришлось взять себя в руки и сказать начальнику, что я ухожу.\"\n}\n```",
+      "tokens": 119,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1671,
+        1668
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "```json\n{\n  \"word\": \"bite the bullet\",\n  \"ipa\": \"/baɪt ðə ˈbʊlɪt/\",\n  \"pos\": \"idiom\",\n  \"meaning\": \"сделать что-то неприятное, но необходимое; смириться с трудным положением\",\n  \"example\": \"I had to bite the bullet and tell my boss that I was leaving.\",\n  \"example_translation\": \"Мне пришлось взять себя в руки и сказать начальнику, что я ухожу.\"\n}\n```",
+        "```json\n{\n  \"word\": \"bite the bullet\",\n  \"ipa\": \"/baɪt ðə ˈbʊlɪt/\",\n  \"pos\": \"idiom\",\n  \"meaning\": \"сделать что-то неприятное, но необходимое; смириться с трудным положением\",\n  \"example\": \"I had to bite the bullet and tell my boss that I was leaving.\",\n  \"example_translation\": \"Мне пришлось взять себя в руки и сказать начальнику, что я ухожу.\"\n}\n```"
+      ],
+      "word": "bite the bullet",
+      "context": "So I finally decided to bite the bullet and quit my job.",
+      "json": {
+        "word": "bite the bullet",
+        "ipa": "/baɪt ðə ˈbʊlɪt/",
+        "pos": "idiom",
+        "meaning": "сделать что-то неприятное, но необходимое; смириться с трудным положением",
+        "example": "I had to bite the bullet and tell my boss that I was leaving.",
+        "example_translation": "Мне пришлось взять себя в руки и сказать начальнику, что я ухожу."
+      },
+      "jsonOk": true,
+      "meaningRu": true,
+      "exampleEn": true,
+      "exampleTrRu": true
+    },
+    {
+      "ms": 1477,
+      "raw": "```json\n{\n  \"word\": \"goalpost\",\n  \"ipa\": \"/ˈɡoʊlˌpɔːst/\",\n  \"pos\": \"noun\",\n  \"meaning\": \"изменение требований или стандартов в процессе работы, чтобы сделать достижение цели более сложным\",\n  \"example\": \"My boss kept moving the goalposts every single quarter.\",\n  \"example_translation\": \"Мой босс постоянно менял требования каждый квартал.\"\n}\n```",
+      "text": "```json\n{\n  \"word\": \"goalpost\",\n  \"ipa\": \"/ˈɡoʊlˌpɔːst/\",\n  \"pos\": \"noun\",\n  \"meaning\": \"изменение требований или стандартов в процессе работы, чтобы сделать достижение цели более сложным\",\n  \"example\": \"My boss kept moving the goalposts every single quarter.\",\n  \"example_translation\": \"Мой босс постоянно менял требования каждый квартал.\"\n}\n```",
+      "tokens": 105,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1477,
+        1480
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "```json\n{\n  \"word\": \"goalpost\",\n  \"ipa\": \"/ˈɡoʊlˌpɔːst/\",\n  \"pos\": \"noun\",\n  \"meaning\": \"изменение требований или стандартов в процессе работы, чтобы сделать достижение цели более сложным\",\n  \"example\": \"My boss kept moving the goalposts every single quarter.\",\n  \"example_translation\": \"Мой босс постоянно менял требования каждый квартал.\"\n}\n```",
+        "```json\n{\n  \"word\": \"goalpost\",\n  \"ipa\": \"/ˈɡoʊlˌpɔːst/\",\n  \"pos\": \"noun\",\n  \"meaning\": \"изменение требований или стандартов в процессе работы, чтобы сделать достижение цели более сложным\",\n  \"example\": \"My boss kept moving the goalposts every single quarter.\",\n  \"example_translation\": \"Мой босс постоянно менял требования каждый квартал.\"\n}\n```"
+      ],
+      "word": "goalposts",
+      "context": "My boss kept moving the goalposts every single quarter.",
+      "json": {
+        "word": "goalpost",
+        "ipa": "/ˈɡoʊlˌpɔːst/",
+        "pos": "noun",
+        "meaning": "изменение требований или стандартов в процессе работы, чтобы сделать достижение цели более сложным",
+        "example": "My boss kept moving the goalposts every single quarter.",
+        "example_translation": "Мой босс постоянно менял требования каждый квартал."
+      },
+      "jsonOk": true,
+      "meaningRu": true,
+      "exampleEn": true,
+      "exampleTrRu": true
+    },
+    {
+      "ms": 1299,
+      "raw": "```json\n{\n  \"word\": \"freak out\",\n  \"ipa\": \"/friːk aʊt/\",\n  \"pos\": \"phrasal verb\",\n  \"meaning\": \"паниковать, сильно волноваться\",\n  \"example\": \"Don't freak out; everything will be fine.\",\n  \"example_translation\": \"Не паникуй; всё будет хорошо.\"\n}\n```",
+      "text": "```json\n{\n  \"word\": \"freak out\",\n  \"ipa\": \"/friːk aʊt/\",\n  \"pos\": \"phrasal verb\",\n  \"meaning\": \"паниковать, сильно волноваться\",\n  \"example\": \"Don't freak out; everything will be fine.\",\n  \"example_translation\": \"Не паникуй; всё будет хорошо.\"\n}\n```",
+      "tokens": 92,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1299,
+        1297
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "```json\n{\n  \"word\": \"freak out\",\n  \"ipa\": \"/friːk aʊt/\",\n  \"pos\": \"phrasal verb\",\n  \"meaning\": \"паниковать, сильно волноваться\",\n  \"example\": \"Don't freak out; everything will be fine.\",\n  \"example_translation\": \"Не паникуй; всё будет хорошо.\"\n}\n```",
+        "```json\n{\n  \"word\": \"freak out\",\n  \"ipa\": \"/friːk aʊt/\",\n  \"pos\": \"phrasal verb\",\n  \"meaning\": \"паниковать, сильно волноваться\",\n  \"example\": \"Don't freak out; everything will be fine.\",\n  \"example_translation\": \"Не паникуй; всё будет хорошо.\"\n}\n```"
+      ],
+      "word": "freaking out",
+      "context": "I'm not gonna lie, I was kind of freaking out.",
+      "json": {
+        "word": "freak out",
+        "ipa": "/friːk aʊt/",
+        "pos": "phrasal verb",
+        "meaning": "паниковать, сильно волноваться",
+        "example": "Don't freak out; everything will be fine.",
+        "example_translation": "Не паникуй; всё будет хорошо."
+      },
+      "jsonOk": true,
+      "meaningRu": true,
+      "exampleEn": true,
+      "exampleTrRu": true
+    },
+    {
+      "ms": 1202,
+      "raw": "```json\n{\n  \"word\": \"thorough\",\n  \"ipa\": \"/ˈθʌrəʊ/\",\n  \"pos\": \"adjective\",\n  \"meaning\": \"тщательный, обстоятельный\",\n  \"example\": \"The inspection was surprisingly thorough.\",\n  \"example_translation\": \"Осмотр был на удивление тщательным.\"\n}\n```",
+      "text": "```json\n{\n  \"word\": \"thorough\",\n  \"ipa\": \"/ˈθʌrəʊ/\",\n  \"pos\": \"adjective\",\n  \"meaning\": \"тщательный, обстоятельный\",\n  \"example\": \"The inspection was surprisingly thorough.\",\n  \"example_translation\": \"Осмотр был на удивление тщательным.\"\n}\n```",
+      "tokens": 84,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1202,
+        1188
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "```json\n{\n  \"word\": \"thorough\",\n  \"ipa\": \"/ˈθʌrəʊ/\",\n  \"pos\": \"adjective\",\n  \"meaning\": \"тщательный, обстоятельный\",\n  \"example\": \"The inspection was surprisingly thorough.\",\n  \"example_translation\": \"Осмотр был на удивление тщательным.\"\n}\n```",
+        "```json\n{\n  \"word\": \"thorough\",\n  \"ipa\": \"/ˈθʌrəʊ/\",\n  \"pos\": \"adjective\",\n  \"meaning\": \"тщательный, обстоятельный\",\n  \"example\": \"The inspection was surprisingly thorough.\",\n  \"example_translation\": \"Осмотр был на удивление тщательным.\"\n}\n```"
+      ],
+      "word": "thorough",
+      "context": "The inspection was surprisingly thorough.",
+      "json": {
+        "word": "thorough",
+        "ipa": "/ˈθʌrəʊ/",
+        "pos": "adjective",
+        "meaning": "тщательный, обстоятельный",
+        "example": "The inspection was surprisingly thorough.",
+        "example_translation": "Осмотр был на удивление тщательным."
+      },
+      "jsonOk": true,
+      "meaningRu": true,
+      "exampleEn": true,
+      "exampleTrRu": true
+    },
+    {
+      "ms": 1004,
+      "raw": "{\"word\": \"cope\", \"ipa\": \"/koʊp/\", \"pos\": \"verb\", \"meaning\": \"справляться, справляться с трудностями\", \"example\": \"She doesn't know how to cope with stress.\", \"example_translation\": \"Она не знает, как справляться со стрессом.\"}",
+      "text": "{\"word\": \"cope\", \"ipa\": \"/koʊp/\", \"pos\": \"verb\", \"meaning\": \"справляться, справляться с трудностями\", \"example\": \"She doesn't know how to cope with stress.\", \"example_translation\": \"Она не знает, как справляться со стрессом.\"}",
+      "tokens": 70,
+      "reasoning": 0,
+      "thoughtInText": false,
+      "finish": "stop",
+      "msAll": [
+        1004,
+        1005
+      ],
+      "same": true,
+      "loops": 0,
+      "texts": [
+        "{\"word\": \"cope\", \"ipa\": \"/koʊp/\", \"pos\": \"verb\", \"meaning\": \"справляться, справляться с трудностями\", \"example\": \"She doesn't know how to cope with stress.\", \"example_translation\": \"Она не знает, как справляться со стрессом.\"}",
+        "{\"word\": \"cope\", \"ipa\": \"/koʊp/\", \"pos\": \"verb\", \"meaning\": \"справляться, справляться с трудностями\", \"example\": \"She doesn't know how to cope with stress.\", \"example_translation\": \"Она не знает, как справляться со стрессом.\"}"
+      ],
+      "word": "copes",
+      "context": "I don't know how she copes with three kids and a full-time job.",
+      "json": {
+        "word": "cope",
+        "ipa": "/koʊp/",
+        "pos": "verb",
+        "meaning": "справляться, справляться с трудностями",
+        "example": "She doesn't know how to cope with stress.",
+        "example_translation": "Она не знает, как справляться со стрессом."
+      },
+      "jsonOk": true,
+      "meaningRu": true,
+      "exampleEn": true,
+      "exampleTrRu": true
+    }
+  ],
+  "cleanup": {
+    "ms": 1040,
+    "raw": "[12.0] So what we're gonna do today is talk about how to make a sourdough starter from scratch.\n[17.3] It's actually way easier than you think; all you need is flour and water and a little bit of patience.\n[26.0] First, grab a clean jar.",
+    "text": "[12.0] So what we're gonna do today is talk about how to make a sourdough starter from scratch.\n[17.3] It's actually way easier than you think; all you need is flour and water and a little bit of patience.\n[26.0] First, grab a clean jar.",
+    "tokens": 72,
+    "reasoning": 0,
+    "thoughtInText": false,
+    "finish": "stop",
+    "msAll": [
+      1040,
+      1038
+    ],
+    "same": true,
+    "loops": 0,
+    "texts": [
+      "[12.0] So what we're gonna do today is talk about how to make a sourdough starter from scratch.\n[17.3] It's actually way easier than you think; all you need is flour and water and a little bit of patience.\n[26.0] First, grab a clean jar.",
+      "[12.0] So what we're gonna do today is talk about how to make a sourdough starter from scratch.\n[17.3] It's actually way easier than you think; all you need is flour and water and a little bit of patience.\n[26.0] First, grab a clean jar."
+    ],
+    "input": "[12.0] so what were gonna do today is\n[14.1] talk about how to make a sour dough starter\n[17.3] from scratch its actually way easier than\n[19.8] you think all you need is flour and water\n[23.5] and a little bit of patients\n[26.0] first grab a clean jar",
+    "parsedRows": 3,
+    "formatOk": true,
+    "wrongLang": false
+  },
+  "label": "idiom prompt"
+}

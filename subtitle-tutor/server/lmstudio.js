@@ -251,8 +251,7 @@ async function prepare(role, { force = false, manage = true, signal } = {}) {
     const args = ['load', model.key, '-y'];
     if (want) args.push('--gpu', String(want.gpu), '-c', String(want.context));
     if (tutorParams) args.push('-c', String(TUTOR_CONTEXT));
-    const idle = cfg().idleUnloadMinutes;
-    if (idle > 0) args.push('--ttl', String(Math.round(idle * 60)));
+    // No --ttl: the model lives while the server runs and is unloaded on shutdown (idle unload is optional).
     log.info('lms ' + args.join(' '));
     const t0 = Date.now();
     const freeBefore = Math.round(os.freemem() / 1024 ** 3 * 10) / 10;

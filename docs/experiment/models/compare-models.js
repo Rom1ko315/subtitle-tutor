@@ -1,18 +1,42 @@
 'use strict';
 // Same inputs, same prompts and parameters as the server (server/prompts.js, router.js, lmstudio.js),
 // sent straight to LM Studio so the raw model output is visible.
-//   node compare-models.js run <model-key> <out.json>    (the model must already be loaded)
+//   node compare-models.js run <model-key> <out.json> [--temp T] [--runs N]
+//       (the model must already be loaded; --temp overrides the temperature of all three tasks)
 //   node compare-models.js table <a.json> <b.json>       markdown comparison
 // The dictionary prompt is used without adapt.dictionaryHint (that part depends on the learner's data).
 const fs = require('fs');
 const path = require('path');
 
 const SERVER = path.resolve(__dirname, '../../../subtitle-tutor/server');
-const prompts = require(path.join(SERVER, 'prompts.js'));
+const promptsAt = process.argv.indexOf('--prompts'); // another prompts.js (e.g. an older version) to compare
+const prompts = require(promptsAt >= 0 ? path.resolve(process.argv[promptsAt + 1]) : path.join(SERVER, 'prompts.js'));
 const { stripReasoning } = require(path.join(SERVER, 'lmstudio.js'));
 const { parseJsonLoose } = require(path.join(SERVER, 'claude.js'));
 const BASE = 'http://localhost:1234/v1';
-const RUNS = 2;
+const flag = (name, def) => {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? Number(process.argv[i + 1]) : def;
+};
+const RUNS = flag('--runs', 2);
+const TEMP = flag('--temp', null); // null: the server's own values (0.2 translation, 0.1 dictionary/cleanup)
+const temp = (serverValue) => (TEMP == null ? serverValue : TEMP);
+
+// A looping answer: cut by the token limit, or a line / an 8-word phrase repeated 3+ times.
+function looping(text, finish) {
+  if (finish === 'length') return true;
+  const lines = String(text).split('\n').map((l) => l.replace(/^\s*(\[[\d.]+\]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+  const count = new Map();
+  for (const l of lines) count.set(l, (count.get(l) || 0) + 1);
+  if ([...count.values()].some((n) => n >= 3)) return true;
+  const words = String(text).toLowerCase().split(/\s+/);
+  const grams = new Map();
+  for (let i = 0; i + 8 <= words.length; i++) {
+    const g = words.slice(i, i + 8).join(' ');
+    grams.set(g, (grams.get(g) || 0) + 1);
+  }
+  return [...grams.values()].some((n) => n >= 3);
+}
 
 const EN = [
   'So I finally decided to bite the bullet and',
@@ -81,7 +105,10 @@ async function call(model, system, user, { maxTokens, temperature }) {
 async function repeat(fn) {
   const runs = [];
   for (let i = 0; i < RUNS; i++) runs.push(await fn());
-  return { ...runs[0], msAll: runs.map((r) => r.ms), same: runs.every((r) => r.text === runs[0].text) };
+  return {
+    ...runs[0], msAll: runs.map((r) => r.ms), same: runs.every((r) => r.text === runs[0].text),
+    loops: runs.filter((r) => looping(r.text, r.finish)).length, texts: runs.map((r) => r.text),
+  };
 }
 
 function parseLines(out, n) {
@@ -95,11 +122,11 @@ function parseLines(out, n) {
 
 async function run(model, outFile) {
   await call(model, 'Reply with OK.', 'ping', { maxTokens: 5, temperature: 0 }); // warm-up
-  const out = { model, at: new Date().toISOString(), translate: {}, dictionary: [], cleanup: null };
+  const out = { model, at: new Date().toISOString(), label: promptsAt >= 0 ? 'old prompt' : undefined, temp: TEMP, runs: RUNS, prompt: prompts.local.translateLines('en', 'ru'), translate: {}, dictionary: [], cleanup: null };
 
   for (const [from, to, lines] of [['en', 'ru', EN], ['ru', 'en', RU]]) {
     const input = lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
-    const r = await repeat(() => call(model, prompts.local.translateLines(from, to), input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0.2 }));
+    const r = await repeat(() => call(model, prompts.local.translateLines(from, to), input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: temp(0.2) }));
     const parsed = parseLines(r.text, lines.length);
     out.translate[`${from}>${to}`] = {
       ...r, input: lines, lines: parsed,
@@ -110,7 +137,7 @@ async function run(model, outFile) {
 
   for (const [word, context] of WORDS) {
     const user = `Word: ${word}\nContext: ${context}`;
-    const r = await repeat(() => call(model, prompts.local.dictionary('ru', 'en'), user, { maxTokens: 250, temperature: 0.1 }));
+    const r = await repeat(() => call(model, prompts.local.dictionary('ru', 'en'), user, { maxTokens: 250, temperature: temp(0.1) }));
     const j = parseJsonLoose(r.text);
     const ok = j && typeof j === 'object' && !Array.isArray(j);
     out.dictionary.push({
@@ -122,7 +149,7 @@ async function run(model, outFile) {
   }
 
   const input = ASR.map(([s, t]) => `[${s.toFixed(1)}] ${t}`).join('\n');
-  const r = await repeat(() => call(model, prompts.local.cleanup(), input, { maxTokens: Math.min(1500, 40 + input.length), temperature: 0.1 }));
+  const r = await repeat(() => call(model, prompts.local.cleanup(), input, { maxTokens: Math.min(1500, 40 + input.length), temperature: temp(0.1) }));
   const rows = String(r.text).split('\n').map((row) => row.match(/^\s*\[(\d+(?:\.\d+)?)\]\s*(.*)$/)).filter((m) => m && m[2].trim());
   out.cleanup = { ...r, input, parsedRows: rows.length, formatOk: rows.length > 0, wrongLang: rows.some((m) => isRu(m[2])) };
 
@@ -137,12 +164,13 @@ function table(fileA, fileB) {
   const A = JSON.parse(fs.readFileSync(fileA, 'utf8'));
   const B = JSON.parse(fs.readFileSync(fileB, 'utf8'));
   const o = [];
-  o.push(`## Время ответа, мс (среднее по ${RUNS} запускам)`, '', `| Задача | ${A.model} | ${B.model} |`, '|---|---:|---:|');
+  const name = (X) => `${X.model}${X.temp != null ? ', t=' + X.temp : ''}${X.label ? ', ' + X.label : ''}`;
+  o.push(`## Время ответа, мс (среднее по ${A.runs || 2} запускам)`, '', `| Задача | ${name(A)} | ${name(B)} |`, '|---|---:|---:|');
   for (const k of Object.keys(A.translate)) o.push(`| перевод ${k}, ${A.translate[k].input.length} строк | ${avg(A.translate[k].msAll)} | ${avg(B.translate[k].msAll)} |`);
   o.push(`| словарь, 5 слов (сумма) | ${A.dictionary.reduce((s, d) => s + avg(d.msAll), 0)} | ${B.dictionary.reduce((s, d) => s + avg(d.msAll), 0)} |`);
   o.push(`| чистка распознавания, 6 строк | ${avg(A.cleanup.msAll)} | ${avg(B.cleanup.msAll)} |`, '');
 
-  o.push('## Сбои', '', `| Проверка | ${A.model} | ${B.model} |`, '|---|---|---|');
+  o.push('## Сбои', '', `| Проверка | ${name(A)} | ${name(B)} |`, '|---|---|---|');
   const fails = (X) => ({
     missing: Object.values(X.translate).reduce((s, t) => s + t.missing, 0),
     wrongLang: Object.values(X.translate).reduce((s, t) => s + t.wrongLang, 0),
@@ -152,27 +180,29 @@ function table(fileA, fileB) {
     cleanLang: X.cleanup.wrongLang ? 1 : 0,
     thought: [...Object.values(X.translate), ...X.dictionary, X.cleanup].filter((r) => r.reasoning || r.thoughtInText).length,
     unstable: [...Object.values(X.translate), ...X.dictionary, X.cleanup].filter((r) => !r.same).length,
+    loops: [...Object.values(X.translate), ...X.dictionary, X.cleanup].reduce((n, r) => n + (r.loops || 0), 0),
   });
   const fa = fails(A), fb = fails(B);
   const rows = [
     ['пропущенные строки перевода', 'missing'], ['строки перевода не на том языке', 'wrongLang'],
     ['словарь: сломанный JSON', 'json'], ['словарь: язык полей перепутан', 'dictLang'],
     ['чистка: сломан формат «[сек] текст»', 'cleanFmt'], ['чистка: ответ не на английском', 'cleanLang'],
-    ['модель «думала» вопреки reasoning_effort: none', 'thought'], ['ответ менялся между запусками', 'unstable'],
+    ['модель «думала» вопреки reasoning_effort: none', 'thought'], ['ответ менялся между запусками (из 8)', 'unstable'],
+    ['зацикливание или обрыв по лимиту (ответов)', 'loops'],
   ];
   for (const [label, k] of rows) o.push(`| ${label} | ${fa[k]} | ${fb[k]} |`);
   o.push('');
 
   for (const k of Object.keys(A.translate)) {
-    o.push(`## Перевод ${k}`, '', `| # | Оригинал | ${A.model} | ${B.model} |`, '|---|---|---|---|');
+    o.push(`## Перевод ${k}`, '', `| # | Оригинал | ${name(A)} | ${name(B)} |`, '|---|---|---|---|');
     A.translate[k].input.forEach((src, i) => o.push(`| ${i + 1} | ${esc(src)} | ${esc(A.translate[k].lines[i]) || '—'} | ${esc(B.translate[k].lines[i]) || '—'} |`));
     o.push('');
   }
-  o.push('## Словарь', '', `| Слово | ${A.model} | ${B.model} |`, '|---|---|---|');
+  o.push('## Словарь', '', `| Слово | ${name(A)} | ${name(B)} |`, '|---|---|---|');
   const dict = (d) => (d.jsonOk ? `**${esc(d.json.word)}** ${esc(d.json.ipa)} (${esc(d.json.pos)}): ${esc(d.json.meaning)}. *${esc(d.json.example)}* — ${esc(d.json.example_translation)}` : `не JSON: \`${esc(d.text).slice(0, 160)}\``);
   A.dictionary.forEach((d, i) => o.push(`| ${esc(d.word)} | ${dict(d)} | ${dict(B.dictionary[i])} |`));
   o.push('', '## Чистка распознанного текста', '', '**Вход:**', '```', A.cleanup.input, '```');
-  for (const X of [A, B]) o.push(`**${X.model}:**`, '```', X.cleanup.text, '```');
+  for (const X of [A, B]) o.push(`**${name(X)}:**`, '```', X.cleanup.text, '```');
   return o.join('\n');
 }
 

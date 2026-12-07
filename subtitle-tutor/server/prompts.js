@@ -180,15 +180,28 @@ Keep it to 1-2 sentences. Reply with the usual JSON object.`;
 }
 
 // ---- Gemma task prompts (short, deterministic) ----
+// Small models translate idioms word for word; a rule plus a few pairs fixes much of it.
+const IDIOMS = [
+  ["It's raining cats and dogs.", 'Льёт как из ведра.'],
+  ['Break a leg!', 'Ни пуха ни пера!'],
+  ['That ship has sailed.', 'Поезд ушёл.'],
+];
+function idiomRule(from, to) {
+  const rule = 'Translate the meaning, not the words: render set phrases, idioms and slang with a natural ' +
+    `${langName(to)} equivalent, never word for word.`;
+  const pairs = from === 'en' && to === 'ru' ? IDIOMS : from === 'ru' && to === 'en' ? IDIOMS.map(([en, ru]) => [ru, en]) : [];
+  return pairs.length ? `${rule} Examples: ${pairs.map(([a, b]) => `"${a}" -> "${b}"`).join('; ')}. ` : `${rule} `;
+}
+
 const local = {
   translate: (from, to) =>
     `You are a professional subtitle translator. Translate the user's text from ${langName(from)} to ${langName(to)}. ` +
-    `Keep the meaning, tone and idioms (use a natural equivalent idiom). Output ONLY the translation, no quotes, no notes.`,
+    `Keep the meaning and tone. ${idiomRule(from, to)}Output ONLY the translation, no quotes, no notes.`,
 
   translateLines: (from, to) =>
     `You translate consecutive subtitle lines of a video from ${langName(from)} to ${langName(to)}. ` +
     'Each input line is "N. text"; a sentence may continue on the next line, so use the neighbours as context, ' +
-    'but translate each line on its own line. Keep it short and natural, like real subtitles. ' +
+    'but translate each line on its own line. Keep it short and natural, like real subtitles. ' + idiomRule(from, to) +
     'Output ONLY lines "N. translation" with the same numbers, one per input line, nothing else.',
 
   cleanup: () =>

@@ -173,7 +173,7 @@ async function translate({ text, from, to, signal }) {
   to = to || (from === 'ru' ? 'en' : 'ru');
   const sys = prompts.local.translate(from, to);
   return run('translate', {
-    local: () => gemma(sys, text, { maxTokens: 300, temperature: 0.2, signal }),
+    local: () => gemma(sys, text, { maxTokens: 300, temperature: 0, signal }),
     claude: () => claude.oneShot(sys, text),
   }, signal);
 }
@@ -191,7 +191,7 @@ async function translateLines({ lines, from, to, signal }) {
   };
   const sys = prompts.local.translateLines(from, to);
   return run('translate', {
-    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0.2, timeoutMs: 20000, signal })),
+    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0, timeoutMs: 20000, signal })),
     claude: async () => parse(await claude.oneShot(sys, input)),
   }, signal);
 }
@@ -209,7 +209,7 @@ async function cleanup({ lines, signal }) {
   };
   const sys = prompts.local.cleanup();
   return run('cleanup', {
-    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 40 + input.length), temperature: 0.1, timeoutMs: 20000, signal })),
+    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 40 + input.length), temperature: 0, timeoutMs: 20000, signal })),
     claude: async () => parse(await claude.oneShot(sys, input)),
     cheap: () => lines,
   }, signal);
@@ -239,7 +239,7 @@ async function dictionary({ word, context, nativeLang = 'ru', targetLang = 'en',
     return j;
   };
   return run('dictionary', {
-    local: async () => parse(await gemma(sys, user, { maxTokens: 250, temperature: 0.1, signal })),
+    local: async () => parse(await gemma(sys, user, { maxTokens: 250, temperature: 0, signal })),
     claude: async () => parse(await claude.oneShot(sys, user, { json: true })),
   }, signal);
 }

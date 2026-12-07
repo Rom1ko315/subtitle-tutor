@@ -51,7 +51,7 @@
     "lmsPath": "",
     "loadTimeoutMs": 180000,
     "timeoutMs": 20000,
-    "idleUnloadMinutes": 15,
+    "idleUnloadMinutes": 0,
     "manageLoading": true
   },
   "tts": {

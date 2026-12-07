@@ -161,10 +161,9 @@ class LMStudio:
         num = lambda s: float(s.replace(",", "."))
         return num(g.group(1)), num(t.group(1))
 
-    def load(self, key, gpu, ctx, ttl):
+    def load(self, key, gpu, ctx):
+        # No --ttl: the model lives while the server runs (idle unload, if enabled, is the server's job).
         args = ["load", key, "--gpu", f"{gpu:.3f}", "-c", str(ctx), "-y"]
-        if ttl:
-            args += ["--ttl", str(int(ttl))]
         t0 = time.time()
         self.run(args, timeout=600)
         with open(self.load_record, "w", encoding="utf-8") as f:
@@ -306,7 +305,7 @@ def tune(args, cfg):
     threads = max(1, cpu["logical"] // 2)       # Whisper on CPU: at most half the cores
     whisper_model = P["whisper"] if profile == "economy" else wcfg.get("model", P["whisper"])
     compute_type = wcfg.get("computeType", "int8_float16")
-    ttl = int(lcfg.get("idleUnloadMinutes", 15) * 60)
+    ttl = int(lcfg.get("idleUnloadMinutes", 0) * 60)  # informational: the server unloads, not LM Studio
 
     lm = LMStudio(lcfg, args.data_dir)
     gpu0, ram0 = gpu_mem(), ram_mem()
@@ -397,7 +396,7 @@ def tune(args, cfg):
             time.sleep(2)
         before = gpu_mem()["used"]
         ram_before = ram_mem()["free"]
-        load_s = lm.load(key, ratio, ctx, ttl)
+        load_s = lm.load(key, ratio, ctx)
         time.sleep(1.5)
         gemma_real = gpu_mem()["used"] - before
         gemma_ram_real = ram_before - ram_mem()["free"]
@@ -488,7 +487,7 @@ def report(t, tuned_file):
     elif g.get("enabled"):
         log(f"Gemma   : {g.get('model')}, доля GPU {g.get('gpu')}, контекст {g.get('context')}, "
             f"{g.get('tokPerSec')} ток/с, видеопамять {g.get('vramGb')} ГБ, ОЗУ ~{g.get('ramGb')} ГБ, "
-            f"выгрузка после {int(g.get('ttlSec', 0) / 60)} мин простоя")
+            + (f"выгрузка после {int(g.get('ttlSec', 0) / 60)} мин простоя" if g.get('ttlSec') else "без выгрузки по простою"))
         log(f"          flash attention: {g.get('flashAttention')}; квантование KV-кэша: {g.get('kvCacheQuantization')}")
     else:
         log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''})")

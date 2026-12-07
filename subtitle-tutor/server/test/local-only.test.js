@@ -208,8 +208,8 @@ test('switches serialize inference, apply role-specific params and report both k
   const replies = await Promise.all([lm.chat(messages, { role: 'tutor' }), lm.chat(messages, { role: 'text' })]);
   assert.deepEqual(replies.map(({ text }) => text), ['Hello', 'Hello']);
   assert.deepEqual(calls, [
-    ['unload', textKey], ['load', tutorKey, '-y', '-c', '8192', '--ttl', '900'], ['complete', tutorKey],
-    ['unload', tutorKey], ['load', textKey, '-y', '--gpu', '0.6', '-c', '4096', '--ttl', '900'], ['complete', textKey],
+    ['unload', textKey], ['load', tutorKey, '-y', '-c', '8192'], ['complete', tutorKey],
+    ['unload', tutorKey], ['load', textKey, '-y', '--gpu', '0.6', '-c', '4096'], ['complete', textKey],
   ]);
   const response = await fetch(url + '/status');
   const { lmstudio } = await response.json();
@@ -237,7 +237,7 @@ test('shared model loads once at tutor context and ignores tuned overrides', asy
   assert.equal(lmstudio.tutorModel, tutorKey);
   assert.deepEqual(lmstudio.loadedModels, [tutorKey]);
   assert.deepEqual(calls, [
-    ['load', tutorKey, '-y', '-c', '8192', '--ttl', '900'],
+    ['load', tutorKey, '-y', '-c', '8192'],
     ['complete', tutorKey], ['complete', tutorKey], ['complete', tutorKey],
   ]);
   assert.equal(await lm.unload({ idleBefore: lm.state.lastUsed - 1 }), false);
@@ -307,7 +307,7 @@ test('HTTP disconnect and text wait timeout skip queued switching while the tuto
   }
   await lm.withModelLock(() => {});
   assert.deepEqual(calls, [
-    ['load', tutorKey, '-y', '-c', '8192', '--ttl', '900'], ['complete', tutorKey],
+    ['load', tutorKey, '-y', '-c', '8192'], ['complete', tutorKey],
   ]);
 });
 
