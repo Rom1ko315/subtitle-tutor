@@ -1,6 +1,6 @@
 # Subtitle Tutor v2 — implementation plan (executor: Codex)
 
-Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tutor-roadmap V2 .md`
+Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tutor-roadmap-v2.md`
 (strategy, anti-boredom rules §4). Repo root: `C:\Users\adm\Desktop\subTutorV2`, project in
 `subtitle-tutor/`, branch `rework-v2`.
 
