@@ -1000,7 +1000,8 @@
     } else if (translateOn) {
       // the local model is down or busy: say so once instead of asking again every frame
       translateOn = false;
-      const notice = translationNotice = overlayStrings?.t(result?.error === 'local_busy' ? 'local_busy' : 'local_down') || null;
+      const key = result?.error === 'local_busy' ? 'local_busy' : result?.reason === 'low_memory' ? 'local_low_memory' : 'local_down';
+      const notice = translationNotice = overlayStrings?.t(key, { gb: result?.freeRamGb ?? '?' }) || null;
       setTimeout(() => {
         if (translationNotice !== notice) return;
         translationNotice = null;

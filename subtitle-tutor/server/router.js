@@ -161,7 +161,9 @@ async function runProviders(task, impl, signal) {
   const unavailable = block || localError?.code === 'local_unavailable';
   const code = unavailable ? 'local_unavailable' : 'local_failed';
   const detail = localError?.message || errors.join(' | ');
-  throw Object.assign(new Error(code), { code, detail, status: unavailable ? 503 : 502 });
+  const reason = block && block !== code ? block : undefined; // low_memory, economy_profile
+  const freeRamGb = block === 'low_memory' ? Math.round((require('os').freemem() / 1024 ** 3) * 10) / 10 : undefined;
+  throw Object.assign(new Error(code), { code, detail, reason, freeRamGb, status: unavailable ? 503 : 502 });
 }
 
 // ---------------- tasks ----------------

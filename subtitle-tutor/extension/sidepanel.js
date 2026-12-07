@@ -57,13 +57,14 @@ function pushServerSettings(extra = {}) {
 
 // ============================================================ server API
 const localStatusKey = (error) => {
-  if (error.body?.error === 'local_unavailable') return 'local_down';
+  if (error.body?.error === 'local_unavailable') return error.body.reason === 'low_memory' ? 'local_low_memory' : 'local_down';
   if (error.body?.error === 'local_busy') return 'local_busy';
   return null;
 };
 const TRANSLATION_BACKOFF_MS = 30000;
 let localRetryAfter = 0;
 let localNotice = null;
+let localNoticeVars = null; // {gb} for local_low_memory
 
 async function api(path, body, { timeoutMs = 120000, raw } = {}) {
   const server = S.server;
@@ -82,7 +83,8 @@ async function api(path, body, { timeoutMs = 120000, raw } = {}) {
     if (server === S.server && notice) {
       localRetryAfter = Date.now() + TRANSLATION_BACKOFF_MS;
       localNotice = notice;
-      banner('lm', t(notice));
+      localNoticeVars = { gb: e.body?.freeRamGb ?? '?' };
+      banner('lm', t(notice, localNoticeVars));
     }
     if (e.name === 'AbortError') throw new Error('timeout');
     if (e instanceof TypeError) throw Object.assign(new Error(t('server_offline')), { offline: true });
@@ -1669,8 +1671,9 @@ async function pollStatus() {
   else clearBanner('whisper');
   if (claudeEnabled && !cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
   else clearBanner('claude');
-  if (lm.blocked || (lm.reachable && !lm.textModel)) banner('lm', t('local_down'));
-  else if (localRetryAfter > Date.now()) banner('lm', t(localNotice));
+  if (lm.blocked === 'low_memory') banner('lm', t('local_low_memory', { gb: r.ram?.freeGb ?? '?' }));
+  else if (lm.blocked || (lm.reachable && !lm.textModel)) banner('lm', t('local_down'));
+  else if (localRetryAfter > Date.now()) banner('lm', t(localNotice, localNoticeVars));
   else clearBanner('lm');
 
   const mm = companion() && lm.mismatch;

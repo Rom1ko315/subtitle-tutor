@@ -150,3 +150,26 @@ test('report shows peaks, failures and events', () => {
   assert.match(text, /max Chrome 21\.3/);
   assert.match(text, /tab 7 www\.youtube\.com: heap max 1500 MB .*hidden in 100%/);
 });
+
+test('a translation refused for low memory says so and how much RAM is free', async () => {
+  const saved = { degraded: resources.state.degraded, loaded: lm.state.loaded, reachable: lm.state.reachable };
+  try {
+    resources.state.degraded = true;
+    lm.state.reachable = true;
+    lm.state.loaded = false;
+    const response = await fetch(url + '/translate/lines', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ lines: ['Hello there'], from: 'en', to: 'ru' }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(body.error, 'local_unavailable');
+    assert.equal(body.reason, 'low_memory');
+    assert.equal(typeof body.freeRamGb, 'number');
+  } finally {
+    resources.state.degraded = saved.degraded;
+    lm.state.loaded = saved.loaded;
+    lm.state.reachable = saved.reachable;
+  }
+});

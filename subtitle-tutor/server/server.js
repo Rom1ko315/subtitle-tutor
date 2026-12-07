@@ -76,7 +76,7 @@ const wrap = (fn) => (req, res) =>
     if (req.modelSignal.aborted) return;
     log.error(`${req.method} ${req.path}: ${e.message}`);
     const detail = e.code === 'local_failed' ? e.detail : undefined;
-    res.status(e.status || 500).json({ error: e.message, detail, errors: e.errors });
+    res.status(e.status || 500).json({ error: e.message, detail, errors: e.errors, reason: e.reason, freeRamGb: e.freeRamGb });
   });
 
 function bad(msg) {

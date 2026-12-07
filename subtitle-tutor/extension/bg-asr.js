@@ -266,7 +266,7 @@
     } else if (msg.type === 'cs:subs-preference' && sender.tab && typeof msg.channel === 'string') {
       result = rememberChannel(msg.channel, msg.enabled === true);
     } else return;
-    result.then(reply, (error) => reply({ ok: false, error: error.body?.error || error.message }));
+    result.then(reply, (error) => reply({ ok: false, error: error.body?.error || error.message, reason: error.body?.reason, freeRamGb: error.body?.freeRamGb }));
     return true;
   });
 
