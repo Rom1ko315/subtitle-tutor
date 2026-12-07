@@ -67,6 +67,9 @@ Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tut
   1, 2, 3, 4, 5, E1, 6, 7.
 - **STOP after Task 7** for the owner's live check (YouTube, Alt+Right, 1.25×, GPU clocks) and the
   manual review pilot. Tasks 8–12 (Wave C) are NOT executed in this run.
+- UPDATE 2026-12-07: the live check of Waves A+B is done. Wave C = Tasks 7b, 8, 9, 10, 11, 12,
+  run as an autonomous cycle with stops C1/C2/C3 for live checks (see the Wave C section); the
+  manual review pilot is replaced by Claude's automatic one.
 
 ---
 
@@ -409,15 +412,78 @@ Spec: rework plan step 5 + owner decision 3.
 Acceptance: tests pass; manifest has exactly 4 suggested keys (Alt+S, Alt+Left, Alt+Right=mark,
 Alt+R).
 
-## Wave C — NOT executed in this run (owner gate: live check + manual review pilot first)
+## Wave C — autonomous cycle with live-check stops C1–C3 (owner decision 2026-12-07)
+
+Corrected 2026-12-07 from `docs/ideas/` (Astra ideas №…, similar-projects Б…/Г…; Gemini digest
+reviewed by Claude Code). Order: 7b, 8, 9, 10, 11, 12.
+
+**Autonomous cycle (owner decision 2026-12-07).** The owner does not read the idea reports and
+does no manual pilot; Claude selects ideas, orchestrates Codex, reviews and commits. The owner
+only checks live at the stops below and corrects from what they see. The manual review pilot is
+replaced by an automatic one run by Claude:
+- Before Task 9's prompt is final: count marks by `source` in the real `learning.db` (read-only
+  copy in a temp dir) — how many are blind (`none`); run `server/tutor/review.md` against 2–3
+  real mark sets via LM Studio and read the answers against the anti-boredom rules (≤3 items,
+  no praise, `unclear` used on odd lines, the answer could stop after the first item). Fix the
+  prompt, repeat. Real marks, answers and timings contain the owner's viewing history: they stay
+  in the git-ignored SDD ledger, never in the repo, logs or commit messages.
+- Joint load (Б8, №24): the integration test for the review logs how long LM Studio takes; the
+  live check at stop C1 confirms subtitles do not lag while a review runs.
+
+**Stops for the owner's live check** (Claude prepares a 1-screen checklist at each stop; the owner
+may answer with plain words, Claude turns them into corrections before the next stop):
+- **Stop C1 — after 7b, 8, 9.** YouTube with the overlay OFF: Alt+→ on a phrase → «Разбор» shows
+  that line and the reply. «▶ сцена» rewinds ~3 s before, the video keeps playing. A review takes
+  acceptable time and subtitles in another tab do not lag meanwhile. A word marked earlier is
+  dotted-underlined when it comes up in another video, and it does not distract.
+- **Stop C2 — after 10, 11.** Selecting text in a YouTube comment + Alt+→ → it appears in the
+  next review; no selection → a normal video mark. 5 minutes on an English article → reading time
+  in «Мой прогресс»; a docs site is not counted. Nothing in the journal reads as a grade.
+- **Stop C3 — after 12.** «Разговор» from a scene: say an objection, Gemma answers in English as a
+  participant; the Whisper text can be fixed before sending; closing ends it with no summary.
+  A repeat opens the old video ~30 s before the first mark.
+
+**Wave C rules from the reports (apply to Tasks 7b–12):**
+- No counter of unreviewed marks anywhere (panel, badge, journal, export, recommendations).
+  A mark never becomes a debt (№12, Г4).
+- Mark density and hours are never presented as difficulty or progress verdicts (№27, Г5).
+- Recommendations and the conversation never mention missed days, pauses or streaks (№18).
+- Doubtful recognition is never explained as if it were certain (№22, Г6).
+
+### Task 7b: Text for marks without subtitles (step 5 follow-up)
+
+Spec: rework plan step 5; Astra №21, №22, №32; similar-projects Б1, Г6. Gives «blind» marks
+(overlay off, clean screen) their line and gives ASR marks a second opinion.
+
+- DB: `ALTER TABLE marks ADD COLUMN alt_text TEXT` and `ADD COLUMN alt_source TEXT` (guarded by a
+  column check, non-destructive). `PATCH /marks/:id {text, prev, next, source}` only fills a mark
+  whose `text` is empty; `{alt_text, alt_source}` may always be set once.
+- `yt_main.js`: new message `yt-mark-lines {videoId, t, requestId}` → reply with the cue at `t` and
+  its neighbours from the video's English track (author track preferred, auto-captions `asr`
+  allowed), using the direct `fetchTrack` path ONLY — never `fetchThroughPlayer` (it loads the
+  captions module and may flash YouTube's own captions during playback). Cache one transcript per
+  videoId in the page. No track / PO-token wall → reply empty, nothing else happens.
+- content.js after a successful YouTube video mark: `source:'none'` → ask `yt-mark-lines`, then
+  `PATCH` text/prev/next with `source:'youtube-late'`; `source:'asr'` → ask the same and PATCH
+  `alt_text` (+ `alt_source:'youtube'|'youtube-asr'`) when the YouTube line differs. Background,
+  no UI, no retry loop; failure keeps the mark as is (time + url are enough to return).
+- Not now: re-recognizing the stored scene with Whisper on reopen (Astra №21 «M» variant) —
+  only if the pilot shows many blind marks on videos without any YouTube captions.
+- Tests: `lib/cues.js`-style pure helper for picking cue+neighbours from a transcript at `t`
+  (reuse `markNeighbours`); server PATCH rules (no overwrite of non-empty text, alt_text once);
+  e2e: on video.html a mark with empty overlay gets its text from a stubbed `yt-mark-lines` reply.
 
 ### Task 8: Pool of noticed items (step 7)
 
 Spec: rework plan step 7.
 
 - Table `pool(id INTEGER PRIMARY KEY, term TEXT, term_norm TEXT UNIQUE, context TEXT, source TEXT,
-  origin TEXT ('mark'|'dict'|'review'|'vocab'), video_id TEXT, url TEXT, added_at TEXT,
-  last_mark_at TEXT, seen INTEGER DEFAULT 0, retired_at TEXT)`; table `pool_seen(term_norm,
+  origin TEXT ('mark'|'dict'|'review'|'vocab'), video_id TEXT, url TEXT, t REAL, mark_id INTEGER,
+  added_at TEXT, last_mark_at TEXT, seen INTEGER DEFAULT 0, retired_at TEXT)`;
+  table `pool_examples(term_norm, mark_id, video_id, url, t, context, added_at, PRIMARY
+  KEY(term_norm, mark_id))` — every own scene where the term was marked (for «two own scenes»,
+  Astra №26, Б2). Terms are whole expressions when the meaning lives in the expression
+  (*I didn't see that coming*, not *coming*; Astra №10); `context` keeps the line it answered. table `pool_seen(term_norm,
   line_hash, day, PRIMARY KEY(term_norm, line_hash))` to count each encounter once.
 - One-time migration of `data/vocab.json` → pool (origin `vocab`), idempotent (a `meta` key/value
   table records `vocab_migrated=1`); vocab.json is NOT modified or deleted.
@@ -430,11 +496,16 @@ Spec: rework plan step 7.
   (single words and multi-word phrases, case-insensitive, word boundaries, simple English
   inflection: -s/-es/-ed/-ing/-'s) returns match ranges. Overlay and panel transcript underline
   matches (dotted underline, no colour flash). Old «new for you» underline by CEFR level is
-  disabled when `features.levelUnderline` (new flag, default false) is false.
+  disabled when `features.levelUnderline` (new flag, default false) is false. Pool highlighting
+  itself is behind `features.poolHighlight` (default true) so the owner can switch it off if it
+  starts to feel like homework (Г4).
 - Panel: «Пул» list (collapsed by default, in «Мой прогресс» or settings area): term, context,
-  date; nothing intrusive.
+  date, «▶» link to the own scene (url at t − 3 s); no counts of «not yet reviewed», no
+  statuses to maintain; nothing intrusive.
 - Tests `server/test/pool.test.js` (migration idempotent, vocab.json untouched — compare bytes,
-  seen dedupe, retirement threshold, re-mark resets) and `server/test/pool-match.test.js`.
+  seen dedupe, retirement threshold, re-mark resets, a second mark of the same term from another
+  video adds a second `pool_examples` row) and `server/test/pool-match.test.js` (multi-word
+  expressions).
 
 ### Task 9: Review (разбор) + recommendations (step 6 + step 9 recommendations)
 
@@ -444,30 +515,64 @@ Spec: rework plan step 6, roadmap §9.
   input = marks since the last review with surrounding lines; pick at most 3 places; for each:
   the word/phrase, meaning in this context, one example; no grammar rules unless asked; no praise,
   no encouragement, no evaluation; doubtful ASR lines are flagged; everything else → pool terms.
+  Additions from the reports (Astra №7, №10, №22, №23, №26; Б1, Б5, Г6):
+  - read the NEXT line too: the reply often shows whether the marked line was a joke, a request
+    or a refusal — say so in one phrase when it matters;
+  - each item has a `kind`: `meaning` (idiom / hint / reference), `chunks` (familiar words merged
+    by ear — show the meaning groups with « | », e.g. «could you | have it | done by…», no
+    phonetics lecture), `unclear` (the line looks like a recognition error: it does not fit
+    prev/next, or `alt_text` from YouTube differs in meaning → say «похоже на ошибку
+    распознавания, переслушай» and do NOT explain the line);
+  - prefer the whole expression as the term when the single word loses the meaning;
+  - if `previous` (an older own scene with the same term) is given, contrast the two uses in one
+    sentence.
   The controller (Claude) may later replace the file contents; code must load it at each review.
   Optional private file `server/tutor/private/retention.md` appended to the system prompt if it
   exists (git-tracked, but never printed in UI or logs).
 - `POST /review/run` → collect unreviewed marks (limit 60, newest first, grouped by video);
   if none → `{empty:true}`. Call LM Studio role `tutor` with a JSON response schema
   (LM Studio `response_format: {type:'json_schema', ...}`):
-  `{items:[{mark_id, term, meaning, example}] (maxItems 3), pool:[{mark_id, term}],
-  recommendations:[{type: 'video'|'reading'|'conversation'|'repeat'|'rest', text}] (exactly 2)}`.
-  Server enforces: `items.length<=3` (truncate), every mark gets a term in items or pool (fallback:
-  the mark's own `term` or the longest non-stopword of its text), recommendations exactly 2 +
-  the client always adds «своё».
+  `{items:[{mark_id, kind:'meaning'|'chunks'|'unclear', term, meaning, example}] (maxItems 3),
+  pool:[{mark_id, term}], recommendations:[{type: 'video'|'reading'|'conversation'|'repeat'|'rest',
+  text, reason}] (exactly 2)}`.
+  Each mark in the prompt carries `text, prev, next, source, alt_text` (Task 7b) and, when the
+  pool already has an example of a term found in its text from ANOTHER video, `previous:{context,
+  title}` (max 1 per mark; Astra №26).
+  Server enforces: `items.length<=3` (truncate); `unclear` items add nothing to the pool (a
+  made-up line must not become a word to remember, Г6); other marks get a pool term from items or
+  `pool`, fallback = the mark's own `term` only — no «longest non-stopword» guess (it fills the
+  pool with noise, Г4); a mark the model skipped and that has no `term` is just marked reviewed
+  and stays reachable by time. Recommendations exactly 2 + the client always adds «своё».
   Recommendation context computed by the server and passed in the prompt: last 7 days hours by
-  kind, days since last reading / conversation / repeat, pool size, top channels; and
+  kind, days since last reading / conversation / repeat, pool size, top channels by number of
+  RETURNS (distinct days with English time on the channel, last 60 days), `afterPause` (no English
+  time in the last 3+ days); and
   `conversationAllowed` = false if a conversation recommendation was given in either of the last
   2 reviews (server also strips a disallowed conversation rec and asks for none — replace with
   `repeat` or `reading`).
+  Recommendation rules in `review.md` (Astra №18, №27; Б7, Г5): one familiar option (a channel
+  the owner returns to) + one new option, each with a concrete `reason` from observed habits
+  («ты 4 раза возвращался к этому автору»); when `afterPause` — the familiar option is a known
+  favourite channel, and the text never mentions the pause, missed days or rhythm; mark density
+  is never a reason to call a video too hard; `rest` (incl. «русский вечер») is a normal option.
 - Tables: `reviews(id, created_at, mark_ids TEXT json, result TEXT json, model TEXT, ms INTEGER)`;
   marks get `reviewed_at`, `review_id`; items/pool terms go to the pool (Task 8 API).
-- Panel: button «Разбор» (no reminders, no badges): shows the ≤3 items, then the 2
-  recommendations + «своё» as plain text lines; «нет новых меток» when empty; errors →
-  one line. `/review/last` returns the last review for re-display.
+- Panel: button «Разбор» (no reminders, no badges, no «N меток ждут»): shows the ≤3 items, then
+  the 2 recommendations + «своё» as plain text lines; «нет новых меток» when empty; errors →
+  one line. `/review/last` returns the last review for re-display. The owner may close the review
+  after the first item — nothing is «unfinished» (Astra №12).
+- Back to the voice (Astra №7, №9; Б1): every item shows the marked line and, smaller, the next
+  line (the reply), plus «▶ сцена». It opens the scene at `max(0, t − 3)` s: if a tab already
+  plays that video (same `videoId`), background asks its content script to set
+  `currentTime` (no pause, no loop, no auto-replay); otherwise a new tab with the url (YouTube:
+  `&t=`; other sites: the url only). Marks without text (`source:'none'` after 7b) still get a
+  plain «▶ сцена» line so a blind mark is never lost.
 - Tests `server/test/review.test.js` with a stubbed LM (in-process): ≤3 items even when the model
-  returns 5; marks marked reviewed; pool filled for all marks; conversation stripped when
-  disallowed; empty case. Integration test `test/integration/review.test.js` (skips if LM Studio
+  returns 5; marks marked reviewed; pool filled for marks with a term; `unclear` item adds nothing
+  to the pool; no longest-word fallback; `previous` attached only from another video;
+  `review.md` contains the «no pauses / missed days» and «unclear» rules (test reads the file);
+  conversation stripped when disallowed; empty case. e2e: «▶ сцена» seeks
+  the already open video.html tab without pausing it. Integration test `test/integration/review.test.js` (skips if LM Studio
   down): 5 runs on the same fixed set of 8 marks → every result has ≤3 items and 2 recs (this is
   the spec's «5 одинаковых наборов» check); log timings.
 
@@ -487,7 +592,16 @@ Spec: rework plan step 8.
   (≤80 chars), text: the sentence around the selection (≤400 chars), url, title, lang}`. Without a
   selection on a non-video page → nothing (no error UI). Sentence extraction in
   `lib/lang-detect.js` or `lib/sentence.js` (pure, tested).
-- Tests for lang-detect / sentence; journal accepts `kind:'reading'`.
+- **Video pages too (Astra №11, Б4):** the first reading is the comment thread under the video
+  just watched. Today `content.js` ignores the selection when the frame owns a video
+  (`mark:make` handler and the keydown fallback pass `''`). New rule on every page, YouTube
+  included: a non-empty selection OUTSIDE the player/overlay → reading mark (as above, plus
+  `videoId` of the page so the review can link the comment to the video); no selection → the
+  usual video mark. Reading TIME on a video page is not counted separately (watch time already
+  runs). The selection is not cleared, the video is not paused.
+- Tests for lang-detect / sentence; journal accepts `kind:'reading'`; e2e on video.html with a
+  comment-like block: selection + Alt+M → reading mark with the sentence; no selection → video
+  mark (existing test keeps passing).
 
 ### Task 11: Journal «Мой прогресс», channel fit log (step 9)
 
@@ -498,9 +612,17 @@ Spec: rework plan step 9.
   (marks per 10 min of English video, last 30 days; reading marks per 1000 words is NOT required),
   pool size active/retired. The CEFR chart and assessment history are hidden (behind
   `features.assessment`). Markdown export `/learning/export.md` gains these sections.
+  Tiles are plain numbers with neutral labels: mark density is labelled as a fact («меток на
+  10 мин»), never as difficulty or progress (Г5, №27); no unreviewed-marks count (№12); no
+  «days in a row» or «last active N days ago» (№18). Background-listening hours count as English
+  time, nothing more (Astra №4).
 - Video fit (`/learning/fit` verdict easy/good/challenging/hard): the panel already computes it;
   save it to new table `channel_fit(day, channel_id, channel, video_id, verdict, PRIMARY
   KEY(video_id))` and show a per-channel line in the journal («Канал: подходит ×3, сложновато ×1»).
+  Show only the verdict word: the old verdict texts carry advice («используй паузы», «0.75×») and
+  are not shown in the journal. The verdict comes from vocabulary/speech rate (`adapt.js`), never
+  from marks. Also a per-channel «возвращался N дней» (distinct days) — the same number the
+  review uses as a recommendation reason.
 - Tests for the new aggregation queries.
 
 ### Task 12: Conversation + repeats (step 11)
@@ -510,6 +632,19 @@ Spec: rework plan step 11.
 - Conversation prompt (role `tutor`): replies in English, 1–2 corrections per learner turn as a
   natural recast (no lectures), uses up to 2 active pool terms naturally, no evaluation, no `eval`,
   no praise. Put it in `server/tutor/conversation.md`, loaded per request.
+  Additions from the reports (Astra №13, №14, №16; Б6, Г7):
+  - Start from a scene (optional): «Разговор» can take a mark (default: the latest video mark);
+    its `text/prev/next/title` go into the system prompt as the scene. The owner speaks first —
+    typically what they wanted to say to the author or the hero; Gemma answers as a participant
+    in that argument, not as a teacher. No «retell the video» task. Without a mark → free talk.
+  - The spec's 1–2 recasts are a ceiling, not a quota: recast only when it helps say the owner's
+    own thought more precisely; often 0.
+  - Ask back in English only when the MEANING is unclear (who drove whom), never about grammar;
+    at most one clarifying question in a row.
+  - Whisper text of the owner's turn is shown before sending and is editable; an obvious
+    recognition error is never treated as the owner's mistake (no pronunciation advice).
+  - Any turn can be the last: no summary, no error list, no score at the end; closing the panel
+    ends the conversation.
 - Repeat (type C): `GET /repeat/candidates` → videos with marks older than 7 days (videoId, title,
   t of first mark, marks count). Panel lists them (on request only). Opening one → YouTube URL with
   `&t=` 30 s before the first mark; the session's new marks on that video are counted; journal
@@ -517,10 +652,21 @@ Spec: rework plan step 11.
   repeat_marks, day)`). Subtitles are not auto-enabled for a repeat.
 - Monthly control scene: the recommendation context includes `controlSceneDue` (no `repeat` of
   kind control in 30 days) so the review may suggest it; no reminders elsewhere.
-- Tests for candidates query, repeat delta, prompt contains no eval.
+- Tests for candidates query, repeat delta, prompt contains no eval; a scene mark is injected
+  into the system prompt; no end-of-conversation summary request exists.
 
 ### Not in this plan (owner / later)
 
 - Step 10 (dubbing service check) — manual check by the owner with a subscription.
 - Step 12 (deleting disabled code) — two weeks after step 11.
 - Usage gates («неделя пользования», «10 роликов») — the owner.
+- From `docs/ideas/`, deliberately not built now (2026-12-07):
+  - one-shot translation of a single line, a 5th hotkey (Astra №6, Б3) — only if Alt+T on/off
+    proves annoying in real evenings;
+  - semantic search over own marks (Astra №25) — back to it when there are hundreds of marks;
+  - «теперь могу» diary (№17), voice notes to the future self (№31) — new UI that risks empty
+    fields; the owner may ask for №17 as a single optional text line in the journal later;
+  - dictionary → search button (№28) — Chrome's own «search Google» does it;
+  - Whisper re-recognition of a stored scene (№21 M-variant) — see Task 7b;
+  - everything that is a viewing habit, not code (№1–5, №8, №19, №29, №30, №32) — the owner's
+    evenings; №30 belongs to step 10.
