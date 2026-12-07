@@ -48,7 +48,7 @@ Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tut
   comments short English; Node ≥18 CommonJS on the server.
 - **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
 - Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
-  `node_modules`, `models`, logs. Never push.
+  `node_modules`, `models`, logs. Push to `origin` (public GitHub) only when the owner asks.
 - Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
 - **MV3 service worker lifetime** (audit 2026-12-06): `background.js` sleeps after ~30 s idle and
   loses globals. Durable state goes to `chrome.storage.session` / `.local`; periodic work uses

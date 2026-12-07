@@ -1,7 +1,7 @@
 # Subtitle Tutor v2 — инструкции для Codex
 
 - Сначала прочитай [subtitle-tutor/CLAUDE.md](subtitle-tutor/CLAUDE.md).
-- Работай в `subtitle-tutor/` на ветке `rework-v2`. Коммиты остаются локальными.
+- Работай в `subtitle-tutor/` на ветке `rework-v2`. Есть remote `origin` (GitHub, публичный): пушить только по просьбе владельца. Коммиты — с noreply-адресом GitHub из `.git/config`.
 - Из `subtitle-tutor/server` запускай юнит-тесты командой `npm test`.
 - Интеграционные тесты запускай отдельно из той же папки командой `npm run test:integration`.
 - Проверяй изменённый JS командой `node --check`. Для ES-модулей проверяй временную копию с расширением `.mjs`.
