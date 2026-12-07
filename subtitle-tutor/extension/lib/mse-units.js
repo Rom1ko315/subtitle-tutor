@@ -169,7 +169,7 @@
       return out;
     }
 
-    return { push, reset: () => { buf = new Uint8Array(0); } };
+    return { push, reset: () => { buf = new Uint8Array(0); }, size: () => buf.length + (building ? building.length : 0) };
   }
 
   // ---------------- fragmented MP4 ----------------
@@ -279,7 +279,7 @@
       return out;
     }
 
-    return { push, reset: () => { buf = new Uint8Array(0); } };
+    return { push, reset: () => { buf = new Uint8Array(0); }, size: () => buf.length + (building ? building.length : 0) };
   }
 
   // null for a buffer whose appends are not split (MP3, ADTS: every append decodes on its own)

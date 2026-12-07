@@ -10,6 +10,13 @@
   const MAX_BYTES = 4 * 1024 * 1024; // ~4 min of typical AAC audio: more than players buffer ahead
   const msUrl = new WeakMap(); // MediaSource -> blob: URL it was attached by
   const meta = new WeakMap(); // audio SourceBuffer -> {id, mime, ms, init}
+  // for the diagnostics heartbeat (bytes waiting for a whole unit); weak, so old players can be collected
+  const splitters = new Set(); // WeakRef<splitter>
+  const track = (split) => {
+    if (!split) return;
+    if (splitters.size > 20) for (const ref of splitters) if (!ref.deref()) splitters.delete(ref);
+    splitters.add(new WeakRef(split));
+  };
   let nextId = 1;
   let kept = []; // {id, mime, src, start, end, init, data}
   let bytes = 0;
@@ -32,7 +39,9 @@
     const sb = origAdd.apply(this, arguments);
     // audio-only buffers: a muxed video buffer would mean keeping the whole video
     if (/^audio\//i.test(String(mime))) {
-      meta.set(sb, { id: nextId++, mime: String(mime), ms: this, init: null, split: createMseSplitter(String(mime)) });
+      const split = createMseSplitter(String(mime));
+      track(split);
+      meta.set(sb, { id: nextId++, mime: String(mime), ms: this, init: null, split });
     }
     return sb;
   };
@@ -135,7 +144,10 @@
     SourceBuffer.prototype.changeType = function (mime) {
       const r = origChangeType.apply(this, arguments);
       const m = meta.get(this);
-      if (m) Object.assign(m, { mime: String(mime), init: null, split: createMseSplitter(String(mime)) });
+      if (m) {
+        Object.assign(m, { mime: String(mime), init: null, split: createMseSplitter(String(mime)) });
+        track(m.split);
+      }
       return r;
     };
   }
@@ -150,6 +162,14 @@
       kept.filter((f) => !pos.has(f.src) || f.end > pos.get(f.src) - 5).forEach(post);
     } else if (e.data.__stMse === 'off') {
       forward = false;
+    } else if (e.data.__stMse === 'stats') {
+      let split = 0;
+      for (const ref of splitters) {
+        const sp = ref.deref();
+        if (sp) split += sp.size();
+        else splitters.delete(ref);
+      }
+      window.postMessage({ __stMse: 'stats-r', keptBytes: bytes, splitBytes: split, buffers: splitters.size }, '*');
     }
   });
 })();

@@ -22,6 +22,7 @@ const marks = require('./learning/marks');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
+const diag = require('./diag');
 const { detectLang } = require('./lang');
 const log = require('./log').logger('server');
 
@@ -401,6 +402,11 @@ app.post('/lmstudio/apply', wrap(async (req, res) => {
   res.json({ ok: true, lmstudio: router.localStatus() });
 }));
 
+app.post('/diag/client', (req, res) => {
+  diag.client(req.body || {});
+  res.json({ ok: true });
+});
+
 app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload() })));
 
 app.use((req, res) => res.status(404).json({ error: `Нет такого метода: ${req.method} ${req.path}` }));
@@ -413,6 +419,11 @@ async function main() {
   const s = settings.get();
   log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
   if (s.claudeEnabled === true) claude.check();
+  diag.record('start', {
+    version: VERSION, node: process.version, profile: s.profile,
+    whisper: whisper.effectiveParams().model, gemmaMatch: s.lmstudio.modelMatch,
+    monitor: s.monitor, idleUnloadMinutes: s.lmstudio.idleUnloadMinutes, ramTotalGb: Math.round(os.totalmem() / 1024 ** 3),
+  });
 
   const port = process.env.ST_PORT ? Number(process.env.ST_PORT) : s.server.port;
   const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
@@ -432,6 +443,7 @@ async function main() {
   whisper.start(settings.get().profile === 'economy' ? s.whisper.degradedModel : undefined);
   await ensureGemma();
   resources.start();
+  diag.start();
   learning.startBackground();
   // the server has nothing more to say until the extension connects: make that obvious
   log.info('========================================================================');
@@ -446,6 +458,8 @@ function shutdown() {
   whisper.stop();
   tts.stop();
   resources.stop();
+  diag.record('stop');
+  diag.stop();
   setTimeout(() => process.exit(0), 300);
 }
 if (require.main === module) {

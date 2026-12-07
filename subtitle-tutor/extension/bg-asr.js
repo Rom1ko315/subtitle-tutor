@@ -234,7 +234,10 @@
     }
     return { ok: true };
   }
-  globalThis.ST_BgAsr = { releasePanel: (tabId) => serialize(tabId, () => stopPanel({ tabId })) };
+  globalThis.ST_BgAsr = {
+    releasePanel: (tabId) => serialize(tabId, () => stopPanel({ tabId })),
+    pending: (tabId) => sessions.get(tabId)?.queue.pending, // for the diagnostics heartbeat
+  };
 
   let writingPreferences = Promise.resolve();
   function rememberChannel(channel, enabled) {

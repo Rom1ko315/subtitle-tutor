@@ -1215,6 +1215,35 @@
     portSend({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
   });
 
+  // ---------------- diagnostics heartbeat (top frame, once a minute; see server/diag.js) ----------------
+  // performance.memory is the page's JS heap only (Chrome refreshes it coarsely); media buffers are not in it.
+  const DIAG_MS = 60_000;
+  let diagAt = 0;
+  let mseStats = null;
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data && e.data.__stMse === 'stats-r') mseStats = e.data;
+  });
+  function diagTick() {
+    if (!isTop || Date.now() - diagAt < DIAG_MS || (!isYouTube && !videos.length)) return;
+    diagAt = Date.now();
+    const MB = 1024 * 1024;
+    const mem = performance.memory;
+    let aheadSec;
+    try {
+      const b = main && main.buffered;
+      for (let i = 0; b && i < b.length; i++) if (b.start(i) <= main.currentTime && b.end(i) >= main.currentTime) aheadSec = b.end(i) - main.currentTime;
+    } catch {}
+    send({ type: 'cs:diag', body: {
+      source: 'tab', host: location.hostname, videoId: (isYouTube && youtubeId(new URL(location.href))) || undefined,
+      hidden: document.hidden, focused: document.hasFocus(), playing: !!(main && !main.paused && !main.ended),
+      heapMb: mem ? mem.usedJSHeapSize / MB : undefined, heapTotalMb: mem ? mem.totalJSHeapSize / MB : undefined,
+      heapLimitMb: mem ? mem.jsHeapSizeLimit / MB : undefined, videos: videos.length, translations: translations.size,
+      asr: bgAsrOn, overlay: !!overlay, aheadSec, mseKb: mseStats ? mseStats.keptBytes / 1024 : undefined,
+      splitKb: mseStats ? mseStats.splitBytes / 1024 : undefined, uptimeMin: performance.now() / 60000,
+    } });
+    window.postMessage({ __stMse: 'stats' }, '*'); // the answer goes out with the next heartbeat
+  }
+
   // ---------------- SPA navigation (top frame) ----------------
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sampleAndFlushWatch();
@@ -1258,6 +1287,7 @@
     syncSubtitles();
     reportSubtitleTime();
     report(score);
+    diagTick();
     // Safety: never leave the video ducked if the panel disappeared.
     if (!panelActive() && duckedFrom != null) unduck();
     reportTimer = setTimeout(reportTick, main ? 1000 : VIDEO_SCAN_MS);

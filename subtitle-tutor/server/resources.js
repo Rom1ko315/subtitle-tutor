@@ -1,6 +1,7 @@
 'use strict';
 // Resource monitor (every 10 s):
-//  - free VRAM < 1 GB or free RAM < 6 GB -> Whisper switches to `small` and local model work is blocked;
+//  - free VRAM < 1 GB or free RAM < 6 GB -> Whisper switches to `small` and Gemma is not loaded
+//    (a Gemma that is already loaded keeps working);
 //    restored when memory is back (with hysteresis, 3 calm checks in a row);
 //  - Gemma is unloaded after N idle minutes and loaded again on the next request;
 //  - "economy" profile: Whisper small and Gemma unloaded.
@@ -11,6 +12,7 @@ const whisper = require('./whisper');
 const lm = require('./lmstudio');
 const claude = require('./claude');
 const router = require('./router');
+const diag = require('./diag');
 const log = require('./log').logger('resources');
 
 const GB = 1024 ** 3;
@@ -44,7 +46,9 @@ function round1(x) {
 
 function guard() {
   if (settings.get().profile === 'economy') return 'economy_profile';
-  return state.degraded ? 'low_memory' : null;
+  // Low memory only stops loading Gemma: blocking a loaded model frees nothing (it is most of
+  // the used RAM itself) and kept translation off until a restart.
+  return state.degraded && !lm.state.loaded ? 'low_memory' : null;
 }
 router.setResourceGuard(guard);
 
@@ -71,6 +75,7 @@ async function tick() {
       state.degraded = true;
       state.reason = lowVram ? `мало видеопамяти: ${gpu.freeGb.toFixed(1)} ГБ` : `мало ОЗУ: ${(os.freemem() / GB).toFixed(1)} ГБ`;
       log.warn(`degraded mode ON (${state.reason}): Whisper -> ${s.whisper.degradedModel}`);
+      diag.record('degraded', { on: true, reason: state.reason, freeRamGb: round1(os.freemem() / GB), freeVramGb: gpu ? round1(gpu.freeGb) : null, gemmaLoaded: !!lm.state.loaded });
       whisper.switchModel(s.whisper.degradedModel).catch((e) => log.error(e.message));
     }
   } else if (state.degraded) {
@@ -81,6 +86,7 @@ async function tick() {
       state.degraded = false;
       state.reason = null;
       log.info('degraded mode OFF: resources are back');
+      diag.record('degraded', { on: false, freeRamGb: round1(os.freemem() / GB) });
       if (s.profile !== 'economy') whisper.switchModel(normalWhisperModel()).catch((e) => log.error(e.message));
     }
   }

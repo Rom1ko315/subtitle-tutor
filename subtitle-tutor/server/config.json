@@ -22,6 +22,11 @@
     "evalTracking": false,
     "dualSubtitles": false
   },
+  "diagnostics": {
+    "enabled": true,
+    "sampleSec": 60,
+    "keepDays": 14
+  },
   "profile": "balance",
   "whisper": {
     "model": "large-v3-turbo",

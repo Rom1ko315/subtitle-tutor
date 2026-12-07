@@ -2125,6 +2125,15 @@ async function main() {
   setInterval(cleanupAsr, 30000);
   setInterval(fileTranscriptTick, 5000);
   setInterval(pollStatus, 5000);
+  // diagnostics heartbeat of the panel itself (server/diag.js)
+  setInterval(() => {
+    const mem = performance.memory;
+    if (!mem) return;
+    fetch(S.server + '/diag/client', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ source: 'sidepanel', heapMb: mem.usedJSHeapSize / 1048576, heapTotalMb: mem.totalJSHeapSize / 1048576, uptimeMin: performance.now() / 60000 }),
+    }).catch(() => {});
+  }, 60_000);
   pollStatus();
   learning.start();
   api('/voices', undefined, { timeoutMs: 15000 }).then((r) => fillVoices(r.voices)).catch(() => {});

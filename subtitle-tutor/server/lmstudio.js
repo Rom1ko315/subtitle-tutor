@@ -4,6 +4,8 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
+const os = require('os');
+const diag = require('./diag');
 const log = require('./log').logger('lmstudio');
 
 const LOAD_RECORD = path.join(require('./paths').dataDir(), 'lmstudio-load.json');
@@ -217,6 +219,7 @@ async function unloadModel(model, signal) {
     await runLms(['unload', id || model.key]);
   }
   log.info(`unloaded ${model.key}`);
+  diag.record('gemma', { action: 'unload', model: model.key, freeRamGb: Math.round(os.freemem() / 1024 ** 3 * 10) / 10 });
 }
 
 async function prepare(role, { force = false, manage = true, signal } = {}) {
@@ -252,12 +255,17 @@ async function prepare(role, { force = false, manage = true, signal } = {}) {
     if (idle > 0) args.push('--ttl', String(Math.round(idle * 60)));
     log.info('lms ' + args.join(' '));
     const t0 = Date.now();
-    await runLms(args);
+    const freeBefore = Math.round(os.freemem() / 1024 ** 3 * 10) / 10;
+    await runLms(args).catch((e) => {
+      diag.record('gemma', { action: 'load_failed', model: model.key, error: String(e.message).slice(0, 300), freeRamGb: freeBefore });
+      throw e;
+    });
     if (!tutorParams) {
       fs.mkdirSync(path.dirname(LOAD_RECORD), { recursive: true });
       fs.writeFileSync(LOAD_RECORD, JSON.stringify({ key: model.key, gpu: want?.gpu ?? null, context: want?.context ?? null, loadedAt: new Date().toISOString() }, null, 2));
     }
     log.info(`model loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    diag.record('gemma', { action: 'load', model: model.key, args: args.slice(2).join(' '), sec: Math.round((Date.now() - t0) / 100) / 10, freeRamGbBefore: freeBefore, freeRamGb: Math.round(os.freemem() / 1024 ** 3 * 10) / 10 });
   } finally {
     // Refresh status after a partial switch without masking the original failure.
     await discover().catch((e) => { state.lastError = e.message; });

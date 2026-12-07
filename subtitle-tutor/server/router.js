@@ -10,6 +10,7 @@ const { normalizeSegments, segmentByScript, detectLang } = require('./lang');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const recheck = require('./learning/recheck');
+const diag = require('./diag');
 const log = require('./log').logger('router');
 
 const VIDEOS_FILE = path.join(require('./paths').dataDir(), 'videos.json');
@@ -100,6 +101,18 @@ async function gemma(system, user, opts = {}) {
  * Returns {result, provider, fallback}.
  */
 async function run(task, impl, signal) {
+  const t0 = Date.now();
+  try {
+    const out = await runProviders(task, impl, signal);
+    diag.noteRequest(task, { ok: true, ms: Date.now() - t0, provider: out.provider });
+    return out;
+  } catch (e) {
+    if (!signal?.aborted) diag.noteRequest(task, { ok: false, code: e.code || 'error', ms: Date.now() - t0 });
+    throw e;
+  }
+}
+
+async function runProviders(task, impl, signal) {
   signal?.throwIfAborted();
   const wanted = wantedProvider(task);
   const claudeAllowed = allowsClaude(task, settings.get());

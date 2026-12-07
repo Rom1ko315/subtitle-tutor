@@ -9,7 +9,8 @@
     "start": "node server.js",
     "autotune": "python autotune.py",
     "test": "node --test \"test/*.test.js\"",
-    "test:integration": "node --test \"test/integration/*.test.js\""
+    "test:integration": "node --test \"test/integration/*.test.js\"",
+    "diag": "node diag-report.js"
   },
   "engines": {
     "node": ">=18"

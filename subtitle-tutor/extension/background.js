@@ -344,6 +344,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));
     return true;
   }
+  if (sender.tab && msg.type === 'cs:diag' && msg.body) {
+    const pending = globalThis.ST_BgAsr?.pending?.(sender.tab.id);
+    postLocal('/diag/client', { ...msg.body, tabId: sender.tab.id, asrPending: pending }, 5_000).catch(() => {});
+    return;
+  }
   if (msg.type === 'cs:watch') {
     if (sender.tab?.id == null || !msg.item) return;
     enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
