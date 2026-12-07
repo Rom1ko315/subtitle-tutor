@@ -123,6 +123,7 @@ const tutorKey = 'gemma-4-12b-it-qat';
 test('pickModel selects the shared default and supports separate roles when configured', (t) => {
   const text = { key: textKey, type: 'llm', loaded: true };
   const tutor = { key: tutorKey, type: 'llm', loaded: false };
+  mockLmSettings(t, {});
   assert.equal(lm.pickModel([text, tutor], 'text'), tutor);
   assert.equal(lm.pickModel([text, tutor], 'tutor'), tutor);
   mockLmSettings(t, { modelMatch: 'gemma-4-e4b' });
@@ -195,7 +196,9 @@ function fakeLm(t, { loaded = null, context, onCommand, onCompletion } = {}) {
 
 function mockLmSettings(t, overrides) {
   const config = settings.get();
-  t.mock.method(settings, 'get', () => ({ ...config, lmstudio: { ...config.lmstudio, ...overrides } }));
+  // Pinned defaults: the tests must not depend on which model config.json currently selects.
+  const defaults = { model: 'auto', modelMatch: 'gemma-4-12b', tutorModelMatch: 'gemma-4-12b' };
+  t.mock.method(settings, 'get', () => ({ ...config, lmstudio: { ...config.lmstudio, ...defaults, ...overrides } }));
 }
 
 test('switches serialize inference, apply role-specific params and report both keys', async (t) => {
