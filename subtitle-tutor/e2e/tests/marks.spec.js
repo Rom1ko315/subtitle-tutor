@@ -91,6 +91,32 @@ test('the mark dot confirms queueing while the server is unavailable and retry k
   await expect.poll(queued).toEqual([]);
 });
 
+test('a permanently rejected mark does not block the next mark', async ({ extension, staticServer, fakeServer }) => {
+  const url = staticServer.url + '/video.html';
+  const { page, video } = await openVideo(extension, url);
+  const rejected = await extension.sw.evaluate(async (url) => {
+    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => chrome.runtime.sendMessage({
+        type: 'cs:mark', body: { kind: 'word', term: '', text: 'Example cue' },
+      }),
+    });
+    return result;
+  }, url);
+  expect(rejected).toMatchObject({ ok: true, clientId: expect.any(String) });
+  const statuses = () => savedMarks(fakeServer).map(({ status }) => status);
+  await expect.poll(statuses).toEqual([400]);
+
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(statuses).toEqual([400, 200]);
+  expect(savedMarks(fakeServer)[1].body).toMatchObject({ kind: 'video', t: 2, url });
+  await expect.poll(() => extension.sw.evaluate(async () => {
+    return (await chrome.storage.session.get('markQueue')).markQueue;
+  })).toEqual([]);
+});
+
 test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
   const url = staticServer.url + '/video.html';
   const { page, video } = await openVideo(extension, url);

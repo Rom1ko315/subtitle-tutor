@@ -1,6 +1,7 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
 importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
+importScripts('lib/queue-response.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -28,6 +29,7 @@ const WATCH_ALARM = 'journalWatchFlush';
 const DEFAULT_SERVER = 'http://127.0.0.1:8765';
 const muteKey = (tabId) => 'journalWatchMute:' + tabId;
 const { prorateWatchSeconds } = globalThis.ST_Watch;
+const { queueResponseAction } = globalThis.ST_QueueResponse;
 let watchStorage = Promise.resolve();
 let watchFlush = null;
 
@@ -36,16 +38,33 @@ async function localServerUrl() {
   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
 }
 
-async function postLocalJson(route, body, timeout, server) {
-  const response = await fetch((server || await localServerUrl()) + route, {
+async function postLocal(route, body, timeout, server) {
+  return fetch((server || await localServerUrl()) + route, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
   });
+}
+
+async function postLocalJson(route, body, timeout, server) {
+  const response = await postLocal(route, body, timeout, server);
   const json = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
   return json;
+}
+
+async function postQueuedJson(route, body) {
+  try {
+    const response = await postLocal(route, body, 10_000);
+    const action = queueResponseAction(response.status);
+    if (action === 'ok') await response.arrayBuffer();
+    else await response.body?.cancel().catch(() => {});
+    if (action === 'drop') console.warn(`[Subtitle Tutor] Dropping queued ${route} request after HTTP ${response.status}`);
+    return action;
+  } catch {
+    return queueResponseAction();
+  }
 }
 
 importScripts('bg-asr.js');
@@ -87,8 +106,9 @@ async function postWatchBatches() {
   while (true) {
     const batch = await withWatchQueue((items) => items.slice(0, 100));
     if (!batch.length) return;
-    await postLocalJson('/journal/watch', { items: batch }, 10_000);
-    // Appends can run during the request. Remove only the prefix the server accepted.
+    const action = await postQueuedJson('/journal/watch', { items: batch });
+    if (action === 'retry') return;
+    // Drop or acknowledge only the posted batch, preserving concurrent appends.
     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
   }
 }
@@ -124,6 +144,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 // ---------------- marks ----------------
 const MARK_QUEUE = 'markQueue';
+const MAX_QUEUED_MARKS = 500;
 let markStorage = Promise.resolve();
 let markFlush = null;
 
@@ -138,9 +159,13 @@ function withMarkQueue(operation) {
 
 async function enqueueMark(body) {
   const clientId = crypto.randomUUID();
-  await withMarkQueue((items) => chrome.storage.session.set({
-    [MARK_QUEUE]: [...items, { ...body, clientId }],
-  }));
+  await withMarkQueue(async (items) => {
+    const next = [...items, { ...body, clientId }];
+    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
+    if (next.length > MAX_QUEUED_MARKS) {
+      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
+    }
+  });
   void flushMarkQueue();
   return { ok: true, clientId };
 }
@@ -149,9 +174,12 @@ async function postQueuedMarks() {
   while (true) {
     const mark = await withMarkQueue((items) => items[0]);
     if (!mark) return;
-    const response = await postLocalJson('/marks', mark, 10_000);
-    if (!response.ok) return;
-    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
+    const action = await postQueuedJson('/marks', mark);
+    if (action === 'retry') return;
+    // The limit may have evicted this mark while its request was in flight.
+    await withMarkQueue((items) => chrome.storage.session.set({
+      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
+    }));
   }
 }
 
@@ -167,7 +195,13 @@ async function injectContent(tabId) {
   const { isYouTubeHost } = globalThis.ST_VideoId;
   await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
   const frames = await chrome.webNavigation.getAllFrames({ tabId });
-  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
+  const frameIds = (frames || []).filter(({ url }) => {
+    try {
+      return isYouTubeHost(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  }).map(({ frameId }) => frameId);
   if (frameIds.length) {
     const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
     await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});

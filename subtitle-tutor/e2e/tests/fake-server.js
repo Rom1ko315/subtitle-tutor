@@ -33,6 +33,7 @@ async function startFakeServer() {
     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
     const record = { method: req.method, path, body: null };
     requests.push(record);
+    res.once('finish', () => { record.status = res.statusCode; });
     res.setHeader('Content-Type', 'application/json');
     try {
       const chunks = [];
@@ -57,6 +58,11 @@ async function startFakeServer() {
         response = { ok: true };
         break;
       case '/marks':
+        if (req.method === 'POST' && record.body?.kind === 'word' &&
+            (typeof record.body.term !== 'string' || !record.body.term.trim())) {
+          res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
+          return;
+        }
         if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
         else if (req.method === 'GET') response = { marks: [] };
         break;
