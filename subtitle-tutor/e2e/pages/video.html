@@ -24,11 +24,17 @@
       video.src = URL.createObjectURL(source);
       await opened;
       const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
-      await new Promise((resolve, reject) => {
+      const append = (bytes) => new Promise((resolve, reject) => {
         buffer.addEventListener('updateend', resolve, { once: true });
         buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
-        buffer.appendBuffer(data);
+        buffer.appendBuffer(bytes);
       });
+      // ?chunked=1: small appends that cut clusters anywhere, as YouTube's player does
+      if (new URLSearchParams(location.search).get('chunked') === '1') {
+        for (let i = 0; i < data.byteLength; i += 4000) await append(data.slice(i, i + 4000));
+      } else {
+        await append(data);
+      }
       source.endOfStream();
     }
 

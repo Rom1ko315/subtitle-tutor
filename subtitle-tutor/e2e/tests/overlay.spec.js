@@ -68,10 +68,25 @@ test('Alt+C streams without the panel and selects the cue at the video clock', a
   await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text });
   await page.evaluate(() => document.exitFullscreen());
 
+  // the local model is down: one notice, and the switch turns itself off instead of asking every frame
+  fakeServer.setUnavailable('/translate/lines', true);
+  await page.keyboard.press('Alt+t');
+  await expect.poll(async () => (await readOverlay(cdp)).translation).toMatch(/Local model|Локальная модель/);
+  await expect.poll(() => readOverlay(cdp), { timeout: 8000 }).toMatchObject({ cue: streamLines[0].text, translation: '' });
+  fakeServer.setUnavailable('/translate/lines', false);
+
+  // Alt+T is a switch: every line gets its translation until it is pressed again
+  const failed = byPath('/translate/lines').length;
   await page.keyboard.press('Alt+t');
   await expect.poll(() => byPath('/translate/lines').at(-1)?.body).toEqual({ lines: streamLines.map((l) => l.text), from: 'en', to: 'ru' });
-  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: 'Test translation' });
-  await expect.poll(() => readOverlay(cdp), { timeout: 8000 }).toMatchObject({ cue: streamLines[0].text, translation: '' });
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: 'RU: ' + streamLines[0].text });
+  await page.waitForTimeout(5500);
+  expect(await readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: 'RU: ' + streamLines[0].text });
+  await seek(video, 4.5);
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[1].text, translation: 'RU: ' + streamLines[1].text });
+  expect(byPath('/translate/lines')).toHaveLength(failed + 1); // the next line came with the first request
+  await page.keyboard.press('Alt+t');
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[1].text, translation: '' });
 
   fakeServer.dropStream(videoId);
   await expect.poll(() => push().filter((r) => r.body.videoId === videoId).length, { timeout: 8000 }).toBeGreaterThan(1);
@@ -110,6 +125,22 @@ test('replacing MediaSource keeps the ASR job and forwards audio from the new bu
   await expect.poll(() => pushes().find((push) => push.sb !== first.sb)?.videoId).toBe(first.videoId);
   expect(new Set(pushes().map((push) => push.videoId))).toEqual(new Set([first.videoId]));
   expect(fakeServer.requests.filter((r) => r.path === '/stream/stop')).toHaveLength(0);
+});
+
+test('audio appended in pieces is pushed as whole timed clusters with the init segment', async ({ extension, staticServer, fakeServer }) => {
+  const { page } = await openVideo(extension, staticServer.url + '/video.html?chunked=1');
+  const pushes = () => fakeServer.requests.filter((r) => r.path === '/stream/push' && r.body).map((r) => r.body);
+  await page.keyboard.press('Alt+c');
+  await expect.poll(() => pushes().length, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
+  const all = pushes();
+  expect(Buffer.from(all[0].init, 'base64').subarray(0, 4).toString('hex')).toBe('1a45dfa3');
+  for (const push of all) {
+    expect(Buffer.from(push.data, 'base64').subarray(0, 4).toString('hex')).toBe('1f43b675');
+    expect(push.end).toBeGreaterThan(push.start);
+  }
+  const ordered = [...all].sort((a, b) => a.start - b.start);
+  expect(ordered[0].start).toBeLessThan(0.05);
+  for (let i = 1; i < ordered.length; i++) expect(Math.abs(ordered[i].start - ordered[i - 1].end)).toBeLessThan(0.05);
 });
 
 test('an unchanged iframe resumes ASR after its tab changes URL', async ({ extension, staticServer, fakeServer }) => {

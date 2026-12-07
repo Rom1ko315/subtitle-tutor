@@ -26,11 +26,14 @@
     return url;
   };
 
+  const { createMseSplitter } = globalThis.ST_MseUnits;
   const origAdd = MediaSource.prototype.addSourceBuffer;
   MediaSource.prototype.addSourceBuffer = function (mime) {
     const sb = origAdd.apply(this, arguments);
     // audio-only buffers: a muxed video buffer would mean keeping the whole video
-    if (/^audio\//i.test(String(mime))) meta.set(sb, { id: nextId++, mime: String(mime), ms: this, init: null });
+    if (/^audio\//i.test(String(mime))) {
+      meta.set(sb, { id: nextId++, mime: String(mime), ms: this, init: null, split: createMseSplitter(String(mime)) });
+    }
     return sb;
   };
 
@@ -70,10 +73,30 @@
     if (forward) post(f);
   }
 
+  // WebM and MP4: the appended bytes are a stream cut anywhere (YouTube sends a cluster in small
+  // pieces), so they are reassembled into whole clusters / moof+mdat pairs timed from the container.
+  function appendSplit(sb, m, data) {
+    const src = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const { init, units } = m.split.push(src.slice(), Number(sb.timestampOffset) || 0);
+    if (init) m.init = init.buffer;
+    if (!units.length || isAd()) return;
+    const url = msUrl.get(m.ms) || '';
+    for (const u of units) keep({ id: m.id, mime: m.mime, src: url, start: u.start, end: u.end, init: m.init, data: u.data.buffer });
+  }
+
   const origAppend = SourceBuffer.prototype.appendBuffer;
   SourceBuffer.prototype.appendBuffer = function (data) {
     const m = meta.get(this);
+    if (m?.split) {
+      // after the call: an append the browser refused is appended again by the player
+      const r = origAppend.apply(this, arguments);
+      try {
+        appendSplit(this, m, data);
+      } catch {}
+      return r;
+    }
     if (m) {
+      // other audio (MP3, ADTS): every append decodes on its own
       try {
         const src = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         const copy = src.slice().buffer; // the player may reuse its buffer
@@ -99,6 +122,23 @@
     }
     return origAppend.apply(this, arguments);
   };
+
+  // abort() resets the browser's parser: an unfinished cluster will not be continued
+  const origAbort = SourceBuffer.prototype.abort;
+  SourceBuffer.prototype.abort = function () {
+    meta.get(this)?.split?.reset();
+    return origAbort.apply(this, arguments);
+  };
+
+  const origChangeType = SourceBuffer.prototype.changeType;
+  if (origChangeType) {
+    SourceBuffer.prototype.changeType = function (mime) {
+      const r = origChangeType.apply(this, arguments);
+      const m = meta.get(this);
+      if (m) Object.assign(m, { mime: String(mime), init: null, split: createMseSplitter(String(mime)) });
+      return r;
+    };
+  }
 
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || typeof e.data.__stMse !== 'string') return;

@@ -28,7 +28,7 @@
       "matches": ["<all_urls>"],
       "all_frames": true,
       "match_about_blank": true,
-      "js": ["mse_tap.js"],
+      "js": ["lib/mse-units.js", "mse_tap.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },

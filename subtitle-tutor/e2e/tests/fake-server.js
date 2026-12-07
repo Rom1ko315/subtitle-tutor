@@ -84,7 +84,7 @@ async function startFakeServer() {
         response = { ok: true };
         break;
       case '/translate/lines':
-        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
+        response = { lines: (record.body?.lines || []).map((line) => 'RU: ' + line), provider: 'fake', fallback: null };
         break;
     }
     if (!response) {

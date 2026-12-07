@@ -553,7 +553,7 @@
   }
 
   // ---------------- subtitles over the video ----------------
-  const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = globalThis.ST_Cues;
+  const { createCueTrack, cueIndex, markNeighbours, mergeCueLines } = globalThis.ST_Cues;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
   let subChoices = {};
@@ -562,8 +562,10 @@
   let bgAsrOn = false;
   let panelConnecting = false;
   let overlay = null;
-  let translationRequest = 0;
-  let translation = null;
+  let translateOn = false; // Alt+T: a translation under every line until pressed again
+  const translations = new Map(); // translationKey(line) -> translated text ('' when none came back)
+  let translating = false;
+  let translationNotice = null; // why the translation mode switched itself off
   let overlayFrame = 0;
   let overlayStrings = null;
   let overlayLang = 'ru';
@@ -629,7 +631,9 @@
       subVideo.choice = !subVideo.enabled;
       syncSubtitles();
     } else if (key === 'KeyT') {
-      void translateCurrentCue();
+      translateOn = !translateOn;
+      translationNotice = null;
+      renderOverlay();
     }
   }
 
@@ -833,7 +837,7 @@
         overflow: hidden; overflow-wrap: anywhere; text-align: center; background: rgb(0 0 0 / 78%);
         display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
       }
-      .with-translation, .translation { -webkit-line-clamp: 1; }
+      .translation { font-weight: 500; font-size: .85em; color: #e2e2e2; }
       .word {
         all: unset; display: inline; cursor: pointer; pointer-events: auto;
       }
@@ -927,14 +931,15 @@
   function renderOverlay() {
     const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
     const track = enabled ? overlayTrack() : emptyTrack;
-    const cue = track.lines[cueIndex(track, main?.currentTime)];
+    const shown = cueIndex(track, main?.currentTime);
+    const cue = track.lines[shown];
     let status = '';
     if (enabled && subVideo.wantsStream && bgAsrOn) {
       const state = subVideo.streamStatus;
       if (state === 'offline' || state === 'error') status = state;
       else if (!track.lines.length) status = 'waiting';
     }
-    const translated = enabled && translation?.text;
+    const translated = enabled && (translationNotice || (translateOn && cue && lineTranslation(track.lines, shown)));
     if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
       if (overlay) overlay.host.hidden = true;
     } else {
@@ -961,32 +966,48 @@
   }
 
   function clearOverlayForSeek() {
-    translationRequest++;
-    translation = null;
+    translationNotice = null;
     if (!overlay) return;
     paintCue(undefined);
     overlay.host.hidden = overlay.markDot.hidden;
   }
 
-  async function translateCurrentCue() {
-    const track = overlayTrack();
-    const { lines, index } = neighbours(track.lines, cueIndex(track, main.currentTime));
-    if (index < 0 || main.seeking || isYouTubeAd()) return;
-    const id = ++translationRequest;
-    const result = await chrome.runtime.sendMessage({
-      type: 'cs:asr-translate', lines: lines.map((line) => line.text), from: lines[index].lang === 'ru' ? 'ru' : 'en',
-    }).catch(() => null);
-    if (id !== translationRequest || !subVideo?.enabled) return;
-    const key = result?.error === 'local_busy' ? 'local_busy' : 'local_down';
-    const text = result?.lines?.[index] || overlayStrings?.t(key);
-    if (!text) return;
-    const shown = translation = { text };
+  const translationFrom = (line) => (line.lang === 'ru' ? 'ru' : 'en');
+  const translationKey = (line) => translationFrom(line) + '|' + line.text;
+
+  // The shown line's translation, or '' while it is being fetched. The next line is fetched ahead.
+  function lineTranslation(lines, index) {
+    const missing = [index, index + 1].find((i) => lines[i] && !translations.has(translationKey(lines[i])));
+    if (missing !== undefined) void fetchTranslations(lines, missing);
+    return translations.get(translationKey(lines[index])) || '';
+  }
+
+  // One request at a time: the line before (context), the missing line and a few after it.
+  async function fetchTranslations(lines, index) {
+    if (translating) return;
+    translating = true;
+    const from = translationFrom(lines[index]);
+    const start = Math.max(0, index - 1);
+    const batch = lines.slice(start, index + 5);
+    const result = await chrome.runtime.sendMessage({ type: 'cs:asr-translate', lines: batch.map((line) => line.text), from })
+      .catch(() => null);
+    translating = false;
+    if (Array.isArray(result?.lines)) {
+      batch.forEach((line, i) => {
+        if (translationFrom(line) === from) translations.set(translationKey(line), result.lines[i] || '');
+      });
+      while (translations.size > 1000) translations.delete(translations.keys().next().value);
+    } else if (translateOn) {
+      // the local model is down or busy: say so once instead of asking again every frame
+      translateOn = false;
+      const notice = translationNotice = overlayStrings?.t(result?.error === 'local_busy' ? 'local_busy' : 'local_down') || null;
+      setTimeout(() => {
+        if (translationNotice !== notice) return;
+        translationNotice = null;
+        renderOverlay();
+      }, 5000);
+    }
     renderOverlay();
-    setTimeout(() => {
-      if (translation !== shown) return;
-      translation = null;
-      renderOverlay();
-    }, 5000);
   }
 
   window.addEventListener('scroll', positionOverlay, true);

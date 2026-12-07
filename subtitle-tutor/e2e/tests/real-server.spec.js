@@ -29,7 +29,7 @@ test('Alt+C on a local MSE video shows real Whisper lines over the video', async
       await chrome.storage.local.set({ settings: { ...settings, server: url } });
     }, server.url);
     const page = await extension.context.newPage();
-    await page.goto(pages.url + '/video.html');
+    await page.goto(pages.url + '/video.html?chunked=1'); // pieces cut anywhere, as on YouTube
     await page.evaluate(() => window.videoReady);
     const video = page.locator('video');
     await video.evaluate((v) => v.play());
