@@ -59,6 +59,18 @@ CREATE TABLE IF NOT EXISTS marks (
 CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
 `);
 
+db.exec('BEGIN IMMEDIATE');
+try {
+  if (!db.prepare('PRAGMA table_info(marks)').all().some(({ name }) => name === 'client_id')) {
+    db.exec('ALTER TABLE marks ADD COLUMN client_id TEXT');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS marks_client_id ON marks(client_id)');
+  db.exec('COMMIT');
+} catch (error) {
+  db.exec('ROLLBACK');
+  throw error;
+}
+
 const now = () => Date.now();
 function day(ts = now()) {
   const d = new Date(ts);

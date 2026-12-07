@@ -21,7 +21,7 @@
       "matches": ["<all_urls>"],
       "all_frames": true,
       "match_about_blank": true,
-      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "content.js"],
+      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "lib/frame-owners.js", "content.js"],
       "run_at": "document_idle"
     },
     {
@@ -35,7 +35,7 @@
     {
       "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"],
       "all_frames": true,
-      "js": ["yt_main.js"],
+      "js": ["lib/yt-lang.js", "yt_main.js"],
       "world": "MAIN",
       "run_at": "document_start"
     }

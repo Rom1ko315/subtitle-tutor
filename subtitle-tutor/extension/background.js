@@ -1,6 +1,6 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
-importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js');
+importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -100,7 +100,10 @@ function flushWatchQueue() {
 globalThis.__stFlushWatch = flushWatchQueue;
 
 chrome.alarms.onAlarm.addListener(({ name }) => {
-  if (name === WATCH_ALARM) void flushWatchQueue();
+  if (name === WATCH_ALARM) {
+    void flushWatchQueue();
+    void flushMarkQueue();
+  }
 });
 chrome.alarms.get(WATCH_ALARM).then((alarm) => {
   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
@@ -119,6 +122,86 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }).catch(() => {});
 });
 
+// ---------------- marks ----------------
+const MARK_QUEUE = 'markQueue';
+let markStorage = Promise.resolve();
+let markFlush = null;
+
+function withMarkQueue(operation) {
+  const result = markStorage.then(async () => {
+    const stored = await chrome.storage.session.get(MARK_QUEUE);
+    return operation(stored[MARK_QUEUE] || []);
+  });
+  markStorage = result.catch(() => {});
+  return result;
+}
+
+async function enqueueMark(body) {
+  const clientId = crypto.randomUUID();
+  await withMarkQueue((items) => chrome.storage.session.set({
+    [MARK_QUEUE]: [...items, { ...body, clientId }],
+  }));
+  void flushMarkQueue();
+  return { ok: true, clientId };
+}
+
+async function postQueuedMarks() {
+  while (true) {
+    const mark = await withMarkQueue((items) => items[0]);
+    if (!mark) return;
+    const response = await postLocalJson('/marks', mark, 10_000);
+    if (!response.ok) return;
+    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
+  }
+}
+
+function flushMarkQueue() {
+  markFlush ??= postQueuedMarks().catch(() => {}).finally(() => { markFlush = null; });
+  return markFlush;
+}
+
+// ---------------- content script recovery ----------------
+async function injectContent(tabId) {
+  const manifest = chrome.runtime.getManifest();
+  const { scriptInjection } = globalThis.ST_ScriptInjection;
+  const { isYouTubeHost } = globalThis.ST_VideoId;
+  await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+  const frames = await chrome.webNavigation.getAllFrames({ tabId });
+  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
+  if (frameIds.length) {
+    const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+    await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+  }
+  await chrome.scripting.executeScript(scriptInjection(manifest, 'content.js', tabId));
+  return { ok: true };
+}
+
+// ---------------- video frame routing ----------------
+const OWNER_KEYS = new Set(['KeyC', 'KeyT', 'KeyM', 'ArrowRight', 'Mark']);
+
+function relayFrameMessage(msg, sender) {
+  const { tab, frameId, documentId } = sender;
+  if (sender.id !== chrome.runtime.id || tab?.id == null) return;
+  if (msg.type === 'cs:frame-candidate' && frameId > 0 && documentId &&
+      Number.isFinite(msg.score) && msg.score >= 0 && Number.isFinite(msg.subtitleScore) && msg.subtitleScore >= 0) {
+    return chrome.tabs.sendMessage(tab.id, {
+      type: 'frame:candidate', frame: { frameId, documentId }, score: msg.score, subtitleScore: msg.subtitleScore,
+    }, { frameId: 0 });
+  }
+  if (frameId !== 0 || !Number.isInteger(msg.frame?.frameId) || msg.frame.frameId < 1 ||
+      typeof msg.frame.documentId !== 'string' || !msg.frame.documentId) return;
+  // Both IDs must match, so a navigation cannot redirect a pending key to a new document.
+  const target = { frameId: msg.frame.frameId, documentId: msg.frame.documentId };
+  if (msg.type === 'cs:frame-owners') {
+    return chrome.tabs.sendMessage(tab.id, {
+      type: 'frame:owners', watch: msg.watch === true, subtitles: msg.subtitles === true,
+    }, target);
+  }
+  if (msg.type === 'cs:owner-key' && OWNER_KEYS.has(msg.key)) {
+    return chrome.tabs.sendMessage(tab.id, { type: 'frame:key', key: msg.key }, target);
+  }
+}
+
 // ---------------- hotkeys ----------------
 async function requestMark(tab, key) {
   const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
@@ -128,7 +211,7 @@ async function requestMark(tab, key) {
     return;
   }
   const message = key ? { type: 'mark:make', key } : { type: 'mark:make' };
-  await chrome.tabs.sendMessage(target.id, message).catch(() => {});
+  await chrome.tabs.sendMessage(target.id, message, { frameId: 0 }).catch(() => {});
 }
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
@@ -206,15 +289,25 @@ async function stopCapture() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'bg:inject-content' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
+    injectContent(msg.tabId).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'cs:frame-candidate' || msg.type === 'cs:frame-owners' || msg.type === 'cs:owner-key') {
+    relayFrameMessage(msg, sender)?.catch(() => {});
+    return;
+  }
   if (msg.type === 'bg:mark') {
     const key = msg.key === 'm' ? 'm' : 'right';
     requestMark(sender.tab, key).then(sendResponse, () => sendResponse(null));
     return true;
   }
-  if (sender.tab && (msg.type === 'cs:mark' || msg.type === 'cs:dictionary')) {
-    const route = msg.type === 'cs:mark' ? '/marks' : '/dictionary';
-    postLocalJson(route, msg.body, route === '/marks' ? 10_000 : 28_000)
-      .then(sendResponse, () => sendResponse(null));
+  if (sender.tab && msg.type === 'cs:mark' && msg.body) {
+    enqueueMark(msg.body).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (sender.tab && msg.type === 'cs:dictionary') {
+    postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));
     return true;
   }
   if (msg.type === 'cs:watch') {

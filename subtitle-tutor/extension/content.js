@@ -8,6 +8,7 @@
   const isTop = window === window.top;
   let panelSeenAt = 0;          // last heartbeat from the side panel
   let main = null;              // main video of this frame
+  let mainScore = 0;
   let lastTime = 0;             // currentTime before a seek
   let ourSeekUntil = 0;         // seeks we initiated (not the user's)
   let ourPauseUntil = 0;
@@ -22,78 +23,53 @@
   const { isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
   const isYouTube = isYouTubeHost(location.hostname);
   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
+  const { FRAME_LEASE_MS, selectFrameOwners } = globalThis.ST_FrameOwners;
   const WATCH_PERIOD_MS = 15_000;
   const pendingWatch = new Map();
   let ytMeta = null;
   let ytMetaPage = '';
   let watchSession = null;
   const watchFrames = new Map();
-  let watchOwner = isTop ? window : null;
+  let watchOwner = null;        // null means the top frame
   let watchGrantedAt = -Infinity;
   let watchAdvertised = false;
-  let subtitleOwner = isTop ? window : null;
+  let subtitleOwner = null;
   let subtitleGrantedAt = -Infinity;
 
   function watchPlaying() {
     return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
   }
 
-  function updateWatchOwner(score, nowMs) {
+  function updateFrameOwners(score, nowMs, candidateFrame) {
     const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
     if (!isTop) {
       if (score || watchAdvertised) {
-        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore, subtitleScore: score }, '*');
+        send({ type: 'cs:frame-candidate', score: audibleScore, subtitleScore: score });
         watchAdvertised = score > 0;
       }
       return;
     }
 
-    let bestScore = audibleScore;
-    let owner = window;
-    let bestSubtitleScore = score;
-    let nextSubtitleOwner = window;
-    for (const [frame, candidate] of watchFrames) {
-      if (nowMs - candidate.seen > 5000) {
-        watchFrames.delete(frame);
-        continue;
-      }
-      if (candidate.score > bestScore) {
-        bestScore = candidate.score;
-        owner = frame;
-      }
-      if (candidate.subtitleScore > bestSubtitleScore) {
-        bestSubtitleScore = candidate.subtitleScore;
-        nextSubtitleOwner = frame;
-      }
+    const { watch, subtitles, expired } = selectFrameOwners(watchFrames, audibleScore, score, nowMs);
+    const changed = watch !== watchOwner || subtitles !== subtitleOwner;
+    for (const id of expired) watchFrames.delete(id);
+    const notify = new Set();
+    if (watch !== watchOwner) {
+      notify.add(watchOwner);
+      notify.add(watch);
     }
-    if (owner !== watchOwner && watchOwner !== window) {
-      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
+    if (subtitles !== subtitleOwner) {
+      notify.add(subtitleOwner);
+      notify.add(subtitles);
     }
-    watchOwner = owner;
-    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
-    if (nextSubtitleOwner !== subtitleOwner && subtitleOwner !== window) {
-      subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: false }, '*');
+    watchOwner = watch;
+    subtitleOwner = subtitles;
+    if (candidateFrame === watch || candidateFrame === subtitles) notify.add(candidateFrame);
+    for (const frame of notify) {
+      if (frame) send({ type: 'cs:frame-owners', frame, watch: frame === watch, subtitles: frame === subtitles });
     }
-    subtitleOwner = nextSubtitleOwner;
-    if (subtitleOwner !== window) subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: true }, '*');
+    return changed;
   }
-
-  window.addEventListener('message', ({ source, data }) => {
-    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
-        Number.isFinite(data.score) && data.score >= 0) {
-      const subtitleScore = Number.isFinite(data.subtitleScore) ? data.subtitleScore : 0;
-      if (data.score || subtitleScore) watchFrames.set(source, { score: data.score, subtitleScore, seen: performance.now() });
-      else watchFrames.delete(source);
-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
-      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
-      watchTick();
-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-owner') {
-      subtitleGrantedAt = data.selected === true ? performance.now() : -Infinity;
-      syncSubtitles();
-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-key') {
-      if (!editableFocus()) handleSubtitleKey(data.key);
-    }
-  });
 
   async function deliverWatch(pending, nowMs) {
     pending.retryAt = nowMs + WATCH_PERIOD_MS;
@@ -119,7 +95,7 @@
   }
 
   function watchTick(nowMs = performance.now()) {
-    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
+    const ownsVideo = isTop ? watchOwner === null : nowMs - watchGrantedAt <= FRAME_LEASE_MS;
     if (!main || !ownsVideo) {
       flushWatch();
       watchSession = null;
@@ -172,7 +148,9 @@
   function stop() {
     flushWatch();
     watchSession = null;
-    if (!pendingWatch.size) clearInterval(reportTimer);
+    clearTimeout(reportTimer);
+    clearTimeout(videoScanTimer);
+    videoObserver.disconnect();
     domObserver && domObserver.disconnect();
     adObserver?.disconnect();
     closeSubtitlePort();
@@ -186,6 +164,21 @@
   }
 
   // ---------------- video discovery ----------------
+  const VIDEO_SCAN_MS = 5000;
+  let lastVideoScan = -Infinity;
+  let videos = [];
+  let videoScanTimer;
+  const videoObserver = new MutationObserver((changes) => {
+    const addedVideo = changes.some(({ addedNodes }) => Array.from(addedNodes).some((node) =>
+      node.nodeType === Node.ELEMENT_NODE && (node.matches('video') || node.querySelector('video'))));
+    if (!addedVideo) return;
+    clearTimeout(videoScanTimer);
+    videoScanTimer = setTimeout(() => {
+      lastVideoScan = -Infinity;
+      reportTick();
+    }, 150);
+  });
+
   function allVideos(root = document, out = []) {
     root.querySelectorAll('video').forEach((v) => out.push(v));
     // Some players keep the video inside open shadow roots.
@@ -220,9 +213,15 @@
   }
 
   function pickMain() {
+    const now = performance.now();
+    if (now - lastVideoScan >= VIDEO_SCAN_MS) {
+      videos = allVideos();
+      lastVideoScan = now;
+    }
     let best = null;
     let bestScore = 0;
-    for (const v of allVideos()) {
+    for (const v of videos) {
+      if (!v.isConnected) continue;
       const s = score(v);
       if (s > bestScore) {
         best = v;
@@ -230,10 +229,17 @@
       }
     }
     if (best !== main) {
+      const hadMain = !!main;
       if (main) detach(main);
       main = best;
       if (main) attach(main);
+      else domObserver?.disconnect();
+      if (main && !hadMain && reportTimer) {
+        clearTimeout(reportTimer);
+        reportTimer = setTimeout(reportTick, 1000);
+      }
     }
+    mainScore = bestScore;
     return bestScore;
   }
 
@@ -418,8 +424,42 @@
 
   // ---------------- commands from the side panel ----------------
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (msg.type === 'frame:candidate' && isTop) {
+      const { frameId, documentId } = msg.frame;
+      const previous = watchFrames.get(frameId);
+      const frame = previous?.frame.documentId === documentId ? previous.frame : msg.frame;
+      const now = performance.now();
+      if (msg.score || msg.subtitleScore) {
+        watchFrames.set(frameId, { frame, score: msg.score, subtitleScore: msg.subtitleScore, seen: now });
+      } else if (previous?.frame === frame) {
+        watchFrames.delete(frameId);
+      }
+      if (updateFrameOwners(mainScore, now, frame)) {
+        watchTick(now);
+        syncSubtitles();
+      }
+      return;
+    }
+    if (msg.type === 'frame:owners' && !isTop) {
+      const ownedSubtitles = ownsSubtitleVideo();
+      const now = performance.now();
+      watchGrantedAt = msg.watch ? now : -Infinity;
+      subtitleGrantedAt = msg.subtitles ? now : -Infinity;
+      watchTick(now);
+      if (ownedSubtitles !== ownsSubtitleVideo()) syncSubtitles();
+      return;
+    }
+    if (msg.type === 'frame:key' && !isTop) {
+      if (!main || !ownsSubtitleVideo() || editableFocus()) return;
+      if (MARK_KEYS.has(msg.key)) void makeMark(MARK_KEYS.get(msg.key), main).catch(() => {});
+      else handleSubtitleKey(msg.key);
+      return;
+    }
     if (msg.type === 'mark:make') {
-      if (!ownsSubtitleVideo() || editableFocus()) return;
+      if (editableFocus()) return;
+      const key = msg.key === 'm' ? 'KeyM' : msg.key === 'right' ? 'ArrowRight' : 'Mark';
+      if (forwardOwnerKey(key) || !ownsSubtitleVideo()) return;
       if (!main) pickMain();
       const selection = !main && isTop ? markSelection() : '';
       if (!main && !selection) return;
@@ -553,7 +593,7 @@
   });
 
   function ownsSubtitleVideo() {
-    return isTop ? subtitleOwner === window : performance.now() - subtitleGrantedAt <= 5000;
+    return isTop ? subtitleOwner === null : performance.now() - subtitleGrantedAt <= FRAME_LEASE_MS;
   }
 
   function editableFocus(event) {
@@ -562,11 +602,20 @@
     return document.designMode === 'on' || editable(document.activeElement) || event?.composedPath().some(editable);
   }
 
-  function routeSubtitleKey(key, repeat = false) {
-    if (isTop && subtitleOwner !== window) {
-      if (!repeat) subtitleOwner.postMessage({ __subtitleTutor: 'subs-key', key }, '*');
-      return true;
+  function forwardOwnerKey(key, repeat) {
+    if (!isTop || !subtitleOwner) return false;
+    const now = performance.now();
+    const candidate = watchFrames.get(subtitleOwner.frameId);
+    if (candidate?.frame !== subtitleOwner || now - candidate.seen > FRAME_LEASE_MS) {
+      updateFrameOwners(mainScore, now);
+      if (!subtitleOwner) return false;
     }
+    if (!repeat) send({ type: 'cs:owner-key', frame: subtitleOwner, key });
+    return true;
+  }
+
+  function routeSubtitleKey(key, repeat = false) {
+    if (forwardOwnerKey(key, repeat)) return true;
     if (!main && !repeat) pickMain();
     if (!main || !ownsSubtitleVideo()) return false;
     if (!repeat) handleSubtitleKey(key);
@@ -661,8 +710,7 @@
       s.choice = undefined;
       send({ type: 'cs:subs-preference', channel, enabled });
     }
-    if (!main) return;
-    if (!ownsSubtitleVideo()) {
+    if (!main || !ownsSubtitleVideo()) {
       s.enabled = false;
       selectSubtitleStream(false);
       renderOverlay();
@@ -695,6 +743,7 @@
   function selectSubtitleStream(wanted) {
     if (!subVideo || subVideo.wantsStream === wanted) return;
     subVideo.wantsStream = wanted;
+    if (!wanted) subVideo.streamStatus = null;
     if (asrPort) portSend({ type: 'cs:asr-select', overlay: wanted });
     else if (wanted) ensureSubtitlePort();
   }
@@ -714,11 +763,15 @@
         setMseForwarding(false);
         subVideo.wantsStream = undefined;
         subVideo.stream = emptyTrack;
+        subVideo.streamStatus = null;
         if ((msg.reason === 'tab-navigation' || msg.reason === 'document-navigation') &&
             subVideo.key === webVideoId(location.href)) syncSubtitles();
-      } else if (msg.type === 'asr:lines' && msg.lines.length) {
-        subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
-        subVideo.streamLang = msg.lang;
+      } else if (msg.type === 'asr:lines') {
+        subVideo.streamStatus = msg.status;
+        if (msg.lines.length) {
+          subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+          subVideo.streamLang = msg.lang;
+        }
       }
       renderOverlay();
     });
@@ -751,8 +804,9 @@
   }
 
   function labelOverlay() {
-    overlay.status.setAttribute('aria-label', overlayStrings?.t('overlay_asr_waiting') || '');
-    overlay.status.title = overlayStrings?.t('overlay_asr_waiting') || '';
+    const status = overlay?.status;
+    const state = status?.dataset.state;
+    if (state && overlayStrings) status.setAttribute('aria-label', overlayStrings.t('overlay_asr_' + state));
   }
 
   function createOverlay() {
@@ -785,6 +839,8 @@
       }
       .word:hover, .word:focus-visible { text-decoration: underline; }
       .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
+      .status[data-state="offline"] { background: #a4a4a4; }
+      .status[data-state="error"] { background: #e56b6b; }
       .mark-dot {
         position: absolute; right: 12px; bottom: var(--st-mark-bottom); width: 9px; height: 9px;
         border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111;
@@ -872,15 +928,24 @@
     const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
     const track = enabled ? overlayTrack() : emptyTrack;
     const cue = track.lines[cueIndex(track, main?.currentTime)];
-    const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
+    let status = '';
+    if (enabled && subVideo.wantsStream && bgAsrOn) {
+      const state = subVideo.streamStatus;
+      if (state === 'offline' || state === 'error') status = state;
+      else if (!track.lines.length) status = 'waiting';
+    }
     const translated = enabled && translation?.text;
-    if (!cue && !waiting && !translated && (!main || !overlay || overlay.markDot.hidden)) {
+    if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
       if (overlay) overlay.host.hidden = true;
     } else {
       if (!overlay) createOverlay();
       const wasHidden = overlay.host.hidden;
       paintCue(cue?.text);
-      overlay.status.hidden = !waiting || !!translated;
+      overlay.status.hidden = !status || (status === 'waiting' && !!translated);
+      if (overlay.status.dataset.state !== status) {
+        overlay.status.dataset.state = status;
+        labelOverlay();
+      }
       if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
       overlay.translated.hidden = !translated;
       overlay.line.classList.toggle('with-translation', !!translated);
@@ -1010,20 +1075,31 @@
     const video = main;
     const { text, ...mark } = videoMark();
     const targetLang = /^ru(?:-|$)/i.test(mark.lang) ? 'ru' : 'en';
+    const context = overlay.text;
+    const queued = await chrome.runtime.sendMessage({
+      type: 'cs:mark', body: { ...mark, kind: 'word', term: word, text: context, lang: mark.lang || targetLang },
+    }).catch(() => null);
+    if (queued?.ok) showMarkDot(video, mark.url);
     const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
-      ...mark, word, context: overlay.text, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en',
+      ...mark, word, context, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en', clientId: queued?.clientId,
     } }).catch(() => null);
-    if (result?.word || result?.meaning) showMarkDot(video, mark.url);
+    if (!queued?.ok && (result?.word || result?.meaning)) showMarkDot(video, mark.url);
   }
 
   // ---------------- hotkeys ----------------
   let pttDown = false;
+  const MARK_KEYS = new Map([['ArrowRight', 'right'], ['KeyM', 'm'], ['Mark', undefined]]);
   const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!e.isTrusted || !e.altKey || e.ctrlKey || e.metaKey) return;
       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
+        if (forwardOwnerKey(e.code, e.repeat)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const owner = ownsSubtitleVideo();
         if (owner && !main && !e.repeat) pickMain();
         const video = owner ? main : null;
@@ -1031,7 +1107,7 @@
         if (!video && !selection) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+        if (!e.repeat) void makeMark(MARK_KEYS.get(e.code), video, selection).catch(() => {});
         return;
       }
       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
@@ -1123,6 +1199,9 @@
     if (document.hidden) sampleAndFlushWatch();
   });
   window.addEventListener('pagehide', () => {
+    clearTimeout(reportTimer);
+    clearTimeout(videoScanTimer);
+    videoObserver.disconnect();
     sampleAndFlushWatch();
     watchSession = null;
     watchGrantedAt = -Infinity;
@@ -1133,17 +1212,19 @@
     hideMarkDot();
     clearOverlayForSeek();
     if (watchAdvertised) {
-      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
+      send({ type: 'cs:frame-candidate', score: 0, subtitleScore: 0 });
       watchAdvertised = false;
     }
   });
   let lastUrl = location.href;
-  reportTimer = setInterval(() => {
+  function reportTick() {
+    clearTimeout(reportTimer);
+    reportTimer = null;
+    if (!alive()) return stop();
     const nowMs = performance.now();
     for (const pending of pendingWatch.values()) {
       if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
     }
-    if (!alive()) return stop();
     if (isTop && location.href !== lastUrl) {
       lastUrl = location.href;
       sentTracks.clear();
@@ -1151,12 +1232,23 @@
       if (panelActive()) send({ type: 'cs:nav', url: location.href });
     }
     const score = pickMain();
-    updateWatchOwner(score, nowMs);
+    updateFrameOwners(score, nowMs);
     watchTick(nowMs);
     syncSubtitles();
     reportSubtitleTime();
     report(score);
     // Safety: never leave the video ducked if the panel disappeared.
     if (!panelActive() && duckedFrom != null) unduck();
-  }, 1000);
+    reportTimer = setTimeout(reportTick, main ? 1000 : VIDEO_SCAN_MS);
+  }
+
+  function startReporting() {
+    lastVideoScan = -Infinity;
+    videoObserver.observe(document, { childList: true, subtree: true });
+    reportTick();
+  }
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) startReporting();
+  });
+  startReporting();
 })();

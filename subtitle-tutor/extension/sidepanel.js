@@ -2003,9 +2003,10 @@ async function setActiveTab(id) {
   if (vid !== ts.videoId) await onVideoChanged(id, vid);
   else await loadChat(vid);
   hello();
-  const { state } = await chrome.runtime.sendMessage({ type: 'bg:asr-state', tabId: id }).catch(() => ({}));
+  const response = await chrome.runtime.sendMessage({ type: 'bg:asr-state', tabId: id }).catch(() => null);
   if (id !== tabId) return;
-  if (state?.videoId === ts.videoId) {
+  const state = response?.state;
+  if (state && state.videoId === ts.videoId) {
     if (state.panel && !asrStarting && !asrRunning) {
       streamAsr = { videoId: state.videoId, tabId: id, fragments: 0, ahead: 0 };
       markAsrRunning(id, state.videoId);
@@ -2029,8 +2030,8 @@ async function ensureInjected(id) {
   const ts = tabState(id);
   if (ts.frames.size || id !== tabId || isPlayerUrl(ts.url)) return;
   try {
-    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'lib/cues.js', 'lib/video-id.js', 'content.js'] });
-    if (/youtube\.com/.test(ts.url)) await chrome.scripting.executeScript({ target: { tabId: id }, files: ['yt_main.js'], world: 'MAIN' });
+    const response = await chrome.runtime.sendMessage({ type: 'bg:inject-content', tabId: id });
+    if (!response?.ok) return;
     hello();
     requestYoutube(id);
   } catch {}

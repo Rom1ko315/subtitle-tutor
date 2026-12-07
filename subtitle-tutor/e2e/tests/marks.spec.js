@@ -1,9 +1,95 @@
 const { expect } = require('@playwright/test');
 const { streamLines } = require('./fake-server');
-const { openVideo, readOverlay, seek, test } = require('./helpers');
+const { launchWithExtension, openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
 
 const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
   r.path === '/marks' && r.method === 'POST' && r.body);
+
+test('panel recovery injects mark dependencies into an already open video tab', async ({ staticServer, fakeServer }) => {
+  const url = staticServer.url + '/video.html';
+  const extension = await launchWithExtension({ skipDeclarativeContentAt: url });
+  try {
+    const tabPage = await extension.context.newPage();
+    await tabPage.goto(url);
+    await tabPage.evaluate(() => window.videoReady);
+    const tabId = await extension.sw.evaluate(async (url) => {
+      const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+      return tab.id;
+    }, url);
+    const scriptIsPresent = () => extension.sw.evaluate(async (id) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: id }, func: () => window.__subtitleTutorCS === true,
+      });
+      return result;
+    }, tabId);
+    expect(await scriptIsPresent()).toBe(false);
+
+    await extension.sw.evaluate((server) => chrome.storage.local.set({ settings: { server } }), fakeServer.url);
+    const panel = await extension.context.newPage();
+    await panel.goto('chrome-extension://' + extension.extId + '/sidepanel.html');
+    const injected = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'bg:inject-content', tabId: id }), tabId);
+    expect(injected).toEqual({ ok: true });
+    expect(await scriptIsPresent()).toBe(true);
+
+    await tabPage.bringToFront();
+    await tabPage.keyboard.press('Alt+m');
+    await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
+      kind: 'video', url, clientId: expect.any(String),
+    });
+  } finally {
+    await extension.close();
+  }
+});
+
+test('Alt+M and Alt+Right pressed outside the iframe mark the elected video', async ({ extension, staticServer, fakeServer }) => {
+  const url = staticServer.url + '/wrapper.html';
+  const frameUrl = staticServer.url + '/video.html';
+  const page = await extension.context.newPage();
+  await page.route(url, (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<button id="outside">Outside player</button><iframe width="680" height="400" src="/video.html"></iframe>',
+  }));
+  await page.goto(url);
+  const video = page.frameLocator('iframe').locator('video');
+  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await waitForIframeOwner(extension, page, frameUrl);
+  await page.locator('#outside').focus();
+
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({ kind: 'video', url: frameUrl, t: 2 });
+  await seek(video, 4);
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect.poll(() => savedMarks(fakeServer).map(({ body }) => body.t)).toEqual([2, 4]);
+  await expect(page).toHaveURL(url);
+});
+
+test('the mark dot confirms queueing while the server is unavailable and retry keeps the client ID', async ({
+  extension, staticServer, fakeServer,
+}) => {
+  fakeServer.setUnavailable('/marks', true);
+  const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
+
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(1);
+  const first = savedMarks(fakeServer)[0].body;
+  expect(first.clientId).toBeTruthy();
+  const queued = () => extension.sw.evaluate(async () => (await chrome.storage.session.get('markQueue')).markQueue);
+  expect(await queued()).toEqual([first]);
+  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
+
+  fakeServer.setUnavailable('/marks', false);
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(3);
+  expect(savedMarks(fakeServer)[1].body).toEqual(first);
+  expect(savedMarks(fakeServer)[2].body).toMatchObject({ t: 2, clientId: expect.any(String) });
+  expect(savedMarks(fakeServer)[2].body.clientId).not.toBe(first.clientId);
+  await expect.poll(queued).toEqual([]);
+});
 
 test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
   const url = staticServer.url + '/video.html';

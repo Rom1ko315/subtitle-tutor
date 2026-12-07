@@ -1,7 +1,7 @@
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { cp, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { chromium, expect, test: base } = require('@playwright/test');
 const { startFakeServer, startLoopbackServer } = require('./fake-server');
 
@@ -12,7 +12,7 @@ const contentTypes = {
   '.webm': 'audio/webm',
 };
 
-async function launchWithExtension() {
+async function launchWithExtension({ skipDeclarativeContentAt } = {}) {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
   let context;
   async function close() {
@@ -23,12 +23,22 @@ async function launchWithExtension() {
     }
   }
   try {
+    let loadedExtension = extensionDir;
+    if (skipDeclarativeContentAt) {
+      loadedExtension = path.join(profile, 'extension');
+      await cp(extensionDir, loadedExtension, { recursive: true });
+      const file = path.join(loadedExtension, 'manifest.json');
+      const manifest = JSON.parse(await readFile(file, 'utf8'));
+      const entry = manifest.content_scripts.find(({ js }) => js.includes('content.js'));
+      entry.exclude_globs = [skipDeclarativeContentAt];
+      await writeFile(file, JSON.stringify(manifest));
+    }
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
       headless: true,
       args: [
-        '--disable-extensions-except=' + extensionDir,
-        '--load-extension=' + extensionDir,
+        '--disable-extensions-except=' + loadedExtension,
+        '--load-extension=' + loadedExtension,
       ],
     });
     const sw = context.serviceWorkers()[0] ||
@@ -38,6 +48,31 @@ async function launchWithExtension() {
     await close();
     throw error;
   }
+}
+
+async function waitForIframeOwner(extension, page, frameUrl) {
+  await extension.sw.evaluate(async ({ url, frameUrl }) => {
+    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+    const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+    const frame = frames.find((entry) => entry.frameId > 0 && entry.url === frameUrl);
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [frame.frameId] },
+      func: () => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          chrome.runtime.onMessage.removeListener(onMessage);
+          reject(new Error('Timed out waiting for iframe ownership'));
+        }, 8000);
+        function onMessage(message) {
+          if (message.type !== 'frame:owners' || !message.subtitles) return;
+          clearTimeout(timer);
+          chrome.runtime.onMessage.removeListener(onMessage);
+          resolve(true);
+        }
+        chrome.runtime.onMessage.addListener(onMessage);
+      }),
+    });
+    if (!result) throw new Error('Iframe ownership was not granted');
+  }, { url: page.url(), frameUrl });
 }
 
 async function startStaticServer() {
@@ -102,10 +137,12 @@ async function readOverlay(cdp) {
   const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
   const cue = part('line') || part('line with-translation');
   const translation = part('translation');
+  const status = part('status');
   return {
     cue: visible(cue) ? text(cue) : '',
     translation: visible(translation) ? text(translation) : '',
     markDot: visible(part('mark-dot')),
+    status: visible(status) ? status.attributes[status.attributes.indexOf('data-state') + 1] : '',
     mode: shadow.shadowRootType,
     hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
   };
@@ -142,4 +179,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test };
+module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test, waitForIframeOwner };

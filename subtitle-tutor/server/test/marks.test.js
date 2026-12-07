@@ -3,21 +3,34 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { before, beforeEach, after, test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createMarkKeyFilter } = require('../../extension/lib/mark-key');
 
-let tmp, app, db, lm, server, url;
+let tmp, app, db, lm, server, url, migratedRow;
 
 before(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-marks-'));
   process.env.ST_DATA_DIR = tmp;
   process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
   process.env.ST_LOG_DIR = path.join(tmp, 'logs');
+  const legacyDb = new DatabaseSync(process.env.ST_LEARNING_DB);
+  legacyDb.exec(`
+    CREATE TABLE marks (
+      id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
+      prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT,
+      title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
+    );
+    INSERT INTO marks (id, kind, text) VALUES (9, 'page', 'Existing mark');
+  `);
+  legacyDb.close();
   ({ app } = require('../server'));
   ({ db } = require('../learning/db'));
+  migratedRow = db.prepare('SELECT id, kind, text, client_id FROM marks WHERE id = 9').get();
   lm = require('../lmstudio');
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -65,7 +78,7 @@ test('validates marks and list filters without storing invalid rows', async () =
   for (const body of [
     {}, { ...video, kind: 'unknown' }, { ...video, t: -1 }, { ...video, t: '2' }, { ...video, t: null },
     { ...video, source: 'unknown' }, { ...video, text: [] }, { ...video, videoId: {} },
-    { kind: 'word' }, { kind: 'page', text: '   ' },
+    { kind: 'word' }, { kind: 'page', text: '   ' }, { ...video, clientId: {} }, { ...video, clientId: '' },
   ]) {
     assert.equal((await request('/marks', body, 400)).error, 'Invalid mark');
   }
@@ -73,6 +86,41 @@ test('validates marks and list filters without storing invalid rows', async () =
     assert.equal((await request('/marks?' + query, undefined, 400)).error, 'Invalid marks filter');
   }
   assert.deepEqual(await request('/marks'), { marks: [] });
+});
+
+test('the actual ephemeral listener rejects foreign Host headers even without Origin', async () => {
+  const { port } = server.address();
+  async function get(host, route) {
+    return new Promise((resolve, reject) => {
+      const req = http.get({ hostname: '127.0.0.1', port, path: route, headers: { Host: host }, timeout: 5000 }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.once('error', reject);
+      req.once('timeout', () => req.destroy(new Error('Timed out waiting for response')));
+    });
+  }
+  for (const route of ['/marks', '/journal/summary', '/learning/export.md']) {
+    assert.equal(await get(`example.test:${port}`, route), 403);
+  }
+  for (const host of [`localhost:${port}`, `127.0.0.1:${port}`]) {
+    assert.equal(await get(host, '/marks'), 200);
+  }
+});
+
+test('migrates existing marks and deduplicates concurrent retries by client ID', async () => {
+  assert.deepEqual({ ...migratedRow }, { id: 9, kind: 'page', text: 'Existing mark', client_id: null });
+  const mark = { ...video, clientId: 'video-one' };
+  const [first, retry] = await Promise.all([request('/marks', mark), request('/marks', mark)]);
+  assert.equal(first.ok, true);
+  assert.deepEqual(retry, first);
+  assert.deepEqual(await request('/marks', { ...mark, text: 'changed on retry' }), first);
+  const distinct = await request('/marks', { ...mark, clientId: 'video-two' });
+  assert.notEqual(distinct.id, first.id);
+  const { marks } = await request('/marks');
+  assert.deepEqual(marks.map(({ id, text }) => ({ id, text })), [
+    { id: distinct.id, text: video.text }, { id: first.id, text: video.text },
+  ]);
 });
 
 test('stores the mark metadata and caps cue text at 500 characters', async () => {
@@ -138,15 +186,27 @@ test('a successful dictionary lookup saves the word and its context in both plac
   assert.equal((await request('/vocab')).items[0].count, 1);
 });
 
-test('a failed dictionary lookup creates no mark', async (t) => {
-  t.mock.method(lm, 'chat', async () => { throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' }); });
-  const response = await fetch(url + '/dictionary', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ word: 'failed' }), signal: AbortSignal.timeout(5000),
+test('saves the word before an unavailable lookup and respects save: false', async (t) => {
+  const seen = [];
+  t.mock.method(lm, 'chat', async () => {
+    seen.push(db.prepare('SELECT term, text FROM marks').all().map((row) => ({ ...row })));
+    throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' });
   });
-  assert.equal(response.ok, false);
-  await response.json();
-  assert.deepEqual(await request('/marks'), { marks: [] });
+  const body = { word: 'failed', context: 'The lookup failed.' };
+  assert.equal((await request('/dictionary', body, 503)).error, 'local_unavailable');
+  assert.equal((await request('/dictionary', { word: 'unsaved', save: false }, 503)).error, 'local_unavailable');
+  assert.deepEqual(seen, [[{ term: body.word, text: body.context }], [{ term: body.word, text: body.context }]]);
+  assert.equal((await request('/marks')).marks.length, 1);
+});
+
+test('dictionary and mark submissions share the word mark client ID', async (t) => {
+  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"shared","meaning":"used in common"}' }));
+  const clientId = 'word-click';
+  const mark = { kind: 'word', term: 'shared', text: 'Shared context', clientId };
+  const { id } = await request('/marks', mark);
+  const result = await request('/dictionary', { word: mark.term, context: mark.text, clientId });
+  assert.equal(result.meaning, 'used in common');
+  assert.deepEqual((await request('/marks')).marks.map((row) => row.id), [id]);
 });
 
 test('a failed mark insert preserves the successful lookup and vocabulary entry', async (t) => {

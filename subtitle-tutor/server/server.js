@@ -6,7 +6,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const settings = require('./settings');
 const { dataDir, settingsFile, tunedFile } = require('./paths');
-const { isAllowedOrigin } = require('./cors');
+const { isAllowedHost, isAllowedOrigin } = require('./cors');
 const whisper = require('./whisper');
 const tts = require('./tts');
 const claude = require('./claude');
@@ -31,6 +31,9 @@ const app = express();
 
 // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
 app.use((req, res, next) => {
+  if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
+    return res.status(403).json({ error: 'Invalid Host header' });
+  }
   const origin = req.headers.origin;
   if (!isAllowedOrigin(origin, settings.get())) {
     log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
@@ -330,20 +333,23 @@ app.post('/translate/lines', wrap(async (req, res) => {
 app.post('/dictionary', wrap(async (req, res) => {
   const b = req.body || {};
   if (!b.word) throw bad('Нет слова');
-  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
-  // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
-  if (b.save !== false && r.result) {
-    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+  const word = String(b.word);
+  const pair = langPair(b);
+  if (b.save !== false) {
     try {
-      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
+      marks.saveMark({ ...b, kind: 'word', term: word, text: b.context, lang: b.lang || pair.targetLang });
     } catch (e) {
       log.warn('dictionary mark: ' + e.message);
     }
   }
+  const r = await router.dictionary({ word: word.slice(0, 60), context: b.context, ...pair, signal: req.modelSignal });
+  if (b.save !== false && r.result) {
+    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+  }
   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
   if (b.save !== false) {
     try {
-      passive.recordLookup(langPair(b).targetLang, { word: String(b.word), lang: detectLang(String(b.word)) });
+      passive.recordLookup(pair.targetLang, { word, lang: detectLang(word) });
     } catch (e) {
       log.warn('passive lookup: ' + e.message);
     }

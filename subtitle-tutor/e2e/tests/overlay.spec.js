@@ -1,6 +1,6 @@
 const { expect } = require('@playwright/test');
 const { streamLines } = require('./fake-server');
-const { openVideo, readOverlay, seek, test } = require('./helpers');
+const { openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
 
 test('Alt+C streams without the panel and selects the cue at the video clock', async ({ extension, staticServer, fakeServer }) => {
   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
@@ -117,19 +117,13 @@ test('an unchanged iframe resumes ASR after its tab changes URL', async ({ exten
   const page = await extension.context.newPage();
   await page.route(url, (route) => route.fulfill({
     contentType: 'text/html',
-    body: '<iframe width="680" height="400" src="/video.html"></iframe>',
+    body: '<button id="outside">Outside player</button><iframe width="680" height="400" src="/video.html"></iframe>',
   }));
   await page.goto(url);
   const video = page.frameLocator('iframe').locator('video');
   await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
-  await video.evaluate(() => new Promise((resolve) => {
-    window.addEventListener('message', function selected(event) {
-      if (event.source !== window.top || event.data?.__subtitleTutor !== 'subs-owner' || !event.data.selected) return;
-      window.removeEventListener('message', selected);
-      resolve();
-    });
-  }));
-  await video.focus();
+  await waitForIframeOwner(extension, page, staticServer.url + '/video.html');
+  await page.locator('#outside').focus();
   await page.keyboard.press('Alt+c');
   const idsFor = (path) => fakeServer.requests.filter((r) => r.path === path && r.body).map((r) => r.body.videoId);
   await expect.poll(() => idsFor('/stream/push').length).toBeGreaterThan(0);
@@ -138,6 +132,18 @@ test('an unchanged iframe resumes ASR after its tab changes URL', async ({ exten
   await page.evaluate(() => history.pushState({}, '', '?next=1'));
   await expect.poll(() => idsFor('/stream/stop')).toContain(first);
   await expect.poll(() => idsFor('/stream/push').some((id) => id !== first)).toBe(true);
+});
+
+test('Alt+C shows an offline indicator without an error message over the video', async ({ extension, staticServer, fakeServer }) => {
+  fakeServer.setUnavailable('/stream/tick', true);
+  const { page } = await openVideo(extension, staticServer.url + '/video.html');
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  await page.keyboard.press('Alt+c');
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ status: 'offline', cue: '', translation: '' });
+  fakeServer.setUnavailable('/stream/tick', false);
+  await seek(page.locator('video'), 2);
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ status: '', cue: streamLines[0].text });
 });
 
 test('opening the panel consumes lines from the existing overlay session', async ({ extension, staticServer, fakeServer }) => {

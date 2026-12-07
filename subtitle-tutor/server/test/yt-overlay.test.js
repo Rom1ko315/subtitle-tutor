@@ -2,9 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { setImmediate: settle } = require('node:timers/promises');
-const { Script } = require('node:vm');
+const { resolve } = require('node:path');
+const { createContext, Script } = require('node:vm');
+const manifest = require('../../extension/manifest.json');
 
-const script = new Script(readFileSync(require.resolve('../../extension/yt_main.js'), 'utf8'));
+const entry = manifest.content_scripts.find(({ js }) => js.includes('yt_main.js'));
+const bundle = entry.js.map((name) => {
+  const filename = resolve(__dirname, '../../extension', name);
+  return new Script(readFileSync(filename, 'utf8'), { filename });
+});
 const videoId = 'a1b2c3d4e5f';
 
 function runPlayer(tracks, fetch) {
@@ -21,10 +27,11 @@ function runPlayer(tracks, fetch) {
     postMessage: (message) => messages.push(message),
     addEventListener: (_, listener) => { onMessage = listener; },
   };
-  script.runInNewContext({
+  const context = createContext({
     window, location, URL, URLSearchParams, XMLHttpRequest: class {}, AbortSignal, clearTimeout, setTimeout,
     document: { getElementById: () => ({ getPlayerResponse: () => response }), addEventListener() {} },
   });
+  for (const script of bundle) script.runInContext(context);
   return {
     location,
     request: (id) => onMessage({ source: window, data: { __subtitleTutor: 'yt-overlay-request', videoId: id, requestId: 'test-request' } }),

@@ -1,4 +1,5 @@
 const http = require('node:http');
+const { isAllowedHost } = require('../../server/cors');
 
 const streamLines = [
   { start: 1, end: 3.5, text: 'The quick brown fox jumps over the lazy dog.', lang: 'en', seq: 1 },
@@ -22,8 +23,13 @@ async function startLoopbackServer(server) {
 async function startFakeServer() {
   const requests = [];
   const streamJobs = new Map();
+  const unavailable = new Set();
   let nextMarkId = 1;
   const server = http.createServer(async (req, res) => {
+    if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
+      res.writeHead(403).end();
+      return;
+    }
     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
     const record = { method: req.method, path, body: null };
     requests.push(record);
@@ -34,6 +40,11 @@ async function startFakeServer() {
       if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
       res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
+      return;
+    }
+
+    if (unavailable.has(path)) {
+      res.writeHead(503).end(JSON.stringify({ error: 'Temporarily unavailable' }));
       return;
     }
 
@@ -76,7 +87,13 @@ async function startFakeServer() {
     }
     res.end(JSON.stringify(response));
   });
-  return { ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id) };
+  return {
+    ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
+    setUnavailable(path, down) {
+      if (down) unavailable.add(path);
+      else unavailable.delete(path);
+    },
+  };
 }
 
 module.exports = { startFakeServer, startLoopbackServer, streamLines };

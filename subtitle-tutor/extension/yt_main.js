@@ -7,6 +7,7 @@
   if (window.__subtitleTutorYT) return;
   window.__subtitleTutorYT = true;
 
+  const { audioLanguage } = globalThis.ST_YtLang;
   let active = false;      // the side panel asked at least once -> follow navigation
   let lastVideo = null;
   let waiting = null;
@@ -139,15 +140,11 @@
   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
   // YouTube may show the captions of the interface language by default.
   function audioLang(pr) {
+    let activeTrack;
     try {
-      const a = player().getAudioTrack && player().getAudioTrack();
-      const m = JSON.stringify(a || {}).match(/"id":"([a-z]{2,3})(?:-[A-Za-z]+)?\.\d+"/);
-      if (m) return m[1];
+      activeTrack = player()?.getAudioTrack?.();
     } catch {}
-    const r = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
-    const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
-    const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
-    return m ? m[1] : null;
+    return audioLanguage(pr, activeTrack);
   }
 
   let metaTimer;
