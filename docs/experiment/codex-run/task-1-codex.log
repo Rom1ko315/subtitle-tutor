@@ -1,0 +1,2094 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d4a-ad2f-7e83-8533-42278910d42a
+--------
+user
+You are implementing Task 1 of the Subtitle Tutor v2 rework, in the git repo at C:\Users\adm\Desktop\subTutorV2 (branch rework-v2, project in subtitle-tutor/).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): wrote C\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-1-brief.md 31 lines
+2. Global constraints: section "Global constraints" and "Owner decisions" of docs\plans\2026-12-06-rework-v2-impl.md (read ONLY those two sections, not other tasks).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## How to work
+- Implement EVERY numbered/bulleted requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once before committing: cd subtitle-tutor\server; node --test test/
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs (use temp dirs in tests).
+- Commit your work on branch rework-v2 with a clear message ending with the line: Co-Authored-By: Codex <noreply@openai.com>. Do not push. Do not commit .venv, node_modules, models, data, logs.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-1-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; commits (short sha + subject).
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), commits, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the task brief and project conventions first, then implement the changes, run the required checks, and write the report.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content -LiteralPath '.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-brief.md'
+Get-Content -LiteralPath 'subtitle-tutor/CLAUDE.md'
+"'$active = $false
+Get-Content -LiteralPath '"'docs/plans/2026-12-06-rework-v2-impl.md' | ForEach-Object { if ("'$_ -match '"'"'^#{1,2} '"') { "'$active = $_ -match '"'"'^## (Global constraints|Owner decisions)('"\\s|"'$)'"' }; if ("'$active) { $_ } }
+git status --short --branch
+rg --files --hidden -g AGENTS.md -g '"'"'!node_modules'"' -g '"'!.git'"'" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 1298ms:
+### Task 1: Project docs, stable extension id, CORS
+
+Spec: rework plan step 0 (docs, `allowedExtensionIds`).
+
+1. `subtitle-tutor/CLAUDE.md` вЂ” add at the top a section В«Р¦РµР»СЊ v2В» (in Russian): personal tool for the
+   comprehensible-input method (roadmap В§1); the 8 anti-boredom rules copied from roadmap В§4 verbatim;
+   rules В«Р Р°СЃРїРѕР·РЅР°РІР°РЅРёРµ С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅРѕ (Whisper)В», В«Р§РёСЃС‚РєР°, РїРµСЂРµРІРѕРґ, СЃР»РѕРІР°СЂСЊ вЂ” С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅР°СЏ
+   Gemma; Claude РґР»СЏ СЂР°СЃРїРѕР·РЅР°РІР°РЅРёСЏ Рё С‡РёСЃС‚РєРё С‚РµРєСЃС‚Р° РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏВ», В«Р Р°Р·Р±РѕСЂ Рё СЂР°Р·РіРѕРІРѕСЂ вЂ” Р»РѕРєР°Р»СЊРЅР°СЏ
+   РјРѕРґРµР»СЊ LM Studio (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ gemma-4-12b-it-qat)В», В«РЎРЅР°С‡Р°Р»Р° РІС‹РєР»СЋС‡Р°С‚СЊ, РїРѕС‚РѕРј СѓРґР°Р»СЏС‚СЊВ»,
+   В«Р”Р°РЅРЅС‹Рµ РЅРµ С‚СЂРѕРіР°С‚СЊВ». Update the В«РљРѕРјР°РЅРґС‹ в†’ РўРµСЃС‚С‹В» lines to the new test commands
+   (`node --test test/`, `npm run test:integration`). Keep the rest.
+2. `subtitle-tutor/HANDOFF.md` вЂ” new top section В«РўРµРєСѓС‰Р°СЏ С†РµР»СЊ (v2)В»: 5вЂ“10 lines: goal, link to
+   `../subtitle-tutor-rework-plan.md`, `../docs/plans/2026-12-06-rework-v2-impl.md`, owner decisions
+   list (copy from this plan). Move the entire old content under a heading В«РСЃС‚РѕСЂРёСЏ (v1, РґРѕ 2026-12)В»
+   unchanged.
+3. Repo-root `AGENTS.md` (for Codex): 10вЂ“15 lines: read `subtitle-tutor/CLAUDE.md` first; branch
+   `rework-v2`; test commands; global constraints summary (point to this plan's Global constraints).
+4. Stable extension id: generate an RSA-2048 key pair with node `crypto`, put the base64 DER
+   (SPKI) public key into `extension/manifest.json` as `"key"`. Compute the id (sha256 of the DER
+   public key, first 32 hex chars, each hex digit 0вЂ“f mapped to aвЂ“p). Do NOT commit the private key
+   (it is not needed; discard it). Put the id into `server/config.json в†’ server.allowedExtensionIds`.
+   Write the id into `CLAUDE.md` (В«ID СЂР°СЃС€РёСЂРµРЅРёСЏ: вЂ¦В»).
+5. Add a tiny unit test `server/test/cors.test.js`: require the CORS check (extract the origin check
+   from `server.js` into a small exported function `isAllowedOrigin(origin, cfg)` in a new file
+   `server/cors.js`, used by `server.js`), assert: no origin в†’ allowed; the configured id в†’ allowed;
+   another `chrome-extension://` id в†’ rejected; `https://evil.com` в†’ rejected.
+   Also add `"test": "node --test test/"` to `server/package.json` (replace the old smoke script).
+
+Acceptance: `node --test test/` passes; `node --check` on changed JS; manifest is valid JSON with
+`key`; computed id printed in the report and equal in config and CLAUDE.md.
+
+# Subtitle Tutor вЂ” Р·Р°РјРµС‚РєРё РґР»СЏ Claude
+
+РђРєС‚СѓР°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ, С‚РµРєСѓС‰РёРµ Р·Р°РґР°С‡Рё Рё СЂРёСЃРєРё СЃРјРѕС‚СЂРё РІ **HANDOFF.md**.
+
+## РЎС‚РµРє
+- Р Р°СЃС€РёСЂРµРЅРёРµ Chrome MV3 (`extension/`): ES-РјРѕРґСѓР»Рё Р±РµР· СЃР±РѕСЂС‰РёРєР°; `content.js` Рё `yt_main.js` вЂ” РєР»Р°СЃСЃРёС‡РµСЃРєРёРµ СЃРєСЂРёРїС‚С‹.
+- РЎРµСЂРІРµСЂ (`server/`): Node в‰Ґ18 (РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ `node:sqlite`), Express, CommonJS; Python-РІРѕСЂРєРµСЂС‹
+  (faster-whisper, edge-tts) РІ `server/.venv`; Claude С‡РµСЂРµР· Claude Code CLI; Р»РѕРєР°Р»СЊРЅР°СЏ LLM С‡РµСЂРµР· LM Studio.
+- РЎРµСЂРІРµСЂ СЃР»СѓС€Р°РµС‚ `127.0.0.1:8765` (`server/config.json`).
+
+## РљРѕРјР°РЅРґС‹
+- РЈСЃС‚Р°РЅРѕРІРєР°: `powershell -ExecutionPolicy Bypass -File install.ps1`
+- РЎРµСЂРІРµСЂ: `start.bat` (РёР»Рё `cd server; node server.js`)
+- РўРµСЃС‚С‹ (СЃРµСЂРІРµСЂ Р·Р°РїСѓС‰РµРЅ, РёР· `server/`): `node test/smoke.js`, `node test/learning.js`, `node test/local.js`
+  вЂ” РґР»СЏ learning РёСЃРїРѕР»СЊР·РѕРІР°С‚СЊ РІСЂРµРјРµРЅРЅСѓСЋ Р‘Р” С‡РµСЂРµР· `ST_LEARNING_DB`.
+- РџСЂРѕРІРµСЂРєР° СЃРёРЅС‚Р°РєСЃРёСЃР°: `node --check` РґР»СЏ РєР»Р°СЃСЃРёС‡РµСЃРєРёС… СЃРєСЂРёРїС‚РѕРІ; ES-РјРѕРґСѓР»Рё СЂР°СЃС€РёСЂРµРЅРёСЏ вЂ” РєРѕРїРёРµР№ РІ `.mjs`.
+- Р Р°СЃС€РёСЂРµРЅРёРµ: `chrome://extensions` в†’ Р·Р°РіСЂСѓР·РёС‚СЊ СЂР°СЃРїР°РєРѕРІР°РЅРЅРѕРµ `extension/`; РїРѕСЃР»Рµ РїСЂР°РІРѕРє вџі (Рё F5 РІРєР»Р°РґРєРё РґР»СЏ content-СЃРєСЂРёРїС‚РѕРІ).
+
+## РЎРѕРіР»Р°С€РµРЅРёСЏ
+- Windows, PowerShell 5.1: Р±РµР· `&&`; `.ps1` СЃ РєРёСЂРёР»Р»РёС†РµР№ вЂ” UTF-8 СЃ BOM; `.bat` вЂ” С‚РѕР»СЊРєРѕ ASCII.
+- Р’СЃРµ СЃС‚СЂРѕРєРё UI вЂ” С‡РµСЂРµР· `extension/i18n.js` (РєР»СЋС‡Рё ru Рё en РІРјРµСЃС‚Рµ).
+- РљРѕРјРјРµРЅС‚Р°СЂРёРё РІ РєРѕРґРµ вЂ” РїРѕ-Р°РЅРіР»РёР№СЃРєРё, РєСЂР°С‚РєРѕ; РѕР±С‰РµРЅРёРµ СЃ РїРѕР»СЊР·РѕРІР°С‚РµР»РµРј вЂ” РїРѕ-СЂСѓСЃСЃРєРё.
+- Р’РёРґРµРѕ РІ `D:\mov` вЂ” С„Р°Р№Р»С‹ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ, С‚РѕР»СЊРєРѕ С‡С‚РµРЅРёРµ.
+- РўРµСЃС‚С‹ РЅРµ РґРѕР»Р¶РЅС‹ С‚СЂРѕРіР°С‚СЊ СЂРµР°Р»СЊРЅС‹Р№ РїСЂРѕС„РёР»СЊ `server/data/learning.db`; РїРѕСЃР»Рµ С‚РµСЃС‚РѕРІ РѕСЃС‚Р°РЅР°РІР»РёРІР°С‚СЊ СЃРµСЂРІРµСЂ.
+## Owner decisions (2026-12-06)
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of
+   channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the
+   side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (СЂР°Р·Р±РѕСЂ) and conversation (СЂР°Р·РіРѕРІРѕСЂ) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
+   (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by
+   default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## Global constraints (apply to every task)
+
+- **Disable, don't delete.** Old features (companion mode, assessment, recheck, quiz, eval, proactive)
+  are switched off by flags in `server/config.json в†’ features`; their code stays until step 12.
+- **Never lose user data.** `learning.db` and `vocab.json` are kept. New tables only via
+  `CREATE TABLE IF NOT EXISTS`; no DROP, no destructive ALTER. Old tables are not deleted.
+- **Anti-boredom rules (roadmap В§4) are product constraints:** zero actions to start; zero mandatory
+  actions during input; no popups, no auto-pauses, no offers, no praise, no streaks, no tests/cards.
+  The tool never pauses the video by itself.
+- **Local only for text work.** Recognition = Whisper only. cleanup / translate / translateLines /
+  segment / dictionary never call Claude. If LM Studio is down: raw Whisper text, translation and
+  dictionary unavailable, one status line says so.
+- **Content scripts never call the server directly** (page-origin CORS). They message
+  `background.js`, which calls `http://127.0.0.1:8765`.
+- **Testable extension logic:** pure logic for content scripts goes into classic-script files under
+  `extension/lib/` that define `globalThis.ST_<Name>` and end with
+  `if (typeof module !== 'undefined') module.exports = ...;` вЂ” loaded before `content.js` in
+  `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
+  exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
+- **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
+  `cd subtitle-tutor/server; node --test test/` (script `npm test`). Tests use a temp dir via env
+  `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
+  or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
+  with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
+  is down.
+- **Conventions** (from `subtitle-tutor/CLAUDE.md`): Windows; `.ps1` with Cyrillic = UTF-8 BOM;
+  `.bat` ASCII only; all UI strings via `extension/i18n.js` (ru and en keys together); code
+  comments short English; Node в‰Ґ18 CommonJS on the server.
+- **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
+- Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
+  `node_modules`, `models`, logs. Never push.
+- Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+
+---
+
+### Task 1: Project docs, stable extension id, CORS
+
+Spec: rework plan step 0 (docs, `allowedExtensionIds`).
+
+1. `subtitle-tutor/CLAUDE.md` вЂ” add at the top a section В«Р¦РµР»СЊ v2В» (in Russian): personal tool for the
+   comprehensible-input method (roadmap В§1); the 8 anti-boredom rules copied from roadmap В§4 verbatim;
+   rules В«Р Р°СЃРїРѕР·РЅР°РІР°РЅРёРµ С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅРѕ (Whisper)В», В«Р§РёСЃС‚РєР°, РїРµСЂРµРІРѕРґ, СЃР»РѕРІР°СЂСЊ вЂ” С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅР°СЏ
+   Gemma; Claude РґР»СЏ СЂР°СЃРїРѕР·РЅР°РІР°РЅРёСЏ Рё С‡РёСЃС‚РєРё С‚РµРєСЃС‚Р° РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏВ», В«Р Р°Р·Р±РѕСЂ Рё СЂР°Р·РіРѕРІРѕСЂ вЂ” Р»РѕРєР°Р»СЊРЅР°СЏ
+   РјРѕРґРµР»СЊ LM Studio (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ gemma-4-12b-it-qat)В», В«РЎРЅР°С‡Р°Р»Р° РІС‹РєР»СЋС‡Р°С‚СЊ, РїРѕС‚РѕРј СѓРґР°Р»СЏС‚СЊВ»,
+   В«Р”Р°РЅРЅС‹Рµ РЅРµ С‚СЂРѕРіР°С‚СЊВ». Update the В«РљРѕРјР°РЅРґС‹ в†’ РўРµСЃС‚С‹В» lines to the new test commands
+   (`node --test test/`, `npm run test:integration`). Keep the rest.
+2. `subtitle-tutor/HANDOFF.md` вЂ” new top section В«РўРµРєСѓС‰Р°СЏ С†РµР»СЊ (v2)В»: 5вЂ“10 lines: goal, link to
+   `../subtitle-tutor-rework-plan.md`, `../docs/plans/2026-12-06-rework-v2-impl.md`, owner decisions
+   list (copy from this plan). Move the entire old content under a heading В«РСЃС‚РѕСЂРёСЏ (v1, РґРѕ 2026-12)В»
+   unchanged.
+3. Repo-root `AGENTS.md` (for Codex): 10вЂ“15 lines: read `subtitle-tutor/CLAUDE.md` first; branch
+   `rework-v2`; test commands; global constraints summary (point to this plan's Global constraints).
+4. Stable extension id: generate an RSA-2048 key pair with node `crypto`, put the base64 DER
+   (SPKI) public key into `extension/manifest.json` as `"key"`. Compute the id (sha256 of the DER
+   public key, first 32 hex chars, each hex digit 0вЂ“f mapped to aвЂ“p). Do NOT commit the private key
+   (it is not needed; discard it). Put the id into `server/config.json в†’ server.allowedExtensionIds`.
+   Write the id into `CLAUDE.md` (В«ID СЂР°СЃС€РёСЂРµРЅРёСЏ: вЂ¦В»).
+5. Add a tiny unit test `server/test/cors.test.js`: require the CORS check (extract the origin check
+   from `server.js` into a small exported function `isAllowedOrigin(origin, cfg)` in a new file
+   `server/cors.js`, used by `server.js`), assert: no origin в†’ allowed; the configured id в†’ allowed;
+   another `chrome-extension://` id в†’ rejected; `https://evil.com` в†’ rejected.
+   Also add `"test": "node --test test/"` to `server/package.json` (replace the old smoke script).
+
+Acceptance: `node --test test/` passes; `node --check` on changed JS; manifest is valid JSON with
+`key`; computed id printed in the report and equal in config and CLAUDE.md.
+
+### Task 2: Test isolation + server smoke tests (/health, /transcribe, /stream)
+
+Spec: rework plan step 0 (В«РјРёРЅРёРјР°Р»СЊРЅС‹Р№ С‚РµСЃС‚ СЃРµСЂРІРµСЂР° Р·Р°РЅРѕРІРѕВ»).
+
+1. Env overrides so tests never touch real data:
+   - `ST_DATA_DIR` вЂ” replaces every `path.join(__dirname, 'data')` / `'..','data'` in server code
+     (claude.js, lmstudio.js, router.js, vocab.js, local/index.js, learning/db.js default) and the
+     location of `settings.json` (settings.js writes overrides there when `ST_DATA_DIR` is set;
+     otherwise unchanged behaviour: `server/settings.json`). Put the resolution in one helper
+     `server/paths.js` (`dataDir()`, `settingsFile()`, `logsDir()`) and use it everywhere.
+   - `ST_PORT` вЂ” overrides `server.port` at listen time.
+   - `ST_LOG_DIR` вЂ” overrides `server/logs`.
+   Default behaviour without env must stay byte-for-byte the same paths.
+2. `server/test/helpers/server.js`: `startServer({env})` spawns `node server.js` with a fresh temp
+   `ST_DATA_DIR`, free `ST_PORT`, `ST_LOG_DIR` in temp, waits for `/health` (timeout 60 s), returns
+   `{url, stop(), dataDir}`; `stop()` kills the process tree and removes the temp dir.
+3. Fixtures in `server/test/fixtures/` (committed, small):
+   - `en-short.wav`: ~6вЂ“10 s English speech, 16 kHz mono, generated ONCE by a script
+     `server/test/fixtures/make-fixtures.js` using the local Piper voice
+     `models/piper/en_US-lessac-medium.onnx` through the existing `.venv` python (piper-tts is
+     installed) with a fixed sentence, e.g. "The quick brown fox jumps over the lazy dog. We are
+     testing the speech recognizer today." Record the exact sentence in the script.
+   - `en-short.mp4`: the same audio as fragmented MP4 AAC (ffmpeg:
+     `-c:a aac -b:a 64k -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof
+     -frag_duration 2000000`), audio only.
+   The script is re-runnable; the fixtures are committed so tests don't need Piper.
+4. `server/test/integration/smoke.test.js` (skips with a message if CUDA/Whisper fails to start):
+   - `GET /health` в†’ 200 and JSON with `ok`.
+   - `POST /transcribe` with `en-short.wav` (check `server.js` for the exact content-type /
+     query params the route expects) в†’ text contains at least 70% of the fixture's words
+     (case/punctuation-insensitive); log the elapsed ms (Whisper speed) to stdout.
+   - `/stream/*`: split `en-short.mp4` into the init segment (ftyp+moov) and media fragments
+     (moof+mdat pairs) with a tiny MP4 box parser in `test/helpers/mp4.js`; push them through
+     `POST /stream/push` exactly the way `extension/sidepanel.js в†’ pushMse` does (same body fields:
+     videoId, sb, mime, start, end, init, data вЂ” read `pushMse` and `server/stream-asr.js`);
+     then call `POST /stream/tick` with `t` advancing from 0 every 1 s until lines arrive
+     (timeout 60 s); assert в‰Ґ1 line, line times within [0, duration+1], text overlaps fixture
+     words в‰Ґ50%; then `POST /stream/stop` в†’ ok.
+   - `npm run test:integration` = `node --test test/integration/`.
+5. Report the measured Whisper time for `/transcribe` and time-to-first stream line.
+
+Acceptance: `npm test` (unit) passes and doesn't start Whisper; `npm run test:integration` passes
+on this machine (RTX A3000, venv present, ffmpeg in PATH); `git status` shows no changes in
+`server/data`, `server/settings.json`.
+
+### Task 3: Quiet mode (step 1)
+
+Spec: rework plan step 1. Everything behind flags in `server/config.json в†’ features`:
+
+```json
+"features": {
+  "companionMode": false,
+  "proactive": false,
+  "assessment": false,
+  "recheck": false,
+  "quiz": false,
+  "evalTracking": false,
+  "dualSubtitles": false
+}
+```
+
+The panel reads them from `GET /settings` (merged config). Requirements:
+- Default panel mode `quiet` (`sidepanel.js DEFAULTS.mode`); if a stored setting says `companion`
+  while `features.companionMode` is false в†’ treat as quiet. The рџ””/рџ”• button `#btnHush` and
+  `#hushChip` are hidden when `companionMode` is false. `/proactive` is never called when
+  `features.proactive` is false (also guard server-side: `/proactive` returns `{skipped:true}`).
+- No first-run assessment banner, no resume-test banner, no recheck / due / fullTest / change
+  banners or рџЋ‰ messages when `assessment`/`recheck` are false (guard in `learning-panel.js
+  renderBanners` and server `GET /learning/profile` returns `recheck: null` when recheck is off).
+  Level: if there is no profile, the server silently creates a self profile with choice `subs`
+  (В«СЃРјРѕС‚СЂСЋ СЃ СЃСѓР±С‚РёС‚СЂР°РјРёВ») on first `GET /learning/profile`; settings get one select В«РњРѕР№ СѓСЂРѕРІРµРЅСЊ:
+  РїСЂРѕСЃС‚РѕРµ / СЃ СЃСѓР±С‚РёС‚СЂР°РјРё / Р±РµР· СЃСѓР±С‚РёС‚СЂРѕРІВ» that posts `/learning/self` (this is the only level UI).
+- `#btnQuiz` hidden and `quiz()` no-op when `quiz` is false.
+- `evalTracking` false в†’ the chat system prompt does not contain the `[LEARNER PROFILE]`/`eval`
+  instruction (`prompts.learnerSection` not appended), `REPLY_SCHEMA.eval` not requested,
+  `passive.recordEval` / `noteUtterance` not called, `levelNote` recheck hints and `REASSESS_RE`
+  forced `open_assessment` disabled.
+- `dualSubtitles` false в†’ translation lines under each transcript line are off by default (the
+  `paneTrans` default becomes off; an explicit user toggle still works). Translate one line on
+  click on the line (existing click handler if any; otherwise add: click on `.ln` text with Alt or a
+  small В«в‡„В» on hover в†’ `/translate/lines` for that one line, shown under it for 5 s).
+- Unit tests (`server/test/quiet.test.js`): prompt built with `evalTracking:false` has no
+  `"eval"`/`LEARNER PROFILE`; `/learning/profile` (call the route handler or start the app module
+  in-process with a temp DB) returns `recheck:null` and auto-creates the `subs` profile;
+  `/proactive` returns skipped.
+
+Acceptance: tests pass; grep shows every old feature still present in code (not deleted).
+
+### Task 4: Local-only text tasks + tutor model (step 2)
+
+Spec: rework plan step 2 + owner decision 4.
+
+1. `router.js run()`: for tasks `cleanup`, `translate` (incl. translateLines), `segment`,
+   `dictionary`, `summarize`, `proactive`, `chat`, `review` the Claude step is never added when
+   `config.claudeEnabled` is false (new top-level config key, default `false`). With
+   `claudeEnabled:false` NO task may reach `claude.ask/oneShot`. `cheap` fallbacks stay
+   (cleanup в†’ raw lines, segment в†’ by script). Errors propagate as `{error:'local_unavailable'}`
+   (HTTP 503) to the panel.
+2. Panel: when an endpoint returns `local_unavailable`, show ONE status line (i18n key
+   `local_down`: В«Р›РѕРєР°Р»СЊРЅР°СЏ РјРѕРґРµР»СЊ РЅРµРґРѕСЃС‚СѓРїРЅР°: РїРµСЂРµРІРѕРґ Рё СЃР»РѕРІР°СЂСЊ РІС‹РєР»СЋС‡РµРЅС‹В») instead of chat
+   errors; no retries storm (the existing 30 s back-off for translations stays).
+3. Settings UI: remove the per-task В«Р›РѕРєР°Р»СЊРЅРѕ / ClaudeВ» selects and `#sAllLocal` from the
+   rendered settings (hide, keep code paths reachable only if `claudeEnabled` is true).
+4. Two local models in `lmstudio.js`: config
+   `lmstudio.modelMatch` (existing, default `gemma-4-e4b`) for text tasks and new
+   `lmstudio.tutorModelMatch` (default `gemma-4-12b`) for `chat` and `review`. `lm.chat(messages,
+   {role:'tutor'|'text', ...})` picks the model by role. Only one of the two is kept loaded: before
+   loading the other, unload the current one (`lms unload <key>`), then `lms load <key>` with the
+   same ttl logic. Requests pass the exact `model` key. Keep `tuned.json` gpu/context tuning for the
+   text model only; the tutor model loads with LM Studio defaults. `GET /status` reports both keys
+   and which is loaded.
+5. `router.chat()` local branch (`gemmaConversation`) uses role `tutor`.
+6. Verify stream lines stay `clean` and are never sent to cleanup (read `stream-asr.js` /
+   `sidepanel.js` cleanup path; add a unit test if the filter is a pure function, otherwise state
+   where it is in the report).
+7. Tests `server/test/local-only.test.js`: stub `lmstudio` as unreachable and spy `claude.ask`,
+   `claude.oneShot`; call `translate`, `translateLines`, `cleanup`, `segment`, `dictionary`, `chat`
+   в†’ zero Claude calls; cleanup returns raw lines; others reject with `local_unavailable`.
+   A second test proves the spy works: with `claudeEnabled:true` the same `translate` call DOES hit
+   the spy (this is the В«РїСЂРѕРІРµСЂРєР° РґРѕР»Р¶РЅР° СѓРјРµС‚СЊ РїСЂРѕРІР°Р»РёС‚СЊСЃСЏВ»).
+   Test for model selection: `pickModel` by role with a fake model list containing both keys.
+
+Acceptance: tests pass; with LM Studio stopped, a manual `curl POST /translate` returns 503
+`local_unavailable` and the server log has no `claude` line (describe in report; the controller
+will run it).
+
+### Task 5: Watch-time journal without the panel (step 3)
+
+Spec: rework plan step 3 + owner decision 1.
+
+Server:
+- New table in `learning/db.js`:
+  `watch_log(day TEXT, kind TEXT, site TEXT, channel_id TEXT, channel TEXT, video_id TEXT,
+  title TEXT, lang TEXT, seconds REAL, PRIMARY KEY(day, kind, site, channel_id, video_id, lang))`
+  (`kind` = `video` | `reading`; for non-English rows `video_id` and `title` are stored as `''` вЂ”
+  only duration and channel). Old `practice` table untouched (and no longer written by new code).
+- `POST /journal/watch {items:[{kind, site, channelId, channel, videoId, title, lang, seconds,
+  day?}]}` вЂ” upsert-add seconds (clamp each item to 0..900); `day` defaults to local date
+  (YYYY-MM-DD, local time). Excluded channels: `config.journal.excludeChannels` (array of channel
+  ids or names, case-insensitive) в†’ stored with `lang='excluded'`. Music category handled by the
+  client (sends `lang:'excluded'`).
+- `GET /journal/summary` в†’ `{totalHours, enHours, weekHours, weekEnHours, enShare, weekEnShare,
+  byChannel:[{channel, lang, hours}] (last 30 days, top 20)}`; `enShare` = en seconds / all
+  non-excluded seconds.
+- Unit tests `server/test/journal.test.js` (temp DB): upsert accumulation, clamp, exclusion by
+  name and by id, non-English rows stored without video/title, summary math incl. week window.
+
+Extension:
+- `yt_main.js`: on every player response (initial + `yt-navigate-finish`) post
+  `window.postMessage({__subtitleTutor:'yt-meta', videoId, audioLang, channelId, channel, title,
+  category})` вЂ” channelId/channel/title/category from `videoDetails` and
+  `microformat.playerMicroformatRenderer`; `audioLang` from the existing `audioLang(pr)`
+  (fall back to `null`). Independent from the transcript fetch.
+- `extension/lib/watch.js` (pure, tested from node): `createWatchAccumulator()` with
+  `tick({nowMs, playing, muted, volume, rate, visible})` в†’ adds real elapsed seconds only when
+  playing && !muted && volume>0 && rate>0; ignores gaps >5 s between ticks (sleep / throttled
+  tabs); `drain()` returns and resets accumulated seconds. Plus `classifyLang(meta, cfg)` в†’
+  `'excluded'` for category `Music` or excluded channel, else normalized 2-letter audio lang, else
+  `'unknown'`.
+- `content.js`: in the frame owning the main video, every 1 s call `tick` (independent of the
+  panel вЂ” it must work with the panel closed); every 30 s and on video change/pagehide send
+  `{type:'cs:watch', item}` to background. On YouTube use the latest `yt-meta` (top frame) for
+  channel/lang; elsewhere `site = location.hostname`, channel = hostname, lang = `<html lang>`
+  2-letter or `'unknown'`.
+- `background.js`: on `cs:watch` check the sender tab is not muted (`tab.mutedInfo.muted`) в†’ if
+  muted drop; batch items and `POST /journal/watch` at most every 60 s (and on
+  `chrome.runtime.onSuspend`); keep unsent items in `chrome.storage.session` so a service-worker
+  restart doesn't lose them.
+- Panel: a single line at the top of В«РњРѕР№ РїСЂРѕРіСЂРµСЃСЃВ» and in the panel footer:
+  В«РђРЅРіР»РёР№СЃРєРёР№: N С‡ РІСЃРµРіРѕ В· M С‡ Р·Р° РЅРµРґРµР»СЋ В· РґРѕР»СЏ K%В» from `/journal/summary` (refresh every 5 min).
+- Node tests `server/test/watch-lib.test.js` for `extension/lib/watch.js` (pause, mute, volume 0,
+  gap >5 s ignored, rate 1.25 counts wall-clock seconds, Music excluded, excluded channel).
+
+Acceptance: unit tests pass; manual check left for the owner (video of known length в†’ minute
+accuracy; 5-min pause в†’ no time; music channel в†’ not counted).
+
+### Task 6: Subtitles over the video, recognition without the panel (step 4)
+
+Spec: rework plan step 4 (variant Р‘) + owner decision 2. Hardest task.
+
+Architecture: **background.js owns stream-ASR sessions per tab**; content.js only forwards MSE
+fragments and renders the overlay; the side panel becomes a consumer.
+
+- `background.js` new module `extension/bg-asr.js` (ES module imported by the service worker вЂ”
+  change manifest background to `"type":"module"` if needed, check that existing code still works):
+  `start(tabId, frameId, videoId)`, `stop(tabId)`; receives `cs:mse` fragments from content, queues
+  them in order to `POST /stream/push` (move the logic from `sidepanel.js pushMse`), runs
+  `/stream/tick` once per second with the video time reported by content (`cs:time {t, paused,
+  rate}` every 1 s while ASR is on), and sends new lines to the tab (`{type:'asr:lines', lines,
+  ahead, status}`) and broadcasts `asr:lines` for the panel. On tab close/navigation в†’ `stop` +
+  `/stream/stop`. Fallback to tab capture is NOT required in this task (panel keeps its own
+  fallback).
+- Hotkey: new command `toggle-subs` (suggested key none вЂ” Chrome allows only 4; document that the
+  owner assigns it in `chrome://extensions/shortcuts`) AND an in-page key handler in content.js:
+  `Alt+C` toggles own subtitles, `Alt+T` shows the Russian translation of the current line for 5 s
+  (via background в†’ `/translate/lines` with neighbours). Do not steal keys when focus is in an
+  input/textarea/contenteditable.
+- Text source priority for the overlay: (1) YouTube captions from the player response when the
+  track is English and NOT auto-generated (`kind !== 'asr'`) вЂ” no Whisper needed; (2) stream ASR
+  when the user toggled subs on; (3) nothing. Recognition is OFF by default. The on/off choice is
+  remembered per channel (`chrome.storage.local subsByChannel[channelKey] = true|false`, channelKey
+  = YouTube channelId or hostname) and auto-applied on the next video of that channel.
+- Overlay rendering in content.js (frame with the main video): a positioned div over the video
+  (handles fullscreen: attach to `document.fullscreenElement` when it contains the video; resize
+  with ResizeObserver), bottom-centred, max 2 lines, readable (white text, dark translucent
+  background, font scales with video height), `pointer-events:none` except words (words are
+  clickable в†’ dictionary lookup later). Current line = line whose [startв€’0.1, end+0.25] contains
+  the video time (same rule as `highlightPane`). Hidden between lines. Works at playbackRate 1.25.
+  Small status dot when ASR is on but no text is ready yet.
+  Put the line-selection logic in `extension/lib/cues.js` (pure, node-tested: current line at t,
+  neighbours, seek backwards/forwards).
+- Side panel: `startStreamAsr` / `streamTick` / `pushMse` call into background (`bg:asr-start`,
+  `bg:asr-stop`) and listen to `asr:lines` instead of talking to `/stream/*` themselves, so there is
+  ONE session per tab whether the panel is open or not. Panel-open behaviour must stay working
+  (transcript pane fills from `asr:lines`).
+- content.js must stop requiring `panelActive()` for: MSE forwarding (when bg ASR is on), time
+  reports while ASR is on, watch accounting, overlay.
+- i18n keys for all new strings.
+- Tests: `server/test/cues-lib.test.js` for `lib/cues.js`. Background queue logic (ordering,
+  init segment once, re-push after `status:'none'`) in `extension/lib/asr-queue.js` (pure, tested).
+
+Acceptance: unit tests pass; `node --check` / module syntax check on all changed extension files
+(copy ES modules to `.mjs` and `node --check`); manifest valid. Real-browser check (sync on a
+screen recording, seek, 1.25Г—) is done by the controller/owner.
+
+### Task 7: Marks (step 5)
+
+Spec: rework plan step 5 + owner decision 3.
+
+- Manifest: command `seek-forward` (Alt+Right) replaced by `mark` with suggested key `Alt+Right`,
+  description В«РњРµС‚РєР° / MarkВ». Background: `mark` в†’ `chrome.tabs.sendMessage(activeTab,
+  {type:'mark:make'})` to all frames; the frame that owns the main video (or the top frame for
+  page text) answers. If the panel is open it must not swallow the command (panel `onHotkey`:
+  `mark` is forwarded the same way, not handled as seek).
+- content.js builds the mark: `{kind:'video', t, text, prev, next, source ('youtube'|'asr'|'track'
+  |'dom'|'none'), videoId, channelId, channel, title, url, lang}` using the overlay's current
+  lines (`lib/cues.js` neighbours; if between lines в†’ the last finished line and the next one).
+  If ASR text lags (tab-capture source), use t в€’ `config` lag (store `source` so the review knows).
+  If no text at all в†’ mark still saved with empty text (`source:'none'`).
+- Confirmation: a dot in the video corner for 1 s (no sound, no pause). Video is never paused.
+- Server: table `marks(id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
+  prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT, title TEXT,
+  url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER)`;
+  `POST /marks` (validate, cap text 500 chars), `GET /marks?unreviewed=1&limit=`.
+- Dictionary click (panel `lookup` and overlay word click) also creates a mark
+  `{kind:'word', term:word, text:context-line, ...}` вЂ” server-side in `/dictionary` when
+  `save!==false` (keep the vocab.json write as is).
+- Tests: `server/test/marks.test.js` (route validation, storage, unreviewed filter, dictionary в†’
+  mark with a stubbed dictionary provider); `lib/cues.js` neighbour selection for marks between
+  lines.
+
+Acceptance: tests pass; manifest has exactly 4 suggested keys (Alt+S, Alt+Left, Alt+Right=mark,
+Alt+R).
+
+### Task 8: Pool of noticed items (step 7)
+
+Spec: rework plan step 7.
+
+- Table `pool(id INTEGER PRIMARY KEY, term TEXT, term_norm TEXT UNIQUE, context TEXT, source TEXT,
+  origin TEXT ('mark'|'dict'|'review'|'vocab'), video_id TEXT, url TEXT, added_at TEXT,
+  last_mark_at TEXT, seen INTEGER DEFAULT 0, retired_at TEXT)`; table `pool_seen(term_norm,
+  line_hash, day, PRIMARY KEY(term_norm, line_hash))` to count each encounter once.
+- One-time migration of `data/vocab.json` в†’ pool (origin `vocab`), idempotent (a `meta` key/value
+  table records `vocab_migrated=1`); vocab.json is NOT modified or deleted.
+- New marks with a `term` (word marks, review results) add/refresh the pool item
+  (`last_mark_at`=now, `seen`=0, `retired_at`=null).
+- `GET /pool?active=1` в†’ `[{id, term}]` for highlighting (cache in background, refresh every
+  5 min). `POST /pool/seen {terms:[term_norm], line}` в†’ increments `seen` once per (term, line
+  hash); when `seen >= config.pool.retireAfter` (default 8) в†’ `retired_at`=now.
+- Highlight: `extension/lib/pool-match.js` (pure, tested): given a line and active terms
+  (single words and multi-word phrases, case-insensitive, word boundaries, simple English
+  inflection: -s/-es/-ed/-ing/-'s) returns match ranges. Overlay and panel transcript underline
+  matches (dotted underline, no colour flash). Old В«new for youВ» underline by CEFR level is
+  disabled when `features.levelUnderline` (new flag, default false) is false.
+- Panel: В«РџСѓР»В» list (collapsed by default, in В«РњРѕР№ РїСЂРѕРіСЂРµСЃСЃВ» or settings area): term, context,
+  date; nothing intrusive.
+- Tests `server/test/pool.test.js` (migration idempotent, vocab.json untouched вЂ” compare bytes,
+  seen dedupe, retirement threshold, re-mark resets) and `server/test/pool-match.test.js`.
+
+### Task 9: Review (СЂР°Р·Р±РѕСЂ) + recommendations (step 6 + step 9 recommendations)
+
+Spec: rework plan step 6, roadmap В§9.
+
+- Tutor instruction file `server/tutor/review.md` (Russian answer language; English examples):
+  input = marks since the last review with surrounding lines; pick at most 3 places; for each:
+  the word/phrase, meaning in this context, one example; no grammar rules unless asked; no praise,
+  no encouragement, no evaluation; doubtful ASR lines are flagged; everything else в†’ pool terms.
+  The controller (Claude) may later replace the file contents; code must load it at each review.
+  Optional private file `server/tutor/private/retention.md` appended to the system prompt if it
+  exists (git-tracked, but never printed in UI or logs).
+- `POST /review/run` в†’ collect unreviewed marks (limit 60, newest first, grouped by video);
+  if none в†’ `{empty:true}`. Call LM Studio role `tutor` with a JSON response schema
+  (LM Studio `response_format: {type:'json_schema', ...}`):
+  `{items:[{mark_id, term, meaning, example}] (maxItems 3), pool:[{mark_id, term}],
+  recommendations:[{type: 'video'|'reading'|'conversation'|'repeat'|'rest', text}] (exactly 2)}`.
+  Server enforces: `items.length<=3` (truncate), every mark gets a term in items or pool (fallback:
+  the mark's own `term` or the longest non-stopword of its text), recommendations exactly 2 +
+  the client always adds В«СЃРІРѕС‘В».
+  Recommendation context computed by the server and passed in the prompt: last 7 days hours by
+  kind, days since last reading / conversation / repeat, pool size, top channels; and
+  `conversationAllowed` = false if a conversation recommendation was given in either of the last
+  2 reviews (server also strips a disallowed conversation rec and asks for none вЂ” replace with
+  `repeat` or `reading`).
+- Tables: `reviews(id, created_at, mark_ids TEXT json, result TEXT json, model TEXT, ms INTEGER)`;
+  marks get `reviewed_at`, `review_id`; items/pool terms go to the pool (Task 8 API).
+- Panel: button В«Р Р°Р·Р±РѕСЂВ» (no reminders, no badges): shows the в‰¤3 items, then the 2
+  recommendations + В«СЃРІРѕС‘В» as plain text lines; В«РЅРµС‚ РЅРѕРІС‹С… РјРµС‚РѕРєВ» when empty; errors в†’
+  one line. `/review/last` returns the last review for re-display.
+- Tests `server/test/review.test.js` with a stubbed LM (in-process): в‰¤3 items even when the model
+  returns 5; marks marked reviewed; pool filled for all marks; conversation stripped when
+  disallowed; empty case. Integration test `test/integration/review.test.js` (skips if LM Studio
+  down): 5 runs on the same fixed set of 8 marks в†’ every result has в‰¤3 items and 2 recs (this is
+  the spec's В«5 РѕРґРёРЅР°РєРѕРІС‹С… РЅР°Р±РѕСЂРѕРІВ» check); log timings.
+
+### Task 10: Reading (step 8)
+
+Spec: rework plan step 8.
+
+- content.js, top frame only, pages without a main video: reading time accrues when the tab is
+  visible and focused and there was scroll/mouse/key activity in the last 60 s; language =
+  `<html lang>` 2-letter, else a heuristic in `extension/lib/lang-detect.js` (pure, tested: share
+  of Latin letters + English stopword ratio on `document.body.innerText` sample в‰¤ 5000 chars).
+  Sent as `kind:'reading'`, site/channel = hostname, title = document.title (only for English),
+  via the same `cs:watch` path. Excluded sites: `config.journal.excludeSites` (hostname suffixes,
+  default `["docs.", "developer.", "learn.microsoft.com", "github.com", "stackoverflow.com"]`,
+  the owner edits it) в†’ not counted.
+- Mark on a page: Alt+Right with a non-empty selection в†’ `{kind:'reading', term: selection
+  (в‰¤80 chars), text: the sentence around the selection (в‰¤400 chars), url, title, lang}`. Without a
+  selection on a non-video page в†’ nothing (no error UI). Sentence extraction in
+  `lib/lang-detect.js` or `lib/sentence.js` (pure, tested).
+- Tests for lang-detect / sentence; journal accepts `kind:'reading'`.
+
+### Task 11: Journal В«РњРѕР№ РїСЂРѕРіСЂРµСЃСЃВ», channel fit log (step 9)
+
+Spec: rework plan step 9.
+
+- В«РњРѕР№ РїСЂРѕРіСЂРµСЃСЃВ» (learning-panel.js `openProgress`) rebuilt: tiles = English hours total, this week,
+  English share (week/all), number of channels/topics with English time, mark density
+  (marks per 10 min of English video, last 30 days; reading marks per 1000 words is NOT required),
+  pool size active/retired. The CEFR chart and assessment history are hidden (behind
+  `features.assessment`). Markdown export `/learning/export.md` gains these sections.
+- Video fit (`/learning/fit` verdict easy/good/challenging/hard): the panel already computes it;
+  save it to new table `channel_fit(day, channel_id, channel, video_id, verdict, PRIMARY
+  KEY(video_id))` and show a per-channel line in the journal (В«РљР°РЅР°Р»: РїРѕРґС…РѕРґРёС‚ Г—3, СЃР»РѕР¶РЅРѕРІР°С‚Рѕ Г—1В»).
+- Tests for the new aggregation queries.
+
+### Task 12: Conversation + repeats (step 11)
+
+Spec: rework plan step 11.
+
+- Conversation prompt (role `tutor`): replies in English, 1вЂ“2 corrections per learner turn as a
+  natural recast (no lectures), uses up to 2 active pool terms naturally, no evaluation, no `eval`,
+  no praise. Put it in `server/tutor/conversation.md`, loaded per request.
+- Repeat (type C): `GET /repeat/candidates` в†’ videos with marks older than 7 days (videoId, title,
+  t of first mark, marks count). Panel lists them (on request only). Opening one в†’ YouTube URL with
+  `&t=` 30 s before the first mark; the session's new marks on that video are counted; journal
+  shows В«РїРѕРІС‚РѕСЂ: Р±С‹Р»Рѕ N РјРµС‚РѕРє в†’ СЃС‚Р°Р»Рѕ MВ» (store in table `repeats(video_id, first_marks,
+  repeat_marks, day)`). Subtitles are not auto-enabled for a repeat.
+- Monthly control scene: the recommendation context includes `controlSceneDue` (no `repeat` of
+  kind control in 30 days) so the review may suggest it; no reminders elsewhere.
+- Tests for candidates query, repeat delta, prompt contains no eval.
+
+### Not in this plan (owner / later)
+
+- Step 10 (dubbing service check) вЂ” manual check by the owner with a subscription.
+- Step 12 (deleting disabled code) вЂ” two weeks after step 11.
+- Usage gates (В«РЅРµРґРµР»СЏ РїРѕР»СЊР·РѕРІР°РЅРёСЏВ», В«10 СЂРѕР»РёРєРѕРІВ») вЂ” the owner.
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+## rework-v2
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content -Encoding UTF8 '.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-brief.md'
+Get-Content -Encoding UTF8 'subtitle-tutor/CLAUDE.md'
+Get-Content -Encoding UTF8 'docs/plans/2026-12-06-rework-v2-impl.md' | Select-Object -First 62
+"'$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+rg -n '"'"'^#{1,3} |allowedExtensionIds|isAllowedOrigin|Access-Control|'"\\bOrigin\\b' subtitle-tutor-rework-plan.md subtitle-tutor/server/server.js subtitle-tutor/server/config.json
+rg --files subtitle-tutor/server/test
+node --version
+git status --porcelain --untracked-files=normal
+git check-ignore .superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 716ms:
+### Task 1: Project docs, stable extension id, CORS
+
+Spec: rework plan step 0 (docs, `allowedExtensionIds`).
+
+1. `subtitle-tutor/CLAUDE.md` — add at the top a section «Цель v2» (in Russian): personal tool for the
+   comprehensible-input method (roadmap §1); the 8 anti-boredom rules copied from roadmap §4 verbatim;
+   rules «Распознавание только локально (Whisper)», «Чистка, перевод, словарь — только локальная
+   Gemma; Claude для распознавания и чистки текста не используется», «Разбор и разговор — локальная
+   модель LM Studio (по умолчанию gemma-4-12b-it-qat)», «Сначала выключать, потом удалять»,
+   «Данные не трогать». Update the «Команды → Тесты» lines to the new test commands
+   (`node --test test/`, `npm run test:integration`). Keep the rest.
+2. `subtitle-tutor/HANDOFF.md` — new top section «Текущая цель (v2)»: 5–10 lines: goal, link to
+   `../subtitle-tutor-rework-plan.md`, `../docs/plans/2026-12-06-rework-v2-impl.md`, owner decisions
+   list (copy from this plan). Move the entire old content under a heading «История (v1, до 2026-12)»
+   unchanged.
+3. Repo-root `AGENTS.md` (for Codex): 10–15 lines: read `subtitle-tutor/CLAUDE.md` first; branch
+   `rework-v2`; test commands; global constraints summary (point to this plan's Global constraints).
+4. Stable extension id: generate an RSA-2048 key pair with node `crypto`, put the base64 DER
+   (SPKI) public key into `extension/manifest.json` as `"key"`. Compute the id (sha256 of the DER
+   public key, first 32 hex chars, each hex digit 0–f mapped to a–p). Do NOT commit the private key
+   (it is not needed; discard it). Put the id into `server/config.json → server.allowedExtensionIds`.
+   Write the id into `CLAUDE.md` («ID расширения: …»).
+5. Add a tiny unit test `server/test/cors.test.js`: require the CORS check (extract the origin check
+   from `server.js` into a small exported function `isAllowedOrigin(origin, cfg)` in a new file
+   `server/cors.js`, used by `server.js`), assert: no origin → allowed; the configured id → allowed;
+   another `chrome-extension://` id → rejected; `https://evil.com` → rejected.
+   Also add `"test": "node --test test/"` to `server/package.json` (replace the old smoke script).
+
+Acceptance: `node --test test/` passes; `node --check` on changed JS; manifest is valid JSON with
+`key`; computed id printed in the report and equal in config and CLAUDE.md.
+
+# Subtitle Tutor — заметки для Claude
+
+Актуальное состояние, текущие задачи и риски смотри в **HANDOFF.md**.
+
+## Стек
+- Расширение Chrome MV3 (`extension/`): ES-модули без сборщика; `content.js` и `yt_main.js` — классические скрипты.
+- Сервер (`server/`): Node ≥18 (используется `node:sqlite`), Express, CommonJS; Python-воркеры
+  (faster-whisper, edge-tts) в `server/.venv`; Claude через Claude Code CLI; локальная LLM через LM Studio.
+- Сервер слушает `127.0.0.1:8765` (`server/config.json`).
+
+## Команды
+- Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+- Сервер: `start.bat` (или `cd server; node server.js`)
+- Тесты (сервер запущен, из `server/`): `node test/smoke.js`, `node test/learning.js`, `node test/local.js`
+  — для learning использовать временную БД через `ST_LEARNING_DB`.
+- Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+- Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+
+## Соглашения
+- Windows, PowerShell 5.1: без `&&`; `.ps1` с кириллицей — UTF-8 с BOM; `.bat` — только ASCII.
+- Все строки UI — через `extension/i18n.js` (ключи ru и en вместе).
+- Комментарии в коде — по-английски, кратко; общение с пользователем — по-русски.
+- Видео в `D:\mov` — файлы пользователя, только чтение.
+- Тесты не должны трогать реальный профиль `server/data/learning.db`; после тестов останавливать сервер.
+# Subtitle Tutor v2 — implementation plan (executor: Codex)
+
+Spec (binding): `subtitle-tutor-rework-plan.md` (steps 0–12) and `subtitle-tutor-roadmap V2 .md`
+(strategy, anti-boredom rules §4). Repo root: `C:\Users\adm\Desktop\subTutorV2`, project in
+`subtitle-tutor/`, branch `rework-v2`.
+
+## Owner decisions (2026-12-06)
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of
+   channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the
+   side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
+   (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by
+   default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## Global constraints (apply to every task)
+
+- **Disable, don't delete.** Old features (companion mode, assessment, recheck, quiz, eval, proactive)
+  are switched off by flags in `server/config.json → features`; their code stays until step 12.
+- **Never lose user data.** `learning.db` and `vocab.json` are kept. New tables only via
+  `CREATE TABLE IF NOT EXISTS`; no DROP, no destructive ALTER. Old tables are not deleted.
+- **Anti-boredom rules (roadmap §4) are product constraints:** zero actions to start; zero mandatory
+  actions during input; no popups, no auto-pauses, no offers, no praise, no streaks, no tests/cards.
+  The tool never pauses the video by itself.
+- **Local only for text work.** Recognition = Whisper only. cleanup / translate / translateLines /
+  segment / dictionary never call Claude. If LM Studio is down: raw Whisper text, translation and
+  dictionary unavailable, one status line says so.
+- **Content scripts never call the server directly** (page-origin CORS). They message
+  `background.js`, which calls `http://127.0.0.1:8765`.
+- **Testable extension logic:** pure logic for content scripts goes into classic-script files under
+  `extension/lib/` that define `globalThis.ST_<Name>` and end with
+  `if (typeof module !== 'undefined') module.exports = ...;` — loaded before `content.js` in
+  `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
+  exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
+- **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
+  `cd subtitle-tutor/server; node --test test/` (script `npm test`). Tests use a temp dir via env
+  `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
+  or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
+  with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
+  is down.
+- **Conventions** (from `subtitle-tutor/CLAUDE.md`): Windows; `.ps1` with Cyrillic = UTF-8 BOM;
+  `.bat` ASCII only; all UI strings via `extension/i18n.js` (ru and en keys together); code
+  comments short English; Node ≥18 CommonJS on the server.
+- **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
+- Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
+  `node_modules`, `models`, logs. Never push.
+- Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+
+---
+
+### Task 1: Project docs, stable extension id, CORS
+
+Spec: rework plan step 0 (docs, `allowedExtensionIds`).
+
+1. `subtitle-tutor/CLAUDE.md` — add at the top a section «Цель v2» (in Russian): personal tool for the
+   comprehensible-input method (roadmap §1); the 8 anti-boredom rules copied from roadmap §4 verbatim;
+   rules «Распознавание только локально (Whisper)», «Чистка, перевод, словарь — только локальная
+   Gemma; Claude для распознавания и чистки текста не используется», «Разбор и разговор — локальная
+   модель LM Studio (по умолчанию gemma-4-12b-it-qat)», «Сначала выключать, потом удалять»,
+subtitle-tutor/server/config.json:5:    "allowedExtensionIds": []
+subtitle-tutor/server/server.js:32:// ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+subtitle-tutor/server/server.js:36:    const ids = settings.get().server.allowedExtensionIds || [];
+subtitle-tutor/server/server.js:42:    res.setHeader('Access-Control-Allow-Origin', origin);
+subtitle-tutor/server/server.js:43:    res.setHeader('Vary', 'Origin');
+subtitle-tutor/server/server.js:44:    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+subtitle-tutor/server/server.js:45:    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+subtitle-tutor/server/server.js:46:    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+subtitle-tutor-rework-plan.md:1:# Subtitle Tutor — план доработки старой версии под дорожную карту v2
+subtitle-tutor-rework-plan.md:14:## 1. Что в старой версии есть
+subtitle-tutor-rework-plan.md:18:### Распознавание
+subtitle-tutor-rework-plan.md:27:### Опись модулей
+subtitle-tutor-rework-plan.md:51:### Чего в бэкапе нет
+subtitle-tutor-rework-plan.md:56:### Ограничения, которые всплывут
+subtitle-tutor-rework-plan.md:61:- **CORS открыт для любого расширения** (`allowedExtensionIds: []`).
+subtitle-tutor-rework-plan.md:65:## 2. Принцип доработки
+subtitle-tutor-rework-plan.md:74:## 3. Шаги
+subtitle-tutor-rework-plan.md:76:### Шаг 0. Подготовка
+subtitle-tutor-rework-plan.md:82:- Прописать ID расширения в `allowedExtensionIds`.
+subtitle-tutor-rework-plan.md:88:### Шаг 1. Тихий режим
+subtitle-tutor-rework-plan.md:104:### Шаг 2. Распознавание и чистка только локально
+subtitle-tutor-rework-plan.md:113:### Шаг 3. Учёт времени без панели
+subtitle-tutor-rework-plan.md:132:### Шаг 4. Субтитры поверх видео
+subtitle-tutor-rework-plan.md:151:### Шаг 5. Метки
+subtitle-tutor-rework-plan.md:163:### Шаг 6. Разбор
+subtitle-tutor-rework-plan.md:175:### Шаг 7. Пул замеченного
+subtitle-tutor-rework-plan.md:184:### Шаг 8. Чтение
+subtitle-tutor-rework-plan.md:192:### Шаг 9. Журнал, метрики, рекомендации, закрытый файл
+subtitle-tutor-rework-plan.md:201:### Шаг 10. Дубляж
+subtitle-tutor-rework-plan.md:213:### Шаг 11. Разговор и повторы
+subtitle-tutor-rework-plan.md:225:### Шаг 12. Чистка
+subtitle-tutor-rework-plan.md:235:## 4. Порядок и параллельность
+subtitle-tutor-rework-plan.md:255:## 5. Решения владельца перед стартом
+subtitle-tutor-rework-plan.md:263:## 6. Риски
+rg: subtitle-tutor/server/test: IO error for operation on subtitle-tutor/server/test: Не удается найти указанный файл. (os error 2)
+v24.20.0
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+rg --files -g '"'*roadmap*' -g '*smoke*' -g '*AGENTS.md' -g '"'!node_modules'"'
+Get-Content 'subtitle-tutor/server/server.js' -TotalCount 63
+Get-Content 'subtitle-tutor/server/settings.js'
+Get-Content 'subtitle-tutor/server/package.json'
+Get-Content 'subtitle-tutor/extension/manifest.json' -TotalCount 18
+git ls-files subtitle-tutor/server/test
+git ls-files .superpowers
+git rev-parse --git-dir
+Get-Content -Encoding UTF8 'subtitle-tutor/HANDOFF.md' -TotalCount 8" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 319ms:
+subtitle-tutor-roadmap V2 .md
+'use strict';
+// Subtitle Tutor local server: http://127.0.0.1:8765
+const express = require('express');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const settings = require('./settings');
+const whisper = require('./whisper');
+const tts = require('./tts');
+const claude = require('./claude');
+const lm = require('./lmstudio');
+const router = require('./router');
+const resources = require('./resources');
+const vocab = require('./vocab');
+const local = require('./local');
+const media = require('./local/media');
+const learning = require('./learning/routes');
+const adapt = require('./learning/adapt');
+const passive = require('./learning/passive');
+const streamAsr = require('./stream-asr');
+const { detectLang } = require('./lang');
+const log = require('./log').logger('server');
+
+try {
+  os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+} catch {}
+
+const VERSION = require('./package.json').version;
+const startedAt = Date.now();
+const app = express();
+
+// ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    const ids = settings.get().server.allowedExtensionIds || [];
+    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+    if (!m || (ids.length && !ids.includes(m[1]))) {
+      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+      return res.status(403).json({ error: 'Р”РѕСЃС‚СѓРї СЂР°Р·СЂРµС€С‘РЅ С‚РѕР»СЊРєРѕ СЂР°СЃС€РёСЂРµРЅРёСЋ Subtitle Tutor' });
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+  }
+  next();
+});
+
+app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+app.use(express.json({ limit: '5mb' }));
+app.use('/local', local.router);
+app.use('/assess', learning.assess);
+app.use('/learning', learning.learning);
+
+const wrap = (fn) => (req, res) =>
+  Promise.resolve(fn(req, res)).catch((e) => {
+    log.error(`${req.method} ${req.path}: ${e.message}`);
+    res.status(e.status || 500).json({ error: e.message, errors: e.errors });
+  });
+
+'use strict';
+// Configuration: config.json (defaults, edited by hand) + settings.json (changed from the side panel)
+// + tuned.json (written by autotune.py).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+
+const DIR = __dirname;
+const CONFIG_FILE = path.join(DIR, 'config.json');
+const OVERRIDES_FILE = path.join(DIR, 'settings.json');
+const TUNED_FILE = path.join(DIR, 'tuned.json');
+
+const TASKS = ['translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary', 'chat'];
+const PROFILES = ['balance', 'quality', 'economy'];
+// Keys the side panel may change at runtime.
+const PANEL_KEYS = ['profile', 'routing', 'allLocal', 'tts', 'lmstudio', 'claude'];
+
+const events = new EventEmitter();
+
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^п»ї/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+function deepMerge(base, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch === undefined ? base : patch;
+  const out = { ...(base && typeof base === 'object' && !Array.isArray(base) ? base : {}) };
+  for (const [k, v] of Object.entries(patch)) out[k] = deepMerge(out[k], v);
+  return out;
+}
+
+let config = readJson(CONFIG_FILE, null);
+if (!config) throw new Error(`РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ ${CONFIG_FILE}`);
+let overrides = readJson(OVERRIDES_FILE, {});
+let current = deepMerge(config, overrides);
+
+function get() {
+  return current;
+}
+
+function update(patch) {
+  const clean = {};
+  for (const k of PANEL_KEYS) if (patch[k] !== undefined) clean[k] = patch[k];
+  if (clean.profile && !PROFILES.includes(clean.profile)) delete clean.profile;
+  if (clean.routing) {
+    for (const k of Object.keys(clean.routing)) {
+      if (!TASKS.includes(k) || !['local', 'claude'].includes(clean.routing[k])) delete clean.routing[k];
+    }
+  }
+  const prev = current;
+  overrides = deepMerge(overrides, clean);
+  fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(overrides, null, 2));
+  current = deepMerge(config, overrides);
+  events.emit('change', current, prev);
+  return current;
+}
+
+function readTuned() {
+  return readJson(TUNED_FILE, null);
+}
+
+function pythonPath() {
+  const c = current.python;
+  if (c) return c;
+  const venv = path.join(DIR, '.venv', 'Scripts', 'python.exe');
+  if (fs.existsSync(venv)) return venv;
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+function lmsPath() {
+  if (current.lmstudio.lmsPath) return current.lmstudio.lmsPath;
+  const p = path.join(os.homedir(), '.lmstudio', 'bin', process.platform === 'win32' ? 'lms.exe' : 'lms');
+  return fs.existsSync(p) ? p : 'lms';
+}
+
+module.exports = {
+  get, update, readTuned, pythonPath, lmsPath, events, TASKS, PROFILES,
+  DIR, TUNED_FILE, CONFIG_FILE,
+};
+{
+  "name": "subtitle-tutor-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local server for Subtitle Tutor: Whisper, edge-tts, Claude Code CLI, LM Studio router",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "autotune": "python autotune.py",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
+{
+  "manifest_version": 3,
+  "name": "Subtitle Tutor",
+  "version": "1.0.0",
+  "description": "Р“РѕР»РѕСЃРѕРІРѕР№ СЃРѕР±РµСЃРµРґРЅРёРє РґР»СЏ РёР·СѓС‡РµРЅРёСЏ Р°РЅРіР»РёР№СЃРєРѕРіРѕ Рё СЂСѓСЃСЃРєРѕРіРѕ РїРѕ РІРёРґРµРѕ РЅР° Р»СЋР±С‹С… СЃР°Р№С‚Р°С… / Voice language tutor for any video",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": {
+    "default_title": "Subtitle Tutor",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+.git
+# HANDOFF — Subtitle Tutor (локальная версия)
+
+Обновлено: 2026-10-26. Рамки: только расширение Chrome и локальный сервер на этой машине.
+
+## Цель проекта
+Subtitle Tutor — расширение Chrome (боковая панель) и локальный сервер. Вместе они дают Claude видеть
+субтитры или распознанную речь видео (YouTube, HDRezka и другие сайты, локальные файлы), ставить
+паузу, перематывать и обсуждать увиденное с учеником. Пары языков: RU→EN и EN→RU. Есть оценка уровня
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+rg -n '"'"'^#{1,3} '"' 'subtitle-tutor-roadmap V2 .md'
+Get-Content -Encoding UTF8 -LiteralPath 'subtitle-tutor-roadmap V2 .md' -TotalCount 108
+Get-Item -Force .git, (Join-Path "'$PWD '"'AGENTS.md') -ErrorAction SilentlyContinue | Select-Object Name, Attributes
+rg -n 'app.listen|allowedExtensionIds|test/integration' subtitle-tutor/server/server.js subtitle-tutor/server/config.json .gitignore
+git ls-files '*AGENTS.md'" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 326ms:
+1:# Subtitle Tutor v2 — стратегия и дорожная карта
+23:## 1. Суть в одном абзаце
+27:## 2. Что остаётся от первой версии и что меняется
+39:## 3. Принципы и откуда они
+60:## 4. Правила против духоты
+73:## 5. Источники материала
+86:## 6. Переход на английский: постепенно
+97:## 7. Типы сессий
+109:## 8. Пул замеченного вместо зубрёжки
+120:## 9. Разбор и рекомендации
+128:## 10. Удержание
+143:## 11. Как измеряется прогресс
+157:## 12. Архитектура (эскиз)
+180:## 13. Дорожная карта
+184:### Фаза 0. Пилот без кода (около недели)
+192:### Фаза 1. Ядро: свои субтитры, метки, учёт времени
+198:### Фаза 2. Чтение и другие видеосайты
+204:### Фаза 3. Журнал, пул, рекомендации
+210:### Фаза 4. Разговор и повторы
+216:### Фаза 5. По желанию
+220:## 14. Открытые решения
+232:## 15. Риски
+# Subtitle Tutor v2 — стратегия и дорожная карта
+
+Личный инструмент для изучения английского через то, что и так хочется смотреть и читать. Перезапуск с нуля.
+
+**Редакция 2, 22.11.2026.** Что изменилось относительно первой редакции:
+
+- своё распознавание речи перенесено в ядро (фаза 1), субтитры сайта стали запасным путём;
+- добавлен главный источник объёма: отдельный англоязычный YouTube-аккаунт с зеркалом подписок;
+- добавлен раздел про постепенный переход на английский;
+- добавлен раздел про удержание; кнопки «начать сессию» больше нет, время считается само;
+- аниме в английском дубляже стало полноценным материалом;
+[скрыто при публикации: касалось файлов и путей вне проекта]
+
+**Допущения:**
+
+- инструмент только для себя: без аккаунтов, подписок, сервера в интернете и Android;
+- «мозг» — Claude по подписке, код пишет Claude Code;
+- стартовая точка: техническое чтение свободное, сериалы понятны примерно на 70%, слабые места — речь и бытовая лексика;
+- YouTube идёт 70–80 часов в неделю в режиме «занят другим, но нить держу», сейчас весь на русском.
+
+---
+
+## 1. Суть в одном абзаце
+
+Часть того, что ты и так смотришь, переходит на английский. Инструмент во время просмотра молчит: показывает свои субтитры, сам считает время и принимает метки «тут не понял» по одной клавише. Когда есть силы, Claude делает короткий разбор: 2–3 места, без правил и упражнений. Замеченное само всплывает в следующих материалах и разговорах, карточек и зубрёжки нет. Прогресс виден по журналу, а не по тестам.
+
+## 2. Что остаётся от первой версии и что меняется
+
+| Первая версия | Вторая версия |
+|---|---|
+| Свои субтитры по буферу медиа, синхронно с речью | **Остаётся**, это ядро |
+| Два движка распознавания: локальная модель и Haiku | **Остаётся**, выбор в настройках |
+| Субтитры на двух языках | Остаётся, но русский по умолчанию скрыт (раздел 14, п. 6) |
+| Claude обсуждает видео по ходу просмотра, паузы | Во время просмотра тишина, разбор после |
+| Только видео | Видео, статьи и сайты, разговор, повторы |
+| Продукт для клиентов: аккаунты, подписка, онбординг | Папка с файлами на твоей машине |
+| Claude управляет плеером | Плеером управляешь ты, инструмент только записывает |
+
+## 3. Принципы и откуда они
+
+| # | Принцип | На кого опирается | Что это значит для проекта |
+|---|---|---|---|
+| 1 | Основа — понятный инпут | Krashen; VanPatten | Большая часть времени — просмотр и чтение, а не занятия |
+| 2 | Усваивается замеченное | Schmidt, гипотеза заметности | Метки ставишь ты сам; Claude добавляет не больше 2–3 своих |
+| 3 | Материал чуть выше уровня | Nation: комфортно при ~95–98% знакомых слов | Переход на английский идёт от лёгких тем к трудным |
+| 4 | Узкий инпут | Krashen, narrow reading/listening | Один канал, один сериал, одна тема подряд: лексика повторяется сама |
+| 5 | Слово закрепляется встречами | Исследования случайного усвоения лексики (Webb и др.): нужно порядка десяти встреч в разных контекстах | Пул замеченного (раздел 8) вместо карточек |
+| 6 | Речь тренируется речью | Swain, output hypothesis; DeKeyser | Отдельные разговорные сессии, из одного просмотра речь не вырастет |
+| 7 | Правка — естественным вариантом | Long; Lyster и Ranta, recasts | 1–2 правки за реплику, без лекций |
+| 8 | Интерес и автономия | Deci и Ryan; Dörnyei | Материал выбираешь ты, наказаний и «серий дней» нет |
+| 9 | Субтитры на языке озвучки помогают | Исследования субтитров (Montero Perez и др.) | На экране английский текст, русский только по запросу |
+
+**Где план расходится с видео, от которого всё началось.** Автор считает явное обучение почти бесполезным. Это одна из позиций в науке, не консенсус. Другая сторона (DeKeyser; Nation с его «четырьмя нитями»; метаанализ Norris и Ortega) показывает, что небольшая доля осознанной работы ускоряет дело, особенно у взрослых. Поэтому в плане два отступления:
+
+- **Речь выделена отдельно** (принцип 6).
+- **Объяснения есть, но только по запросу.** Спросил «почему так» — получил короткий ответ. Сам Claude правил не предлагает.
+
+Имена и цифры в таблице приведены по памяти из известных работ, первоисточники для этого файла не перепроверялись.
+
+## 4. Правила против духоты
+
+Это ограничения продукта, а не пожелания. Если фича их нарушает, её не делаем.
+
+1. **Ноль действий на старт.** Кнопки «начать сессию» нет. Открыл английское видео или статью — время пошло в журнал само.
+2. **Во время инпута ноль обязательных действий.** Метка — одно нажатие, и её можно не ставить вообще.
+3. **Разбор не длиннее 5–10 минут и не больше 3 пунктов.** Остальные метки уходят в пул без разбора.
+4. **Никаких карточек, тестов, упражнений и таблиц** по умолчанию.
+5. **Разбор можно пропустить.** Просмотр без разбора всё равно засчитан.
+6. **Плохой день — русский день.** Откат ничего не ломает.
+7. **Материал бросается без объяснений.** Скучно — закрыл, взял другое.
+8. **Claude не хвалит и не подгоняет.** Сухая статистика и два варианта на следующий раз.
+
+## 5. Источники материала
+
+| Источник | Роль | Режим |
+|---|---|---|
+| **Англоязычный YouTube-аккаунт** | Главный объём. Зеркало твоих русских подписок и тем | Полуфон и внимательный просмотр |
+| **Аниме в английском дубляже** | Чистая разговорная речь, бытовая лексика. Лучше начинать с пересмотра знакомого: сюжет известен, понимание выше | Внимательный или ленивый просмотр |
+| **Туториалы и доклады под текущую задачу** | Смотришь, потому что нужен ответ. Закрывает цель «англоязычные ролики без перевода» | Внимательный просмотр |
+| **Статьи, форумы, блоги, Reddit** | Лексика вне технической темы. Документация не считается: её ты и так читаешь свободно | Чтение |
+
+**Англоязычный аккаунт.** Отдельный канал под твоим Google-аккаунтом, куда попадает только английское. Тогда рекомендации подбирает сам алгоритм YouTube. Наполнение: Claude читает твои подписки и историю за последние недели, подбирает англоязычные аналоги по темам и форматам, подписывается по списку. Вручную остаются вход в аккаунт и возможные капчи.
+
+**Дубляж.** Легально он лежит на Crunchyroll (самый большой каталог, с июня 2026 официально работает в Польше), Netflix и ещё нескольких сервисах. Субтитры к самой озвучке там часто отсутствуют или не совпадают с ней, поэтому текст берётся своим распознаванием.
+
+## 6. Переход на английский: постепенно
+
+Полный переход сходу не делаем: на трудных темах английский вполглаза превращается в шум, а риск бросить всё целиком высокий.
+
+1. **По темам, а не по часам.** Сначала то, где ты в материале (железо, софт, техника), потом обзоры и разборы, в конце развлекательное и разговорное.
+2. **Правило храповика.** Тема, перешедшая на английский, обратно не возвращается. Следующую переводишь, когда текущая перестала ощущаться как работа.
+3. **Проверка темы.** Через 10–15 минут ролика в обычном режиме можешь в двух словах сказать, о чём шла речь. Да — тема годится. Нет — она пока требует полного внимания или сложновата.
+4. **Английский аккаунт открыт по умолчанию.** Русский в один клик и без чувства вины.
+
+Стартовая точка: одна-две технические темы, примерно 10–15 часов в неделю. Дальше темп задаёт лёгкость, а не план.
+
+## 7. Типы сессий
+
+| Тип | Что делаешь ты | Что делает Claude после | Что качает |
+|---|---|---|---|
+| **E. Ленивая** (базовый режим) | Просто смотришь или читаешь на английском | Ничего, время пишется само | Объём инпута |
+| **A. Видео с метками** | Смотришь, ставишь метки клавишей | Разбор 2–3 мест, остальное в пул | Слух, лексика |
+| **B. Чтение с метками** | Читаешь; выделил фразу — метка | То же | Лексика вне технической темы |
+| **C. Повтор** | Пересматриваешь старую сцену без субтитров | Сравнивает число меток с прошлым разом | Беглость, видимый прогресс |
+| **D. Разговор** | Пересказываешь просмотренное или болтаешь на тему, текстом или голосом | Отвечает по-английски, 1–2 правки за реплику, использует слова из пула | Речь |
+
+Типы A–D — надстройка на дни, когда есть силы. Тип E работает всегда.
+
+
+subtitle-tutor/server/config.json:5:    "allowedExtensionIds": []
+subtitle-tutor/server/server.js:36:    const ids = settings.get().server.allowedExtensionIds || [];
+subtitle-tutor/server/server.js:372:  const server = app.listen(s.server.port, s.server.host, () => log.info(`listening on http://${s.server.host}:${s.server.port}`));
+Name        Attributes
+----        ----------
+.git Hidden, Directory
+
+
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\cors.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\package.json
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\server.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\cors.test.js
+diff --git a/subtitle-tutor/server/cors.js b/subtitle-tutor/server/cors.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0386473cc9cb967028910fafe0a7347bdf81e6f
+--- /dev/null
++++ b/subtitle-tutor/server/cors.js
+@@ -0,0 +1,10 @@
++'use strict';
++
++function isAllowedOrigin(origin, cfg) {
++  if (!origin) return true;
++  const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
++  const ids = cfg.server.allowedExtensionIds;
++  return Boolean(match && Array.isArray(ids) && ids.includes(match[1]));
++}
++
++module.exports = { isAllowedOrigin };
+diff --git a/subtitle-tutor/server/package.json b/subtitle-tutor/server/package.json
+index 1823a529c5b49e64499d66529d911f7c619ebf19..bb4b4134fb6551feefacd91a9ac127d5ae1c6276
+--- a/subtitle-tutor/server/package.json
++++ b/subtitle-tutor/server/package.json
+@@ -8,7 +8,7 @@
+   "scripts": {
+     "start": "node server.js",
+     "autotune": "python autotune.py",
+-    "test": "node test/smoke.js"
++    "test": "node --test test/"
+   },
+   "engines": {
+     "node": ">=18"
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 5528b53593e654c64270515210fa72893a2a2330..ebd872dcf572c5eddc0ccafd8f503f06255ef21f
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -5,6 +5,7 @@
+ const path = require('path');
+ const { spawn } = require('child_process');
+ const settings = require('./settings');
++const { isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+@@ -32,13 +33,11 @@
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
+   const origin = req.headers.origin;
++  if (!isAllowedOrigin(origin, settings.get())) {
++    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
++    return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
++  }
+   if (origin) {
+-    const ids = settings.get().server.allowedExtensionIds || [];
+-    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+-    if (!m || (ids.length && !ids.includes(m[1]))) {
+-      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+-      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+-    }
+     res.setHeader('Access-Control-Allow-Origin', origin);
+     res.setHeader('Vary', 'Origin');
+     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+diff --git a/subtitle-tutor/server/test/cors.test.js b/subtitle-tutor/server/test/cors.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3134d5f5ebe2913608a1fc03bc27f0bf3f7568
+--- /dev/null
++++ b/subtitle-tutor/server/test/cors.test.js
+@@ -0,0 +1,31 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const config = require('../config.json');
++const { isAllowedOrigin } = require('../cors');
++
++const [allowedId] = config.server.allowedExtensionIds;
++const allowedOrigin = `chrome-extension://${allowedId}`;
++
++test('allows requests without an Origin header', () => {
++  assert.equal(isAllowedOrigin(undefined, config), true);
++});
++
++test('allows the configured extension origin', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, config), true);
++});
++
++test('rejects another Chrome extension origin', () => {
++  const otherId = (allowedId[0] === 'a' ? 'b' : 'a') + allowedId.slice(1);
++  assert.equal(isAllowedOrigin(`chrome-extension://${otherId}`, config), false);
++});
++
++test('rejects an HTTPS origin', () => {
++  assert.equal(isAllowedOrigin('https://evil.com', config), false);
++});
++
++test('rejects extension origins when the allowlist is empty or missing', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: { allowedExtensionIds: [] } }), false);
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: {} }), false);
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+@'"'
+const fs = require('node:fs');
+const { generateKeyPairSync, createHash } = require('node:crypto');
+const assert = require('node:assert/strict');
+
+const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const der = publicKey.export({ type: 'spki', format: 'der' });
+const id = createHash('sha256').update(der).digest('hex').slice(0, 32)
+  .replace(/[0-9a-f]/g, digit => 'abcdefghijklmnop'[parseInt(digit, 16)]);
+
+const read = file => fs.readFileSync(file, 'utf8');
+function replace(file, pattern, replacement) {
+  const before = read(file);
+  const after = before.replace(pattern, replacement);
+  assert.notEqual(after, before, file);
+  fs.writeFileSync(file, after);
+}
+
+replace('subtitle-tutor/extension/manifest.json', /"'^(  "version": "1'"\\.0\\.0\",)(\\r?\\n)/m,
+  (_, version, nl) => version + nl + '  \"key\": \"' + der.toString('base64') + '\",' + nl);
+replace('subtitle-tutor/server/config.json', /\"allowedExtensionIds\": \\[\\]/,
+  '\"allowedExtensionIds\": [\"' + id + '\"]');
+
+const roadmap = read('subtitle-tutor-roadmap V2 .md');
+const rules = roadmap.match(/"'^## 4'"\\.["'^'"\\r\\n]*\\r?\\n([\\s\\S]*?)(?="'^## 5'"\\.)/m)[1].trim().split(/\\r?\\n/)
+  .filter(line => /"'^'"\\d+\\. /.test(line));
+assert.equal(rules.length, 8);
+const goal = 'Subtitle Tutor v2 — личный инструмент для изучения английского методом понятного инпута (comprehensible input). Он помогает смотреть и читать то, что уже интересно, показывает субтитры, автоматически ведёт журнал времени и принимает метки для короткого разбора по запросу.';
+const claudeFile = 'subtitle-tutor/CLAUDE.md';
+const claude = read(claudeFile);
+const claudeNl = claude.includes('\\r\\n') ? '\\r\\n' : '\\n';
+const goalSection = [
+  '## Цель v2',
+  '',
+  goal,
+  '',
+  '### Правила против духоты',
+  '',
+  ...rules,
+  '',
+  '- Распознавание только локально (Whisper)',
+  '- Чистка, перевод, словарь — только локальная Gemma; Claude для распознавания и чистки текста не используется',
+  '- Разбор и разговор — локальная модель LM Studio (по умолчанию gemma-4-12b-it-qat)',
+  '- Сначала выключать, потом удалять',
+  '- Данные не трогать',
+  '',
+  'ID расширения: ' + id,
+  '',
+  '',
+].join(claudeNl);
+replace(claudeFile, /"'^(# [''^'"\\r\\n]+(?:\\r?\\n){2})/, (_, title) => title + goalSection);
+replace(claudeFile, /"'^- Тесты '"\\(сервер запущен["'^'"\\r\\n]*\\r?\\n  — для learning["'^'"\\r\\n]*/m,
+  '- Тесты из "'`server/`: `node --test test/` (юнит-тесты), `npm run test:integration` (интеграционные).'"');
+
+const plan = read('docs/plans/2026-12-06-rework-v2-impl.md');
+const decisions = plan.match(/"'^## Owner decisions[''^'"\\r\\n]*\\r?\\n\\s*([\\s\\S]*?)(?="'^## Global constraints)/m)[1]
+  .trim().replace(/'"\\r?\\n   /g, ' ').split(/\\r?\\n/);
+assert.equal(decisions.length, 5);
+const handoffFile = 'subtitle-tutor/HANDOFF.md';
+const handoff = read(handoffFile);
+const handoffNl = handoff.includes('\\r\\n') ? '\\r\\n' : '\\n';
+fs.writeFileSync(handoffFile, [
+  '## Текущая цель (v2)',
+  '',
+  goal,
+  'См. [план доработки](../subtitle-tutor-rework-plan.md) и [план реализации](../docs/plans/2026-12-06-rework-v2-impl.md).',
+  '',
+  ...decisions,
+  '',
+  '## История (v1, до 2026-12)',
+  '',
+  handoff,
+].join(handoffNl));
+
+console.log(id);
+'@ | node -
+" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 331ms:
+kpamggeaafblehkjokfphbglobgbgbgm
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\AGENTS.md
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3f5b14b902c610c118f1035d37ec8169814eb51
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,12 @@
++# Subtitle Tutor v2 — инструкции для Codex
++
++- Сначала прочитай [subtitle-tutor/CLAUDE.md](subtitle-tutor/CLAUDE.md).
++- Работай в `subtitle-tutor/` на ветке `rework-v2`. Коммиты остаются локальными.
++- Из `subtitle-tutor/server` запускай юнит-тесты командой `node --test test/` (или `npm test`).
++- Интеграционные тесты запускай отдельно из той же папки командой `npm run test:integration`.
++- Проверяй изменённый JS командой `node --check`. Для ES-модулей проверяй временную копию с расширением `.mjs`.
++- Отключай старые функции флагами. Храни пользовательские данные, а для тестов используй временные каталоги и БД.
++- Сервер слушает только `127.0.0.1`, CORS разрешает ID расширения. Content-скрипты обращаются к серверу через `background.js`.
++- Распознавание и обработка текста выполняются локально. Соблюдай правила против духоты из дорожной карты.
++- Используй встроенные модули Node для новых тестов. Сохраняй работу без сборщика и новых зависимостей.
++- Полный список требований см. в разделе [Global constraints](docs/plans/2026-12-06-rework-v2-impl.md#global-constraints-apply-to-every-task).
+diff --git a/subtitle-tutor/server/cors.js b/subtitle-tutor/server/cors.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0386473cc9cb967028910fafe0a7347bdf81e6f
+--- /dev/null
++++ b/subtitle-tutor/server/cors.js
+@@ -0,0 +1,10 @@
++'use strict';
++
++function isAllowedOrigin(origin, cfg) {
++  if (!origin) return true;
++  const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
++  const ids = cfg.server.allowedExtensionIds;
++  return Boolean(match && Array.isArray(ids) && ids.includes(match[1]));
++}
++
++module.exports = { isAllowedOrigin };
+diff --git a/subtitle-tutor/server/package.json b/subtitle-tutor/server/package.json
+index 1823a529c5b49e64499d66529d911f7c619ebf19..bb4b4134fb6551feefacd91a9ac127d5ae1c6276
+--- a/subtitle-tutor/server/package.json
++++ b/subtitle-tutor/server/package.json
+@@ -8,7 +8,7 @@
+   "scripts": {
+     "start": "node server.js",
+     "autotune": "python autotune.py",
+-    "test": "node test/smoke.js"
++    "test": "node --test test/"
+   },
+   "engines": {
+     "node": ">=18"
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 5528b53593e654c64270515210fa72893a2a2330..ebd872dcf572c5eddc0ccafd8f503f06255ef21f
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -5,6 +5,7 @@
+ const path = require('path');
+ const { spawn } = require('child_process');
+ const settings = require('./settings');
++const { isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+@@ -32,13 +33,11 @@
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
+   const origin = req.headers.origin;
++  if (!isAllowedOrigin(origin, settings.get())) {
++    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
++    return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
++  }
+   if (origin) {
+-    const ids = settings.get().server.allowedExtensionIds || [];
+-    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+-    if (!m || (ids.length && !ids.includes(m[1]))) {
+-      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+-      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+-    }
+     res.setHeader('Access-Control-Allow-Origin', origin);
+     res.setHeader('Vary', 'Origin');
+     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+diff --git a/subtitle-tutor/server/test/cors.test.js b/subtitle-tutor/server/test/cors.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3134d5f5ebe2913608a1fc03bc27f0bf3f7568
+--- /dev/null
++++ b/subtitle-tutor/server/test/cors.test.js
+@@ -0,0 +1,31 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const config = require('../config.json');
++const { isAllowedOrigin } = require('../cors');
++
++const [allowedId] = config.server.allowedExtensionIds;
++const allowedOrigin = `chrome-extension://${allowedId}`;
++
++test('allows requests without an Origin header', () => {
++  assert.equal(isAllowedOrigin(undefined, config), true);
++});
++
++test('allows the configured extension origin', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, config), true);
++});
++
++test('rejects another Chrome extension origin', () => {
++  const otherId = (allowedId[0] === 'a' ? 'b' : 'a') + allowedId.slice(1);
++  assert.equal(isAllowedOrigin(`chrome-extension://${otherId}`, config), false);
++});
++
++test('rejects an HTTPS origin', () => {
++  assert.equal(isAllowedOrigin('https://evil.com', config), false);
++});
++
++test('rejects extension origins when the allowlist is empty or missing', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: { allowedExtensionIds: [] } }), false);
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: {} }), false);
++});
+
+codex
+Документы, ключ расширения и проверка CORS готовы. Теперь проверю синтаксис, прогоню весь набор юнит-тестов и сверю ID из манифеста с конфигурацией и документацией.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'node --test test/' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$failed = $false
+foreach ($file in @('"'server.js', 'cors.js', 'test/cors.test.js')) {
+  Write-Output \"node --check "'$file"
+  node --check $file
+  if ($LASTEXITCODE -ne 0) { $failed = $true }
+}
+if ($failed) { exit 1 }' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+@'"'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const { createHash, createPublicKey } = require('node:crypto');
+
+const manifest = require('./subtitle-tutor/extension/manifest.json');
+const config = require('./subtitle-tutor/server/config.json');
+const pkg = require('./subtitle-tutor/server/package.json');
+const read = file => fs.readFileSync(file, 'utf8');
+const old = file => execFileSync('git', ['show', 'HEAD:' + file], { encoding: 'utf8' });
+const normalized = text => text.replace(/\\r\\n/g, '\\n');
+
+const der = Buffer.from(manifest.key, 'base64');
+assert.equal(der.toString('base64'), manifest.key);
+const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
+assert.equal(key.asymmetricKeyType, 'rsa');
+assert.equal(key.asymmetricKeyDetails.modulusLength, 2048);
+const id = Array.from(createHash('sha256').update(der).digest('hex').slice(0, 32),
+  digit => String.fromCharCode(97 + parseInt(digit, 16))).join('');
+assert.deepEqual(config.server.allowedExtensionIds, [id]);
+assert.equal(config.server.host, '127.0.0.1');
+assert.equal(pkg.scripts.test, 'node --test test/');
+
+const claudeFile = 'subtitle-tutor/CLAUDE.md';
+const claude = normalized(read(claudeFile));
+assert.equal(claude.match(/"'^ID расширения: ([a-p]{32})$/m)[1], id);
+const antiBoredom = doc => normalized(doc).match(/''^##+ (?:4'"\\. )?Правила против духоты\\n([\\s\\S]*?)(?="'^##? |'"\\n- Распознавание)/m)[1]
+  .split('\\n').filter(line => /"'^'"\\d+\\. /.test(line));
+const rules = antiBoredom(read('subtitle-tutor-roadmap V2 .md'));
+assert.equal(rules.length, 8);
+assert.deepEqual(antiBoredom(claude), rules);
+assert.equal(claude.replace(/"'^## Цель v2'"\\n[\\s\\S]+?(?="'^Актуальное состояние)/m, '"'')
+  .replace(/"'^- Тесты из[''^'"\\n]*/m, normalized(old(claudeFile)).match(/"'^- Тесты '"\\(сервер запущен["'^'"\\n]*\\n["'^'"\\n]*/m)[0]),
+  normalized(old(claudeFile)));
+
+const handoffFile = 'subtitle-tutor/HANDOFF.md';
+const handoff = normalized(read(handoffFile));
+const [current, history] = handoff.split('## История (v1, до 2026-12)\\n\\n');
+assert.equal(history, normalized(old(handoffFile)));
+assert.equal(current.trimEnd().split('\\n').length, 10);
+const decisions = normalized(read('docs/plans/2026-12-06-rework-v2-impl.md'))
+  .match(/"'^## Owner decisions[''^'"\\n]*\\n\\n([\\s\\S]*?)(?="'^## Global constraints)/m)[1].trim().replace(/'"\\n   /g, ' ');
+assert.equal(current.match(/"'^1'"\\. [\\s\\S]+/m)[0].trim(), decisions);
+const agentLines = read('AGENTS.md').trimEnd().split(/\\r?\\n/).length;
+assert.ok(agentLines >= 10 && agentLines <= 15);
+console.log('PASS: RSA-2048 SPKI, extension ID agreement (' + id + '), loopback, npm script, verbatim rules and decisions, preserved docs, line counts');
+'@ | node -
+if ("'$LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git diff --check
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git status --short --branch
+git diff --stat' in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 169ms:
+node:internal/modules/cjs/loader:1568
+  throw err;
+  ^
+
+Error: Cannot find module 'C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1341:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.20.0
+✖ test (53.7773ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 67.2585
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (53.7773ms)
+  'test failed'
+
+ succeeded in 445ms:
+node --check server.js
+node --check cors.js
+node --check test/cors.test.js
+
+ succeeded in 696ms:
+PASS: RSA-2048 SPKI, extension ID agreement (kpamggeaafblehkjokfphbglobgbgbgm), loopback, npm script, verbatim rules and decisions, preserved docs, line counts
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+## rework-v2
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/HANDOFF.md
+ M subtitle-tutor/extension/manifest.json
+ M subtitle-tutor/server/config.json
+ M subtitle-tutor/server/package.json
+ M subtitle-tutor/server/server.js
+?? AGENTS.md
+?? subtitle-tutor/server/cors.js
+?? subtitle-tutor/server/test/
+ subtitle-tutor/CLAUDE.md               | 26 ++++++++++++++++++++++++--
+ subtitle-tutor/HANDOFF.md              | 13 +++++++++++++
+ subtitle-tutor/extension/manifest.json |  1 +
+ subtitle-tutor/server/config.json      |  2 +-
+ subtitle-tutor/server/package.json     |  2 +-
+ subtitle-tutor/server/server.js        | 11 +++++------
+ 6 files changed, 45 insertions(+), 10 deletions(-)
+
+web search: 
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Command node -All | Select-Object Name, Source
+node --test 'test/*.test.js'
+Get-ChildItem -Name test" in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+ succeeded in 417ms:
+
+✔ allows requests without an Origin header (0.882ms)
+✔ allows the configured extension origin (0.2277ms)
+✔ rejects another Chrome extension origin (0.1631ms)
+✔ rejects an HTTPS origin (0.1268ms)
+✔ rejects extension origins when the allowlist is empty or missing (0.1284ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 80.9197
+Name     Source                          
+----     ------                          
+node.exe C:\Program Files\nodejs\node.exe
+cors.test.js
+
+
+
+web search: site:nodejs.org node --test test directory explicit index.js Node 24 test runner directory argument
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\index.js
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3f5b14b902c610c118f1035d37ec8169814eb51
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,12 @@
++# Subtitle Tutor v2 — инструкции для Codex
++
++- Сначала прочитай [subtitle-tutor/CLAUDE.md](subtitle-tutor/CLAUDE.md).
++- Работай в `subtitle-tutor/` на ветке `rework-v2`. Коммиты остаются локальными.
++- Из `subtitle-tutor/server` запускай юнит-тесты командой `node --test test/` (или `npm test`).
++- Интеграционные тесты запускай отдельно из той же папки командой `npm run test:integration`.
++- Проверяй изменённый JS командой `node --check`. Для ES-модулей проверяй временную копию с расширением `.mjs`.
++- Отключай старые функции флагами. Храни пользовательские данные, а для тестов используй временные каталоги и БД.
++- Сервер слушает только `127.0.0.1`, CORS разрешает ID расширения. Content-скрипты обращаются к серверу через `background.js`.
++- Распознавание и обработка текста выполняются локально. Соблюдай правила против духоты из дорожной карты.
++- Используй встроенные модули Node для новых тестов. Сохраняй работу без сборщика и новых зависимостей.
++- Полный список требований см. в разделе [Global constraints](docs/plans/2026-12-06-rework-v2-impl.md#global-constraints-apply-to-every-task).
+diff --git a/subtitle-tutor/server/cors.js b/subtitle-tutor/server/cors.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0386473cc9cb967028910fafe0a7347bdf81e6f
+--- /dev/null
++++ b/subtitle-tutor/server/cors.js
+@@ -0,0 +1,10 @@
++'use strict';
++
++function isAllowedOrigin(origin, cfg) {
++  if (!origin) return true;
++  const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
++  const ids = cfg.server.allowedExtensionIds;
++  return Boolean(match && Array.isArray(ids) && ids.includes(match[1]));
++}
++
++module.exports = { isAllowedOrigin };
+diff --git a/subtitle-tutor/server/package.json b/subtitle-tutor/server/package.json
+index 1823a529c5b49e64499d66529d911f7c619ebf19..bb4b4134fb6551feefacd91a9ac127d5ae1c6276
+--- a/subtitle-tutor/server/package.json
++++ b/subtitle-tutor/server/package.json
+@@ -8,7 +8,7 @@
+   "scripts": {
+     "start": "node server.js",
+     "autotune": "python autotune.py",
+-    "test": "node test/smoke.js"
++    "test": "node --test test/"
+   },
+   "engines": {
+     "node": ">=18"
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 5528b53593e654c64270515210fa72893a2a2330..ebd872dcf572c5eddc0ccafd8f503f06255ef21f
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -5,6 +5,7 @@
+ const path = require('path');
+ const { spawn } = require('child_process');
+ const settings = require('./settings');
++const { isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+@@ -32,13 +33,11 @@
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
+   const origin = req.headers.origin;
++  if (!isAllowedOrigin(origin, settings.get())) {
++    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
++    return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
++  }
+   if (origin) {
+-    const ids = settings.get().server.allowedExtensionIds || [];
+-    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+-    if (!m || (ids.length && !ids.includes(m[1]))) {
+-      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+-      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+-    }
+     res.setHeader('Access-Control-Allow-Origin', origin);
+     res.setHeader('Vary', 'Origin');
+     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+diff --git a/subtitle-tutor/server/test/cors.test.js b/subtitle-tutor/server/test/cors.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3134d5f5ebe2913608a1fc03bc27f0bf3f7568
+--- /dev/null
++++ b/subtitle-tutor/server/test/cors.test.js
+@@ -0,0 +1,31 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const config = require('../config.json');
++const { isAllowedOrigin } = require('../cors');
++
++const [allowedId] = config.server.allowedExtensionIds;
++const allowedOrigin = `chrome-extension://${allowedId}`;
++
++test('allows requests without an Origin header', () => {
++  assert.equal(isAllowedOrigin(undefined, config), true);
++});
++
++test('allows the configured extension origin', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, config), true);
++});
++
++test('rejects another Chrome extension origin', () => {
++  const otherId = (allowedId[0] === 'a' ? 'b' : 'a') + allowedId.slice(1);
++  assert.equal(isAllowedOrigin(`chrome-extension://${otherId}`, config), false);
++});
++
++test('rejects an HTTPS origin', () => {
++  assert.equal(isAllowedOrigin('https://evil.com', config), false);
++});
++
++test('rejects extension origins when the allowlist is empty or missing', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: { allowedExtensionIds: [] } }), false);
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: {} }), false);
++});
+diff --git a/subtitle-tutor/server/test/index.js b/subtitle-tutor/server/test/index.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..20cb18cf94acedf3dafad79bd49c9f00e4b28dde
+--- /dev/null
++++ b/subtitle-tutor/server/test/index.js
+@@ -0,0 +1,9 @@
++'use strict';
++
++const { readdirSync } = require('node:fs');
++const path = require('node:path');
++
++// Node resolves the explicit test/ argument to this entry point.
++for (const file of readdirSync(__dirname).filter(name => name.endsWith('.test.js')).sort()) {
++  require(path.join(__dirname, file));
++}
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'node --test test/
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+node --check test/index.js
+exit $LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+ succeeded in 245ms:
+✔ allows requests without an Origin header (0.5736ms)
+✔ allows the configured extension origin (0.1778ms)
+✔ rejects another Chrome extension origin (0.1593ms)
+✔ rejects an HTTPS origin (0.0835ms)
+✔ rejects extension origins when the allowlist is empty or missing (0.7662ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 75.2574
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'git diff --check
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$branch = git branch --show-current
+if ($branch -ne '"'rework-v2') { throw \"Unexpected branch: "'$branch" }
+git add -- AGENTS.md subtitle-tutor/CLAUDE.md subtitle-tutor/HANDOFF.md subtitle-tutor/extension/manifest.json subtitle-tutor/server/config.json subtitle-tutor/server/cors.js subtitle-tutor/server/package.json subtitle-tutor/server/server.js subtitle-tutor/server/test/cors.test.js subtitle-tutor/server/test/index.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git diff --cached --check
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git commit -m '"'Document Subtitle Tutor v2 and restrict CORS to its stable extension ID' -m 'Co-Authored-By: Codex <noreply@openai.com>'
+if ("'$LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git log -1 --format='"'%h %s%n%b'" in C:\Users\adm\Desktop\subTutorV2
+ exited 128 in 133ms:
+fatal: Unable to create 'C:/Users/adm/Desktop/subTutorV2/.git/index.lock': Permission denied
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+rg -n '"'"'^(#|ID расширения|[1-8]'"\\. |-.+Тесты|-.+Распознавание|-.+Чистка|-.+Разбор|-.+Сначала|-.+Данные|-.+Полный)' AGENTS.md subtitle-tutor/CLAUDE.md subtitle-tutor/HANDOFF.md | Select-Object -First 55
+rg -n '\"key\"|allowedExtensionIds|isAllowedOrigin|Access-Control|node --test|"'^test'"\\(|"'^for '"' subtitle-tutor/extension/manifest.json subtitle-tutor/server/config.json subtitle-tutor/server/package.json subtitle-tutor/server/server.js subtitle-tutor/server/cors.js subtitle-tutor/server/test
+git diff -- subtitle-tutor/server/config.json
+git status --short --branch
+git log -1 --format='%h %s'
+git diff --check" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 368ms:
+AGENTS.md:1:# Subtitle Tutor v2 — инструкции для Codex
+AGENTS.md:3:- Сначала прочитай [subtitle-tutor/CLAUDE.md](subtitle-tutor/CLAUDE.md).
+AGENTS.md:10:- Распознавание и обработка текста выполняются локально. Соблюдай правила против духоты из дорожной карты.
+AGENTS.md:12:- Полный список требований см. в разделе [Global constraints](docs/plans/2026-12-06-rework-v2-impl.md#global-constraints-apply-to-every-task).
+subtitle-tutor/CLAUDE.md:1:# Subtitle Tutor — заметки для Claude
+subtitle-tutor/CLAUDE.md:3:## Цель v2
+subtitle-tutor/CLAUDE.md:7:### Правила против духоты
+subtitle-tutor/CLAUDE.md:9:1. **Ноль действий на старт.** Кнопки «начать сессию» нет. Открыл английское видео или статью — время пошло в журнал само.
+subtitle-tutor/CLAUDE.md:10:2. **Во время инпута ноль обязательных действий.** Метка — одно нажатие, и её можно не ставить вообще.
+subtitle-tutor/CLAUDE.md:11:3. **Разбор не длиннее 5–10 минут и не больше 3 пунктов.** Остальные метки уходят в пул без разбора.
+subtitle-tutor/CLAUDE.md:12:4. **Никаких карточек, тестов, упражнений и таблиц** по умолчанию.
+subtitle-tutor/CLAUDE.md:13:5. **Разбор можно пропустить.** Просмотр без разбора всё равно засчитан.
+subtitle-tutor/CLAUDE.md:14:6. **Плохой день — русский день.** Откат ничего не ломает.
+subtitle-tutor/CLAUDE.md:15:7. **Материал бросается без объяснений.** Скучно — закрыл, взял другое.
+subtitle-tutor/CLAUDE.md:16:8. **Claude не хвалит и не подгоняет.** Сухая статистика и два варианта на следующий раз.
+subtitle-tutor/CLAUDE.md:18:- Распознавание только локально (Whisper)
+subtitle-tutor/CLAUDE.md:19:- Чистка, перевод, словарь — только локальная Gemma; Claude для распознавания и чистки текста не используется
+subtitle-tutor/CLAUDE.md:20:- Разбор и разговор — локальная модель LM Studio (по умолчанию gemma-4-12b-it-qat)
+subtitle-tutor/CLAUDE.md:21:- Сначала выключать, потом удалять
+subtitle-tutor/CLAUDE.md:22:- Данные не трогать
+subtitle-tutor/CLAUDE.md:24:ID расширения: kpamggeaafblehkjokfphbglobgbgbgm
+subtitle-tutor/CLAUDE.md:28:## Стек
+subtitle-tutor/CLAUDE.md:34:## Команды
+subtitle-tutor/CLAUDE.md:37:- Тесты из `server/`: `node --test test/` (юнит-тесты), `npm run test:integration` (интеграционные).
+subtitle-tutor/CLAUDE.md:41:## Соглашения
+subtitle-tutor/CLAUDE.md:46:- Тесты не должны трогать реальный профиль `server/data/learning.db`; после тестов останавливать сервер.
+subtitle-tutor/HANDOFF.md:1:## Текущая цель (v2)
+subtitle-tutor/HANDOFF.md:6:1. English input = YouTube audio-track language (from the player response) + an exclusion list of channels in config; YouTube category "Music" is excluded automatically.
+subtitle-tutor/HANDOFF.md:7:2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the side panel, off by default, the choice is remembered per channel.
+subtitle-tutor/HANDOFF.md:8:3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+subtitle-tutor/HANDOFF.md:9:4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat` (configurable). Cleanup / translate / dictionary stay on `gemma-4-e4b-it-qat`. Claude is not used by default anywhere; `claude.js` stays in the code (disable, don't delete).
+subtitle-tutor/HANDOFF.md:10:5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+subtitle-tutor/HANDOFF.md:12:## История (v1, до 2026-12)
+subtitle-tutor/HANDOFF.md:14:# HANDOFF — Subtitle Tutor (локальная версия)
+subtitle-tutor/HANDOFF.md:18:## Цель проекта
+subtitle-tutor/HANDOFF.md:24:## Архитектура
+subtitle-tutor/HANDOFF.md:45:## Карта файлов
+subtitle-tutor/HANDOFF.md:64:## Как запустить локально
+subtitle-tutor/HANDOFF.md:65:1. Установка (один раз): `powershell -ExecutionPolicy Bypass -File install.ps1`.
+subtitle-tutor/HANDOFF.md:66:2. Сервер: `start.bat` (вызывает `start.ps1`, затем `node server.js` в `server/`). Проверка: `GET http://127.0.0.1:8765/health`.
+subtitle-tutor/HANDOFF.md:67:3. Расширение: `chrome://extensions` → режим разработчика → «Загрузить распакованное» → папка
+subtitle-tutor/HANDOFF.md:69:4. Claude: должен быть установлен и залогинен Claude Code CLI (`claude`). Отдельной настройки MCP нет.
+subtitle-tutor/HANDOFF.md:70:5. LM Studio с моделью Gemma (опционально; без неё задачи уходят в Claude).
+subtitle-tutor/HANDOFF.md:71:6. Тесты (из `server/`, сервер запущен): `node test/smoke.js`, `node test/learning.js`, `node test/local.js`.
+subtitle-tutor/HANDOFF.md:77:## Что сделано
+subtitle-tutor/HANDOFF.md:86:- Распознавание звука вкладки реально присылало фразы (лог сервера `transcribe tab … -> [en] …`).
+subtitle-tutor/HANDOFF.md:119:- Распознавание наперёд из буфера плеера (вместо отставания на 6–8 с у захвата вкладки):
+subtitle-tutor/HANDOFF.md:169:## Текущее состояние
+subtitle-tutor/HANDOFF.md:177:## Известные баги и риски
+subtitle-tutor/HANDOFF.md:193:## Принятые решения
+subtitle-tutor/HANDOFF.md:204:## Следующие шаги
+subtitle-tutor/HANDOFF.md:205:1. Попросить пользователя перезагрузить расширение (⟳) и открыть панель заново. Проверить на HDRezka:
+subtitle-tutor/HANDOFF.md:208:2. Если окно выбора вкладки не открывается из side panel: перенести `getDisplayMedia` во вкладку или
+subtitle-tutor/HANDOFF.md:210:3. Прописать ID расширения в `server.config.allowedExtensionIds`, чтобы закрыть CORS для чужих расширений.
+subtitle-tutor/HANDOFF.md:211:4. Сократить задержку ASR: короче чанки или word timestamps для `source=tab` в `whisper_worker.py`
+subtitle-tutor/server/cors.js:3:function isAllowedOrigin(origin, cfg) {
+subtitle-tutor/server/cors.js:6:  const ids = cfg.server.allowedExtensionIds;
+subtitle-tutor/server/cors.js:10:module.exports = { isAllowedOrigin };
+subtitle-tutor/server/server.js:8:const { isAllowedOrigin } = require('./cors');
+subtitle-tutor/server/server.js:36:  if (!isAllowedOrigin(origin, settings.get())) {
+subtitle-tutor/server/server.js:41:    res.setHeader('Access-Control-Allow-Origin', origin);
+subtitle-tutor/server/server.js:43:    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+subtitle-tutor/server/server.js:44:    res.setHeader('Access-Control-Allow-Headers', 'content-type');
+subtitle-tutor/server/server.js:45:    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+subtitle-tutor/server/server.js:284:  const key = (l) => `${from}>${to}|${l}`;
+subtitle-tutor/server/server.js:285:  const out = lines.map((l) => lineCache.get(key(l)) || '');
+subtitle-tutor/server/server.js:292:    missing.forEach((l, i) => r.result[i] && lineCache.set(key(l), r.result[i]));
+subtitle-tutor/server/server.js:293:    lines.forEach((l, i) => (out[i] = out[i] || lineCache.get(key(l)) || ''));
+subtitle-tutor/server/server.js:294:    while (lineCache.size > 5000) lineCache.delete(lineCache.keys().next().value);
+subtitle-tutor/server/package.json:11:    "test": "node --test test/"
+subtitle-tutor/server/config.json:5:    "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+subtitle-tutor/extension/manifest.json:5:  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqagVaKzp0ybVcQN/sSw3tKzkkTcmQ8HFofXFvJvv80/CEb6jwjXh5iEq5iAlmkRmWp7l3SXyMcjDeEfQMogn9C4+crmgWRV1lzGellEDX2fI2+aoDwZ9Tb0+eU8gWWC0Q7PPv08VVn+mTVmEWOz2xPsutzf62xmTFiP2oepiPoR3C6TzfsvIOyi3mIUt2zSj/6m5MrHlJRqFsqfrlk/wzqmuO0AUaxLRcghXVABztp4sZvcu8QwfFTYlEO3lbQmPXtuF4V7eyQNnspRVX506PebBkURqv6iwg+kMdb2Z1CCzgMTj1x+lXxpLQBXRSkdsXBvRaKM33hSHGHpNedWllwIDAQAB",
+subtitle-tutor/extension/manifest.json:41:    "pause-listen": { "suggested_key": { "default": "Alt+S" }, "description": "Пауза и слушать / Pause and listen" },
+subtitle-tutor/extension/manifest.json:42:    "seek-back": { "suggested_key": { "default": "Alt+Left" }, "description": "Назад 5 с / Back 5 s" },
+subtitle-tutor/extension/manifest.json:43:    "seek-forward": { "suggested_key": { "default": "Alt+Right" }, "description": "Вперёд 5 с / Forward 5 s" },
+subtitle-tutor/extension/manifest.json:44:    "replay-line": { "suggested_key": { "default": "Alt+R" }, "description": "Повторить фразу / Replay line" }
+subtitle-tutor/server/test\index.js:7:for (const file of readdirSync(__dirname).filter(name => name.endsWith('.test.js')).sort()) {
+subtitle-tutor/server/test\cors.test.js:6:const { isAllowedOrigin } = require('../cors');
+subtitle-tutor/server/test\cors.test.js:8:const [allowedId] = config.server.allowedExtensionIds;
+subtitle-tutor/server/test\cors.test.js:11:test('allows requests without an Origin header', () => {
+subtitle-tutor/server/test\cors.test.js:12:  assert.equal(isAllowedOrigin(undefined, config), true);
+subtitle-tutor/server/test\cors.test.js:15:test('allows the configured extension origin', () => {
+subtitle-tutor/server/test\cors.test.js:16:  assert.equal(isAllowedOrigin(allowedOrigin, config), true);
+subtitle-tutor/server/test\cors.test.js:19:test('rejects another Chrome extension origin', () => {
+subtitle-tutor/server/test\cors.test.js:21:  assert.equal(isAllowedOrigin(`chrome-extension://${otherId}`, config), false);
+subtitle-tutor/server/test\cors.test.js:24:test('rejects an HTTPS origin', () => {
+subtitle-tutor/server/test\cors.test.js:25:  assert.equal(isAllowedOrigin('https://evil.com', config), false);
+subtitle-tutor/server/test\cors.test.js:28:test('rejects extension origins when the allowlist is empty or missing', () => {
+subtitle-tutor/server/test\cors.test.js:29:  assert.equal(isAllowedOrigin(allowedOrigin, { server: { allowedExtensionIds: [] } }), false);
+subtitle-tutor/server/test\cors.test.js:30:  assert.equal(isAllowedOrigin(allowedOrigin, { server: {} }), false);
+diff --git a/subtitle-tutor/server/config.json b/subtitle-tutor/server/config.json
+index 7697980..07c1491 100644
+--- a/subtitle-tutor/server/config.json
++++ b/subtitle-tutor/server/config.json
+@@ -2,7 +2,7 @@
+   "server": {
+     "host": "127.0.0.1",
+     "port": 8765,
+-    "allowedExtensionIds": []
++    "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+   },
+   "python": "",
+   "profile": "balance",
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+## rework-v2
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/HANDOFF.md
+ M subtitle-tutor/extension/manifest.json
+ M subtitle-tutor/server/config.json
+ M subtitle-tutor/server/package.json
+ M subtitle-tutor/server/server.js
+?? AGENTS.md
+?? subtitle-tutor/server/cors.js
+?? subtitle-tutor/server/test/
+520ae71 План реализации v2 для исполнителя (Codex)
+
+codex
+Юнит-тесты прошли. Коммит заблокирован: рабочая среда разрешает только чтение `.git`, поэтому `git add` не смог создать `index.lock`. Зафиксирую это в отчёте вместе с результатами проверок.
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-1-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..7bdbfc6d8e0c4ab25c64bbe82ce5bc0506480ada
+--- /dev/null
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md
+@@ -0,0 +1,79 @@
++# Task 1 — Project docs, stable extension ID, CORS
++
++Status: BLOCKED on the commit. The implementation and verification are complete on `rework-v2`.
++
++Computed Chrome extension ID: `kpamggeaafblehkjokfphbglobgbgbgm`.
++
++## Requirement checklist
++
++- [x] 1. Add the Russian «Цель v2» section at the top and describe the personal comprehensible-input tool — `subtitle-tutor/CLAUDE.md:3`, `subtitle-tutor/CLAUDE.md:5`.
++- [x] 1. Copy all eight rules from roadmap §4 verbatim — `subtitle-tutor/CLAUDE.md:9` through line 16.
++- [x] 1. Document local Whisper recognition — `subtitle-tutor/CLAUDE.md:18`.
++- [x] 1. Document local Gemma cleanup, translation, and dictionary, and the restriction on Claude for recognition and cleanup — `subtitle-tutor/CLAUDE.md:19`.
++- [x] 1. Document local LM Studio review and conversation with default `gemma-4-12b-it-qat` — `subtitle-tutor/CLAUDE.md:20`.
++- [x] 1. Document «Сначала выключать, потом удалять» — `subtitle-tutor/CLAUDE.md:21`.
++- [x] 1. Document «Данные не трогать» — `subtitle-tutor/CLAUDE.md:22`.
++- [x] 1. Document `node --test test/` and `npm run test:integration`; verified that the other original text matches HEAD — `subtitle-tutor/CLAUDE.md:37`.
++- [x] 2. Add a ten-line «Текущая цель (v2)» section with the goal and both requested plan links — `subtitle-tutor/HANDOFF.md:1`, `subtitle-tutor/HANDOFF.md:3`, `subtitle-tutor/HANDOFF.md:4`.
++- [x] 2. Copy the five owner decisions from the implementation plan, reflowing line breaks — `subtitle-tutor/HANDOFF.md:6` through line 10.
++- [x] 2. Move the entire old handoff under «История (v1, до 2026-12)»; verified that the historical text matches HEAD — `subtitle-tutor/HANDOFF.md:12`, `subtitle-tutor/HANDOFF.md:14`.
++- [x] 3. Add a twelve-line root Codex guide that directs readers to CLAUDE.md first and specifies `rework-v2` — `AGENTS.md:1`, `AGENTS.md:3`, `AGENTS.md:4`.
++- [x] 3. List the unit and integration test commands — `AGENTS.md:5`, `AGENTS.md:6`.
++- [x] 3. Summarize the global constraints and link directly to the plan section — `AGENTS.md:7` through line 12.
++- [x] 4. Generate the RSA-2048 pair using Node crypto and store the base64 DER SPKI public key in valid manifest JSON — `subtitle-tutor/extension/manifest.json:5`.
++- [x] 4. Compute the ID via SHA-256 of DER, the first 32 hex digits, and the 0–f to a–p mapping — input at `subtitle-tutor/extension/manifest.json:5`, result at `subtitle-tutor/server/config.json:5` and above.
++- [x] 4. Keep the private key in memory only for the generation process — the manifest contains the verified SPKI public key at `subtitle-tutor/extension/manifest.json:5`.
++- [x] 4. Record the ID in `server.allowedExtensionIds` and in «ID расширения» — `subtitle-tutor/server/config.json:5`, `subtitle-tutor/CLAUDE.md:24`.
++- [x] 5. Export `isAllowedOrigin(origin, cfg)` from the new CORS module and call it in the server middleware — `subtitle-tutor/server/cors.js:3`, `subtitle-tutor/server/cors.js:10`, `subtitle-tutor/server/server.js:36`.
++- [x] 5. Test that a request without an origin passes — `subtitle-tutor/server/test/cors.test.js:11`.
++- [x] 5. Test that the configured extension origin passes — `subtitle-tutor/server/test/cors.test.js:15`.
++- [x] 5. Test that another valid Chrome extension origin is rejected — `subtitle-tutor/server/test/cors.test.js:19`.
++- [x] 5. Test that `https://evil.com` is rejected — `subtitle-tutor/server/test/cors.test.js:24`.
++- [x] 5. Replace the old npm smoke script with `"test": "node --test test/"` — `subtitle-tutor/server/package.json:11`.
++- [x] Acceptance. Run `node --test test/` successfully, with the directory entry point loading top-level unit test files — `subtitle-tutor/server/test/index.js:6`, results below.
++- [x] Acceptance. Run `node --check` on all changed JS — the four commands and results are below.
++- [x] Acceptance. Parse the manifest and verify the computed ID against config, CLAUDE.md, and this report — `subtitle-tutor/extension/manifest.json:5`, `subtitle-tutor/server/config.json:5`, `subtitle-tutor/CLAUDE.md:24`.
++- [ ] Delivery. Commit on `rework-v2` with the requested co-author trailer. Git staging failed because the workspace makes `.git` read-only.
++
++## Tests
++
++Commands from `subtitle-tutor/server`:
++
++| Command | Result |
++| --- | --- |
++| `node --test test/` (initial) | 0 passed, 1 runner failure. Node 24.20.0 could not resolve the directory. |
++| `node --test 'test/*.test.js'` | 5 passed, 0 failed, 0 skipped. |
++| `node --test test/` (final) | 5 passed, 0 failed, 0 skipped. |
++| `node --check server.js` | Exit 0. |
++| `node --check cors.js` | Exit 0. |
++| `node --check test/cors.test.js` | Exit 0. |
++| `node --check test/index.js` | Exit 0. |
++
++From the repo root, a stdin verification script invoked with `node -` passed. It parsed the three JSON files, checked canonical base64 and the RSA-2048 SPKI key, independently recomputed the ID, confirmed the loopback host and npm test script, and compared the docs against the source rules, decisions, and original texts from `git show`. `git diff --check` passed.
++
++## Files changed and commits
++
++- `AGENTS.md`
++- `subtitle-tutor/CLAUDE.md`
++- `subtitle-tutor/HANDOFF.md`
++- `subtitle-tutor/extension/manifest.json`
++- `subtitle-tutor/server/config.json`
++- `subtitle-tutor/server/cors.js`
++- `subtitle-tutor/server/package.json`
++- `subtitle-tutor/server/server.js`
++- `subtitle-tutor/server/test/cors.test.js`
++- `subtitle-tutor/server/test/index.js`
++- `.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md` (ignored workspace report)
++
++No new commit. Branch HEAD remains `520ae71` — «План реализации v2 для исполнителя (Codex)». Git returned `fatal: Unable to create 'C:/Users/adm/Desktop/subTutorV2/.git/index.lock': Permission denied` during staging.
++
++Pending commit subject: `Document Subtitle Tutor v2 and restrict CORS to its stable extension ID`.
++
++Co-Authored-By: Codex <noreply@openai.com>
++
++## Concerns and browser verification
++
++- In Chrome, load the unpacked extension and confirm `chrome://extensions` shows `kpamggeaafblehkjokfphbglobgbgbgm`. Reload it and verify a normal extension request to the local server. The real browser check remains pending.
++- The allowlist rejects extension origins when it is empty or missing. A fifth unit test covers that behavior.
++- The test directory entry point preserves the exact required command on Node 24.20.0 and loads top-level unit files in one process. The direct glob command retains Node's per-file isolation. [Node.js test runner documentation](https://nodejs.org/download/release/v24.20.0/docs/api/test.html)
++- The integration command is documented. This checkout has no integration npm script or integration tests, and Task 1 unit checks use only the static JSON config and the pure origin function.
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3f5b14b902c610c118f1035d37ec8169814eb51
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,12 @@
++# Subtitle Tutor v2 — инструкции для Codex
++
++- Сначала прочитай [subtitle-tutor/CLAUDE.md](subtitle-tutor/CLAUDE.md).
++- Работай в `subtitle-tutor/` на ветке `rework-v2`. Коммиты остаются локальными.
++- Из `subtitle-tutor/server` запускай юнит-тесты командой `node --test test/` (или `npm test`).
++- Интеграционные тесты запускай отдельно из той же папки командой `npm run test:integration`.
++- Проверяй изменённый JS командой `node --check`. Для ES-модулей проверяй временную копию с расширением `.mjs`.
++- Отключай старые функции флагами. Храни пользовательские данные, а для тестов используй временные каталоги и БД.
++- Сервер слушает только `127.0.0.1`, CORS разрешает ID расширения. Content-скрипты обращаются к серверу через `background.js`.
++- Распознавание и обработка текста выполняются локально. Соблюдай правила против духоты из дорожной карты.
++- Используй встроенные модули Node для новых тестов. Сохраняй работу без сборщика и новых зависимостей.
++- Полный список требований см. в разделе [Global constraints](docs/plans/2026-12-06-rework-v2-impl.md#global-constraints-apply-to-every-task).
+diff --git a/subtitle-tutor/server/cors.js b/subtitle-tutor/server/cors.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0386473cc9cb967028910fafe0a7347bdf81e6f
+--- /dev/null
++++ b/subtitle-tutor/server/cors.js
+@@ -0,0 +1,10 @@
++'use strict';
++
++function isAllowedOrigin(origin, cfg) {
++  if (!origin) return true;
++  const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
++  const ids = cfg.server.allowedExtensionIds;
++  return Boolean(match && Array.isArray(ids) && ids.includes(match[1]));
++}
++
++module.exports = { isAllowedOrigin };
+diff --git a/subtitle-tutor/server/package.json b/subtitle-tutor/server/package.json
+index 1823a529c5b49e64499d66529d911f7c619ebf19..bb4b4134fb6551feefacd91a9ac127d5ae1c6276
+--- a/subtitle-tutor/server/package.json
++++ b/subtitle-tutor/server/package.json
+@@ -8,7 +8,7 @@
+   "scripts": {
+     "start": "node server.js",
+     "autotune": "python autotune.py",
+-    "test": "node test/smoke.js"
++    "test": "node --test test/"
+   },
+   "engines": {
+     "node": ">=18"
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 5528b53593e654c64270515210fa72893a2a2330..ebd872dcf572c5eddc0ccafd8f503f06255ef21f
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -5,6 +5,7 @@
+ const path = require('path');
+ const { spawn } = require('child_process');
+ const settings = require('./settings');
++const { isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+@@ -32,13 +33,11 @@
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
+   const origin = req.headers.origin;
++  if (!isAllowedOrigin(origin, settings.get())) {
++    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
++    return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
++  }
+   if (origin) {
+-    const ids = settings.get().server.allowedExtensionIds || [];
+-    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+-    if (!m || (ids.length && !ids.includes(m[1]))) {
+-      log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+-      return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+-    }
+     res.setHeader('Access-Control-Allow-Origin', origin);
+     res.setHeader('Vary', 'Origin');
+     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+diff --git a/subtitle-tutor/server/test/cors.test.js b/subtitle-tutor/server/test/cors.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3134d5f5ebe2913608a1fc03bc27f0bf3f7568
+--- /dev/null
++++ b/subtitle-tutor/server/test/cors.test.js
+@@ -0,0 +1,31 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const config = require('../config.json');
++const { isAllowedOrigin } = require('../cors');
++
++const [allowedId] = config.server.allowedExtensionIds;
++const allowedOrigin = `chrome-extension://${allowedId}`;
++
++test('allows requests without an Origin header', () => {
++  assert.equal(isAllowedOrigin(undefined, config), true);
++});
++
++test('allows the configured extension origin', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, config), true);
++});
++
++test('rejects another Chrome extension origin', () => {
++  const otherId = (allowedId[0] === 'a' ? 'b' : 'a') + allowedId.slice(1);
++  assert.equal(isAllowedOrigin(`chrome-extension://${otherId}`, config), false);
++});
++
++test('rejects an HTTPS origin', () => {
++  assert.equal(isAllowedOrigin('https://evil.com', config), false);
++});
++
++test('rejects extension origins when the allowlist is empty or missing', () => {
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: { allowedExtensionIds: [] } }), false);
++  assert.equal(isAllowedOrigin(allowedOrigin, { server: {} }), false);
++});
+diff --git a/subtitle-tutor/server/test/index.js b/subtitle-tutor/server/test/index.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..20cb18cf94acedf3dafad79bd49c9f00e4b28dde
+--- /dev/null
++++ b/subtitle-tutor/server/test/index.js
+@@ -0,0 +1,9 @@
++'use strict';
++
++const { readdirSync } = require('node:fs');
++const path = require('node:path');
++
++// Node resolves the explicit test/ argument to this entry point.
++for (const file of readdirSync(__dirname).filter(name => name.endsWith('.test.js')).sort()) {
++  require(path.join(__dirname, file));
++}
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$report = '"'.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md'
+Get-Item -LiteralPath "'$report | Select-Object Name, Length
+(Get-Content -Encoding UTF8 -LiteralPath $report | Select-String '"'"'^- '"\\[[x ]\\]').Count
+git diff --check
+git status --short --branch
+git log -1 --format='%h %s'" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 340ms:
+
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+## rework-v2
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/HANDOFF.md
+ M subtitle-tutor/extension/manifest.json
+ M subtitle-tutor/server/config.json
+ M subtitle-tutor/server/package.json
+ M subtitle-tutor/server/server.js
+?? AGENTS.md
+?? subtitle-tutor/server/cors.js
+?? subtitle-tutor/server/test/
+520ae71 План реализации v2 для исполнителя (Codex)
+Name             Length
+----             ------
+task-1-report.md   6891
+28
+
+
+
+codex
+**BLOCKED** — Task 1 реализована и проверена на `rework-v2`. Коммитов нет: `.git` доступен только для чтения, поэтому `git add` не смог создать `index.lock`. HEAD остаётся на `520ae71`.
+
+**Тесты** — `node --test test/`: 5 прошли, 0 упали. `node --check` прошёл для всех четырёх изменённых JS-файлов.
+
+В Chrome осталось проверить ID `kpamggeaafblehkjokfphbglobgbgbgm` и запрос расширения к локальному серверу. Интеграционный скрипт в текущей ветке отсутствует.
+
+[Полный отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md)
+tokens used
+50 817
+**BLOCKED** — Task 1 реализована и проверена на `rework-v2`. Коммитов нет: `.git` доступен только для чтения, поэтому `git add` не смог создать `index.lock`. HEAD остаётся на `520ae71`.
+
+**Тесты** — `node --test test/`: 5 прошли, 0 упали. `node --check` прошёл для всех четырёх изменённых JS-файлов.
+
+В Chrome осталось проверить ID `kpamggeaafblehkjokfphbglobgbgbgm` и запрос расширения к локальному серверу. Интеграционный скрипт в текущей ветке отсутствует.
+
+[Полный отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md)

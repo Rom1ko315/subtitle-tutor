@@ -1,0 +1,1668 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24e49-5d45-7eb3-91b5-a079dc81812f
+--------
+user
+Re-review of your fix wave: all 11 items ADDRESSED (controller committed it as 458291c; all suites green). One NEW Important issue plus two tiny guards — fix them (working tree only, no git), run npm test, APPEND "Fix round 2" to final-fix-report.md, short status at the end.
+
+1. [Important] background.js postQueuedMarks (~148): a mark the server rejects with 4xx (validation, e.g. a word mark with an empty term) stays at the queue head forever and blocks every later mark. Rule: on a 4xx response drop that item (log a warning), continue with the next; keep the item and stop the flush only on network errors / timeouts / 5xx. Make the same rule explicit for the watch queue if it has the same shape. Add a test: if the queue logic is in background.js only, extract the decision (status → 'drop' | 'retry' | 'ok') into a pure function in extension/lib/ with a unit test, and extend the e2e fake server/marks spec: first mark answered 400, second 200 → second reaches the server.
+2. [Minor] Cap markQueue (e.g. 500 items, drop oldest with a warning).
+3. [Minor] background.js injectContent: guard `new URL(url)` for empty/invalid frame URLs (skip that frame instead of throwing).
+
+codex
+Проверю обе очереди и восстановление скриптов в открытых вкладках, затем внесу правки, запущу `npm test` и дополню отчёт.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$s=Get-Content extension/background.js -Encoding UTF8; $s[0..206]; Get-Content e2e/tests/fake-server.js -Encoding UTF8; Get-Content e2e/tests/marks.spec.js -Encoding UTF8 -TotalCount 98; Get-Content ../.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md -Encoding UTF8 -Tail 23' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content CLAUDE.md -Encoding UTF8; $readSection = $false; Get-Content ../docs/plans/2026-12-06-rework-v2-impl.md -Encoding UTF8 | ForEach-Object { if ($_ -match '"'"'^## '"') { "'$readSection = $_ -match '"'"'^## (Global constraints|Owner decisions)'"' }; if ("'$readSection) { $_ } }' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+ succeeded in 255ms:
+// Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+// captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  // Right click on the extension icon → open a local video file in our player.
+  chrome.contextMenus.create({ id: 'open-player', title: 'Открыть видеофайл… / Open video file…', contexts: ['action'] }, () => void chrome.runtime.lastError);
+});
+
+const PLAYER_URL = chrome.runtime.getURL('player.html');
+function openPlayer(hash) {
+  return chrome.tabs.create({ url: PLAYER_URL + (hash ? '?h=' + hash : '') });
+}
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === 'open-player') openPlayer();
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+});
+
+let panelPorts = new Set();
+let captureTabId = null;
+
+// ---------------- watch journal ----------------
+const WATCH_QUEUE = 'journalWatchQueue';
+const WATCH_ALARM = 'journalWatchFlush';
+const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+const { prorateWatchSeconds } = globalThis.ST_Watch;
+let watchStorage = Promise.resolve();
+let watchFlush = null;
+
+async function localServerUrl() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+}
+
+async function postLocalJson(route, body, timeout, server) {
+  const response = await fetch((server || await localServerUrl()) + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeout),
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+  return json;
+}
+
+importScripts('bg-asr.js');
+
+function serializeWatchStorage(operation) {
+  const result = watchStorage.then(operation);
+  watchStorage = result.catch(() => {});
+  return result;
+}
+
+function withWatchQueue(operation) {
+  return serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(WATCH_QUEUE);
+    return operation(stored[WATCH_QUEUE] || []);
+  });
+}
+
+async function enqueueWatch(item, tab) {
+  const key = muteKey(tab.id);
+  const count = await serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
+    const items = stored[WATCH_QUEUE] || [];
+    const state = stored[key];
+    const seconds = prorateWatchSeconds(item, {
+      lastMuteChangeAt: state?.lastMuteChangeAt,
+      muted: tab.mutedInfo?.muted || state?.muted,
+    });
+    if (!seconds) return 0;
+    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
+    if (items.some((queued) => queued.id === id)) return items.length;
+    items.push({ ...item, id, seconds });
+    await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+    return items.length;
+  });
+  if (count >= 10) void flushWatchQueue();
+}
+
+async function postWatchBatches() {
+  while (true) {
+    const batch = await withWatchQueue((items) => items.slice(0, 100));
+    if (!batch.length) return;
+    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+    // Appends can run during the request. Remove only the prefix the server accepted.
+    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+  }
+}
+
+function flushWatchQueue() {
+  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+  return watchFlush;
+}
+globalThis.__stFlushWatch = flushWatchQueue;
+
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === WATCH_ALARM) {
+    void flushWatchQueue();
+    void flushMarkQueue();
+  }
+});
+chrome.alarms.get(WATCH_ALARM).then((alarm) => {
+  if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+}).catch(() => {});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!changeInfo.mutedInfo) return;
+  const muted = changeInfo.mutedInfo.muted;
+  const lastMuteChangeAt = Date.now();
+  const key = muteKey(tabId);
+  serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(key);
+    if (stored[key]?.muted !== muted) {
+      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
+    }
+  }).catch(() => {});
+});
+
+// ---------------- marks ----------------
+const MARK_QUEUE = 'markQueue';
+let markStorage = Promise.resolve();
+let markFlush = null;
+
+function withMarkQueue(operation) {
+  const result = markStorage.then(async () => {
+    const stored = await chrome.storage.session.get(MARK_QUEUE);
+    return operation(stored[MARK_QUEUE] || []);
+  });
+  markStorage = result.catch(() => {});
+  return result;
+}
+
+async function enqueueMark(body) {
+  const clientId = crypto.randomUUID();
+  await withMarkQueue((items) => chrome.storage.session.set({
+    [MARK_QUEUE]: [...items, { ...body, clientId }],
+  }));
+  void flushMarkQueue();
+  return { ok: true, clientId };
+}
+
+async function postQueuedMarks() {
+  while (true) {
+    const mark = await withMarkQueue((items) => items[0]);
+    if (!mark) return;
+    const response = await postLocalJson('/marks', mark, 10_000);
+    if (!response.ok) return;
+    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
+  }
+}
+
+function flushMarkQueue() {
+  markFlush ??= postQueuedMarks().catch(() => {}).finally(() => { markFlush = null; });
+  return markFlush;
+}
+
+// ---------------- content script recovery ----------------
+async function injectContent(tabId) {
+  const manifest = chrome.runtime.getManifest();
+  const { scriptInjection } = globalThis.ST_ScriptInjection;
+  const { isYouTubeHost } = globalThis.ST_VideoId;
+  await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+  const frames = await chrome.webNavigation.getAllFrames({ tabId });
+  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
+  if (frameIds.length) {
+    const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+    await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+  }
+  await chrome.scripting.executeScript(scriptInjection(manifest, 'content.js', tabId));
+  return { ok: true };
+}
+
+// ---------------- video frame routing ----------------
+const OWNER_KEYS = new Set(['KeyC', 'KeyT', 'KeyM', 'ArrowRight', 'Mark']);
+
+function relayFrameMessage(msg, sender) {
+  const { tab, frameId, documentId } = sender;
+  if (sender.id !== chrome.runtime.id || tab?.id == null) return;
+  if (msg.type === 'cs:frame-candidate' && frameId > 0 && documentId &&
+      Number.isFinite(msg.score) && msg.score >= 0 && Number.isFinite(msg.subtitleScore) && msg.subtitleScore >= 0) {
+    return chrome.tabs.sendMessage(tab.id, {
+      type: 'frame:candidate', frame: { frameId, documentId }, score: msg.score, subtitleScore: msg.subtitleScore,
+    }, { frameId: 0 });
+  }
+  if (frameId !== 0 || !Number.isInteger(msg.frame?.frameId) || msg.frame.frameId < 1 ||
+      typeof msg.frame.documentId !== 'string' || !msg.frame.documentId) return;
+  // Both IDs must match, so a navigation cannot redirect a pending key to a new document.
+  const target = { frameId: msg.frame.frameId, documentId: msg.frame.documentId };
+  if (msg.type === 'cs:frame-owners') {
+    return chrome.tabs.sendMessage(tab.id, {
+      type: 'frame:owners', watch: msg.watch === true, subtitles: msg.subtitles === true,
+    }, target);
+  }
+  if (msg.type === 'cs:owner-key' && OWNER_KEYS.has(msg.key)) {
+    return chrome.tabs.sendMessage(tab.id, { type: 'frame:key', key: msg.key }, target);
+  }
+}
+
+// ---------------- hotkeys ----------------
+async function requestMark(tab, key) {
+  const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+const http = require('node:http');
+const { isAllowedHost } = require('../../server/cors');
+
+const streamLines = [
+  { start: 1, end: 3.5, text: 'The quick brown fox jumps over the lazy dog.', lang: 'en', seq: 1 },
+  { start: 4, end: 6, text: 'We are testing the speech recognizer today.', lang: 'en', seq: 2 },
+];
+
+async function startLoopbackServer(server) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    url: 'http://127.0.0.1:' + server.address().port,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    }),
+  };
+}
+
+async function startFakeServer() {
+  const requests = [];
+  const streamJobs = new Map();
+  const unavailable = new Set();
+  let nextMarkId = 1;
+  const server = http.createServer(async (req, res) => {
+    if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+    const record = { method: req.method, path, body: null };
+    requests.push(record);
+    res.setHeader('Content-Type', 'application/json');
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
+      return;
+    }
+
+    if (unavailable.has(path)) {
+      res.writeHead(503).end(JSON.stringify({ error: 'Temporarily unavailable' }));
+      return;
+    }
+
+    let response;
+    switch (path) {
+      case '/health':
+        response = { ok: true, version: 'e2e' };
+        break;
+      case '/journal/watch':
+        response = { ok: true };
+        break;
+      case '/marks':
+        if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+        else if (req.method === 'GET') response = { marks: [] };
+        break;
+      case '/stream/push':
+        streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));
+        response = { ok: true };
+        break;
+      case '/stream/tick': {
+        const { videoId, t, since = 0 } = record.body;
+        const end = streamJobs.get(videoId);
+        response = end === undefined ? { status: 'none' } : {
+          status: 'ok', error: null, lines: streamLines.filter((line) => line.seq > since),
+          seq: streamLines.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: 'en',
+        };
+        break;
+      }
+      case '/stream/stop':
+        streamJobs.delete(record.body.videoId);
+        response = { ok: true };
+        break;
+      case '/translate/lines':
+        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
+        break;
+    }
+    if (!response) {
+      res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
+      return;
+    }
+    res.end(JSON.stringify(response));
+  });
+  return {
+    ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
+    setUnavailable(path, down) {
+      if (down) unavailable.add(path);
+      else unavailable.delete(path);
+    },
+  };
+}
+
+module.exports = { startFakeServer, startLoopbackServer, streamLines };
+const { expect } = require('@playwright/test');
+const { streamLines } = require('./fake-server');
+const { launchWithExtension, openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
+
+const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
+  r.path === '/marks' && r.method === 'POST' && r.body);
+
+test('panel recovery injects mark dependencies into an already open video tab', async ({ staticServer, fakeServer }) => {
+  const url = staticServer.url + '/video.html';
+  const extension = await launchWithExtension({ skipDeclarativeContentAt: url });
+  try {
+    const tabPage = await extension.context.newPage();
+    await tabPage.goto(url);
+    await tabPage.evaluate(() => window.videoReady);
+    const tabId = await extension.sw.evaluate(async (url) => {
+      const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+      return tab.id;
+    }, url);
+    const scriptIsPresent = () => extension.sw.evaluate(async (id) => {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: id }, func: () => window.__subtitleTutorCS === true,
+      });
+      return result;
+    }, tabId);
+    expect(await scriptIsPresent()).toBe(false);
+
+    await extension.sw.evaluate((server) => chrome.storage.local.set({ settings: { server } }), fakeServer.url);
+    const panel = await extension.context.newPage();
+    await panel.goto('chrome-extension://' + extension.extId + '/sidepanel.html');
+    const injected = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'bg:inject-content', tabId: id }), tabId);
+    expect(injected).toEqual({ ok: true });
+    expect(await scriptIsPresent()).toBe(true);
+
+    await tabPage.bringToFront();
+    await tabPage.keyboard.press('Alt+m');
+    await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
+      kind: 'video', url, clientId: expect.any(String),
+    });
+  } finally {
+    await extension.close();
+  }
+});
+
+test('Alt+M and Alt+Right pressed outside the iframe mark the elected video', async ({ extension, staticServer, fakeServer }) => {
+  const url = staticServer.url + '/wrapper.html';
+  const frameUrl = staticServer.url + '/video.html';
+  const page = await extension.context.newPage();
+  await page.route(url, (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<button id="outside">Outside player</button><iframe width="680" height="400" src="/video.html"></iframe>',
+  }));
+  await page.goto(url);
+  const video = page.frameLocator('iframe').locator('video');
+  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await waitForIframeOwner(extension, page, frameUrl);
+  await page.locator('#outside').focus();
+
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({ kind: 'video', url: frameUrl, t: 2 });
+  await seek(video, 4);
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect.poll(() => savedMarks(fakeServer).map(({ body }) => body.t)).toEqual([2, 4]);
+  await expect(page).toHaveURL(url);
+});
+
+test('the mark dot confirms queueing while the server is unavailable and retry keeps the client ID', async ({
+  extension, staticServer, fakeServer,
+}) => {
+  fakeServer.setUnavailable('/marks', true);
+  const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
+
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(1);
+  const first = savedMarks(fakeServer)[0].body;
+  expect(first.clientId).toBeTruthy();
+  const queued = () => extension.sw.evaluate(async () => (await chrome.storage.session.get('markQueue')).markQueue);
+  expect(await queued()).toEqual([first]);
+  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
+
+  fakeServer.setUnavailable('/marks', false);
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(3);
+  expect(savedMarks(fakeServer)[1].body).toEqual(first);
+  expect(savedMarks(fakeServer)[2].body).toMatchObject({ t: 2, clientId: expect.any(String) });
+  expect(savedMarks(fakeServer)[2].body.clientId).not.toBe(first.clientId);
+  await expect.poll(queued).toEqual([]);
+});
+
+test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+  const url = staticServer.url + '/video.html';
+  const { page, video } = await openVideo(extension, url);
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+- [x] 7. Video discovery caches candidates for five seconds and reacts to a debounced video insertion. One-second ticks resume when the frame has a main video. Evidence `subtitle-tutor/extension/content.js:167`, `subtitle-tutor/extension/content.js:215`, `subtitle-tutor/extension/content.js:1242`.
+- [x] 8. Extension runtime messaging carries frame candidates, ownership grants and keys. The background takes sender frame identity from Chrome and targets the elected frame and document in the same tab. DOM shortcuts require trusted events. Evidence `subtitle-tutor/extension/background.js:182`, `subtitle-tutor/extension/content.js:428`, `subtitle-tutor/extension/content.js:1096`, `subtitle-tutor/server/test/frame-owners.test.js:7`, `subtitle-tutor/e2e/tests/overlay.spec.js:115`.
+- [x] 9. HTTP middleware checks the raw Host header against the actual socket port before CORS, including on an ephemeral listener. The fake server uses the same Host check. Evidence `subtitle-tutor/server/cors.js:3`, `subtitle-tutor/server/server.js:34`, `subtitle-tutor/server/test/cors.test.js:11`, `subtitle-tutor/server/test/marks.test.js:91`, `subtitle-tutor/e2e/tests/fake-server.js:29`.
+- [x] 10. A missing ASR state reply leaves the panel free to update its source UI and schedule injection. Evidence `subtitle-tutor/extension/sidepanel.js:2006`.
+- [x] 11. Both locales use the requested neutral wording for `local_busy`. Evidence `subtitle-tutor/extension/i18n.js:15`, `subtitle-tutor/extension/i18n.js:135`.
+
+## Verification
+
+| Command | Output |
+| --- | --- |
+| `cd subtitle-tutor/server; npm test` | `tests 82, pass 82, fail 0, skipped 0` |
+| `node --check` on all changed JavaScript, with temporary `.mjs` copies for the ES modules | `22 files, 0 failures` |
+| `git --no-optional-locks diff --check` | Exit 0 |
+| `cd subtitle-tutor/e2e; npx --no-install playwright test --list` | `Total: 15 tests in 5 files` |
+| `cd subtitle-tutor/e2e; npx playwright test` | Chromium execution pending with the controller |
+
+Pending mark writes survive service worker restarts within the browser session. They use `chrome.storage.session`, which is cleared on browser restart or extension reload. Late MSE injection can observe new buffers as the player appends them.
+
+The frame election still reflects page-controlled video geometry and playback state. YouTube metadata and MSE data still cross the existing same-document MAIN-world bridges. Those bridges carry media data while the cross-frame control path uses Chrome's frame and document targeting. [Chromium messaging implementation](https://github.com/chromium/chromium/blob/main/extensions/browser/api/messaging/message_service.cc)
+
+## Proposed commit message
+
+`Fix Subtitle Tutor v2 final review findings`
+
+ succeeded in 241ms:
+# Subtitle Tutor — заметки для Claude
+
+## Цель v2
+
+Subtitle Tutor v2 — личный инструмент для изучения английского методом понятного инпута (comprehensible input). Он помогает смотреть и читать то, что уже интересно, показывает субтитры, автоматически ведёт журнал времени и принимает метки для короткого разбора по запросу.
+
+### Правила против духоты
+
+1. **Ноль действий на старт.** Кнопки «начать сессию» нет. Открыл английское видео или статью — время пошло в журнал само.
+2. **Во время инпута ноль обязательных действий.** Метка — одно нажатие, и её можно не ставить вообще.
+3. **Разбор не длиннее 5–10 минут и не больше 3 пунктов.** Остальные метки уходят в пул без разбора.
+4. **Никаких карточек, тестов, упражнений и таблиц** по умолчанию.
+5. **Разбор можно пропустить.** Просмотр без разбора всё равно засчитан.
+6. **Плохой день — русский день.** Откат ничего не ломает.
+7. **Материал бросается без объяснений.** Скучно — закрыл, взял другое.
+8. **Claude не хвалит и не подгоняет.** Сухая статистика и два варианта на следующий раз.
+
+- Распознавание только локально (Whisper)
+- Одна локальная модель LM Studio `gemma-4-12b-it-qat` для всех задач (чистка, перевод, словарь, разбор, разговор).
+- Для текстовых задач можно вернуть e4b, указав `gemma-4-e4b` в `lmstudio.modelMatch`. Claude по умолчанию выключен.
+- Сначала выключать, потом удалять
+- Данные не трогать
+
+ID расширения: kpamggeaafblehkjokfphbglobgbgbgm
+
+Актуальное состояние, текущие задачи и риски смотри в **HANDOFF.md**.
+
+## Стек
+- Расширение Chrome MV3 (`extension/`): ES-модули без сборщика; `content.js` и `yt_main.js` — классические скрипты.
+- Сервер (`server/`): Node ≥18 (используется `node:sqlite`), Express, CommonJS; Python-воркеры
+  (faster-whisper, edge-tts) в `server/.venv`; Claude через Claude Code CLI; локальная LLM через LM Studio.
+- Сервер слушает `127.0.0.1:8765` (`server/config.json`).
+
+## Команды
+- Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+- Сервер: `start.bat` (или `cd server; node server.js`)
+- Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
+- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+- Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+- Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+
+## Соглашения
+- Windows, PowerShell 5.1: без `&&`; `.ps1` с кириллицей — UTF-8 с BOM; `.bat` — только ASCII.
+- Все строки UI — через `extension/i18n.js` (ключи ru и en вместе).
+- Комментарии в коде — по-английски, кратко; общение с пользователем — по-русски.
+- Видео в `D:\mov` — файлы пользователя, только чтение.
+- Тесты не должны трогать реальный профиль `server/data/learning.db`; после тестов останавливать сервер.
+## Owner decisions (2026-12-06)
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of
+   channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the
+   side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
+   (configurable). UPDATE 2026-12-06 (owner): the SAME `gemma-4-12b-it-qat` also does cleanup /
+   translate / dictionary — one LLM + Whisper, no e4b, no model switching (fields stay configurable
+   to return a light text model later). Claude is not used by
+   default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## Global constraints (apply to every task)
+
+- **Disable, don't delete.** Old features (companion mode, assessment, recheck, quiz, eval, proactive)
+  are switched off by flags in `server/config.json → features`; their code stays until step 12.
+- **Never lose user data.** `learning.db` and `vocab.json` are kept. New tables only via
+  `CREATE TABLE IF NOT EXISTS`; no DROP, no destructive ALTER. Old tables are not deleted.
+- **Anti-boredom rules (roadmap §4) are product constraints:** zero actions to start; zero mandatory
+  actions during input; no popups, no auto-pauses, no offers, no praise, no streaks, no tests/cards.
+  The tool never pauses the video by itself.
+- **Local only for text work.** Recognition = Whisper only. cleanup / translate / translateLines /
+  segment / dictionary never call Claude. If LM Studio is down: raw Whisper text, translation and
+  dictionary unavailable, one status line says so.
+- **Content scripts never call the server directly** (page-origin CORS). They message
+  `background.js`, which calls `http://127.0.0.1:8765`.
+- **Testable extension logic:** pure logic for content scripts goes into classic-script files under
+  `extension/lib/` that define `globalThis.ST_<Name>` and end with
+  `if (typeof module !== 'undefined') module.exports = ...;` — loaded before `content.js` in
+  `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
+  exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
+- **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
+  `cd subtitle-tutor/server; npm test` (= `node --test "test/*.test.js"`). Tests use a temp dir via env
+  `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
+  or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
+  with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
+  is down.
+- **Conventions** (from `subtitle-tutor/CLAUDE.md`): Windows; `.ps1` with Cyrillic = UTF-8 BOM;
+  `.bat` ASCII only; all UI strings via `extension/i18n.js` (ru and en keys together); code
+  comments short English; Node ≥18 CommonJS on the server.
+- **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
+- Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
+  `node_modules`, `models`, logs. Never push.
+- Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+- **MV3 service worker lifetime** (audit 2026-12-06): `background.js` sleeps after ~30 s idle and
+  loses globals. Durable state goes to `chrome.storage.session` / `.local`; periodic work uses
+  `chrome.alarms` (min period 30 s), never long `setInterval`/`setTimeout` in the worker. Streams
+  from content scripts (MSE fragments, time reports) use a long-lived `chrome.runtime.connect` port.
+- **Extension e2e tests** (Playwright, installed in `subtitle-tutor/e2e/`, owner-approved): run with
+  `cd subtitle-tutor/e2e; npx playwright test`. They load the unpacked extension into Playwright's
+  bundled Chromium (`chromium.launchPersistentContext('', {channel:'chromium', args:[
+  '--disable-extensions-except=<ext>', '--load-extension=<ext>']})`) and use LOCAL test pages only
+  (never live YouTube). Bundled Chromium has no AAC/H.264: test media is WebM/Opus. If the Codex
+  sandbox cannot launch Chromium, write the tests anyway and say so — the controller runs them.
+
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'journal/watch|router.post|function (record|normalize)|status\\(400\\)|postLocalJson' server/learning/journal.js extension server/test/bg-asr.test.js; Get-Content extension/lib/video-id.js -TotalCount 30; Get-Content server/learning/journal.js -Encoding UTF8 -TotalCount 155" in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+ succeeded in 256ms:
+server/test/bg-asr.test.js:47:    postLocalJson: server,
+server/learning/journal.js:43:router.post('/watch', (req, res) => {
+server/learning/journal.js:45:  if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
+extension\background.js:39:async function postLocalJson(route, body, timeout, server) {
+extension\background.js:90:    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+extension\background.js:152:    const response = await postLocalJson('/marks', mark, 10_000);
+extension\background.js:310:    postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));
+extension\bg-asr.js:42:    return postLocalJson(route, { ...body, videoId: s.data.jobId }, timeout, s.data.server);
+extension\bg-asr.js:262:      result = postLocalJson('/translate/lines', { lines: msg.lines, from, to: from === 'ru' ? 'en' : 'ru' }, 28_000);
+extension\lib\yt-lang.js:2:  function normalize(value) {
+// Shared transcript identity and channel preferences for web videos.
+(() => {
+  function hashStr(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  const isYouTubeHost = (hostname) => /(^|\.)(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(hostname);
+
+  function youtubeId(url) {
+    if (/(^|\.)youtu\.be$/i.test(url.hostname)) return url.pathname.slice(1, 12);
+    if (isYouTubeHost(url.hostname)) {
+      return url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
+    }
+  }
+
+  function subtitleChannelKey(url, meta) {
+    if (!isYouTubeHost(url.hostname)) return url.hostname;
+    const id = youtubeId(url);
+    const channel = meta?.channelId;
+    if (typeof channel !== 'string' || !channel || isYouTubeHost(channel)) return '';
+    return !id || meta.videoId === id ? channel : '';
+  }
+
+  function webVideoId(url) {
+    try {
+      const u = new URL(url);
+      const id = youtubeId(u);
+      if (id) return 'yt:' + id;
+'use strict';
+
+const express = require('express');
+const settings = require('../settings');
+const { db, day } = require('./db');
+
+const router = express.Router();
+const watch = db.prepare(`
+  INSERT INTO watch_log (day, kind, site, channel_id, channel, video_id, title, lang, seconds)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(day, kind, site, channel_id, video_id, lang) DO UPDATE SET
+    channel = COALESCE(NULLIF(excluded.channel, ''), watch_log.channel),
+    title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+    seconds = watch_log.seconds + excluded.seconds
+`);
+const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
+const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+const totals = db.prepare(`
+  SELECT
+    COALESCE(SUM(seconds), 0) AS total,
+    COALESCE(SUM(seconds) FILTER (WHERE lang = 'en'), 0) AS en,
+    COALESCE(SUM(seconds) FILTER (WHERE day >= ?), 0) AS week,
+    COALESCE(SUM(seconds) FILTER (WHERE day >= ? AND lang = 'en'), 0) AS weekEn
+  FROM watch_log
+  WHERE day <= ? AND lang != 'excluded'
+`);
+const channels = db.prepare(`
+  SELECT channel, lang, SUM(seconds) / 3600.0 AS hours
+  FROM watch_log
+  WHERE day BETWEEN ? AND ?
+  GROUP BY channel, lang
+  ORDER BY hours DESC, channel, lang LIMIT 20
+`);
+
+const cleanText = (value) => typeof value === 'string' ? value.trim() : '';
+
+function daysAgo(today, count) {
+  const date = new Date(today);
+  date.setDate(date.getDate() - count);
+  return day(date);
+}
+
+router.post('/watch', (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
+
+  const exclusions = settings.get().journal?.excludeChannels;
+  const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+  const now = new Date();
+  const today = day(now);
+  const receivedAt = now.toISOString();
+  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  db.exec('BEGIN');
+  try {
+    pruneItems.run(expireBefore);
+    for (const item of items) {
+      if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+      const seconds = Math.max(0, Math.min(900, item.seconds));
+      if (!seconds) continue;
+
+      const channelId = cleanText(item.channelId);
+      const channel = cleanText(item.channel);
+      let lang = cleanText(item.lang).toLowerCase();
+      if (excluded.has(channelId.toLowerCase()) || excluded.has(channel.toLowerCase())) lang = 'excluded';
+      if (!/^(?:[a-z]{2}|excluded)$/.test(lang)) lang = 'unknown';
+      const date = cleanText(item.day) || today;
+      const parsed = new Date(date + 'T12:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
+      const id = cleanText(item.id);
+      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+      watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+        lang === 'en' ? cleanText(item.videoId) : '',
+        lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  res.json({ ok: true });
+});
+
+router.get('/summary', (_req, res) => {
+  const now = new Date();
+  const today = day(now);
+  const weekStart = daysAgo(now, 6);
+  const { total, en, week, weekEn } = totals.get(weekStart, weekStart, today);
+  res.json({
+    totalHours: total / 3600,
+    enHours: en / 3600,
+    weekHours: week / 3600,
+    weekEnHours: weekEn / 3600,
+    enShare: total ? en / total : 0,
+    weekEnShare: week ? weekEn / week : 0,
+    byChannel: channels.all(daysAgo(now, 29), today),
+  });
+});
+
+module.exports = router;
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\background.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\lib\queue-response.js
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 24f59455b98c549d515a2833249fa9177b346f2f..fb008f0e0037087437e9fbeadb8a44b05a72e7e0
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,6 +1,7 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+ importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
++importScripts('lib/queue-response.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -28,6 +29,7 @@
+ const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
++const { queueResponseAction } = globalThis.ST_QueueResponse;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
+@@ -36,18 +38,35 @@
+   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+ }
+ 
+-async function postLocalJson(route, body, timeout, server) {
+-  const response = await fetch((server || await localServerUrl()) + route, {
++async function postLocal(route, body, timeout, server) {
++  return fetch((server || await localServerUrl()) + route, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify(body),
+     signal: AbortSignal.timeout(timeout),
+   });
++}
++
++async function postLocalJson(route, body, timeout, server) {
++  const response = await postLocal(route, body, timeout, server);
+   const json = await response.json().catch(() => ({}));
+   if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+   return json;
+ }
+ 
++async function postQueuedJson(route, body) {
++  try {
++    const response = await postLocal(route, body, 10_000);
++    const action = queueResponseAction(response.status);
++    if (action === 'ok') await response.arrayBuffer();
++    else await response.body?.cancel().catch(() => {});
++    if (action === 'drop') console.warn(`[Subtitle Tutor] Dropping queued ${route} request after HTTP ${response.status}`);
++    return action;
++  } catch {
++    return queueResponseAction();
++  }
++}
++
+ importScripts('bg-asr.js');
+ 
+ function serializeWatchStorage(operation) {
+@@ -87,8 +106,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+-    // Appends can run during the request. Remove only the prefix the server accepted.
++    const action = await postQueuedJson('/journal/watch', { items: batch });
++    if (action === 'retry') return;
++    // Drop or acknowledge only the posted batch, preserving concurrent appends.
+     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+   }
+ }
+@@ -124,6 +144,7 @@
+ 
+ // ---------------- marks ----------------
+ const MARK_QUEUE = 'markQueue';
++const MAX_QUEUED_MARKS = 500;
+ let markStorage = Promise.resolve();
+ let markFlush = null;
+ 
+@@ -138,9 +159,13 @@
+ 
+ async function enqueueMark(body) {
+   const clientId = crypto.randomUUID();
+-  await withMarkQueue((items) => chrome.storage.session.set({
+-    [MARK_QUEUE]: [...items, { ...body, clientId }],
+-  }));
++  await withMarkQueue(async (items) => {
++    const next = [...items, { ...body, clientId }];
++    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
++    if (next.length > MAX_QUEUED_MARKS) {
++      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
++    }
++  });
+   void flushMarkQueue();
+   return { ok: true, clientId };
+ }
+@@ -149,9 +174,12 @@
+   while (true) {
+     const mark = await withMarkQueue((items) => items[0]);
+     if (!mark) return;
+-    const response = await postLocalJson('/marks', mark, 10_000);
+-    if (!response.ok) return;
+-    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
++    const action = await postQueuedJson('/marks', mark);
++    if (action === 'retry') return;
++    // The limit may have evicted this mark while its request was in flight.
++    await withMarkQueue((items) => chrome.storage.session.set({
++      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
++    }));
+   }
+ }
+ 
+@@ -167,7 +195,13 @@
+   const { isYouTubeHost } = globalThis.ST_VideoId;
+   await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+   const frames = await chrome.webNavigation.getAllFrames({ tabId });
+-  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
++  const frameIds = (frames || []).filter(({ url }) => {
++    try {
++      return isYouTubeHost(new URL(url).hostname);
++    } catch {
++      return false;
++    }
++  }).map(({ frameId }) => frameId);
+   if (frameIds.length) {
+     const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+     await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+diff --git a/subtitle-tutor/extension/lib/queue-response.js b/subtitle-tutor/extension/lib/queue-response.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d4895ed1256c9001f1b8e93f6b3dc5c02365bd
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/queue-response.js
+@@ -0,0 +1,10 @@
++(() => {
++  function queueResponseAction(status) {
++    if (status >= 200 && status < 300) return 'ok';
++    if (status >= 400 && status < 500) return 'drop';
++    return 'retry';
++  }
++
++  globalThis.ST_QueueResponse = { queueResponseAction };
++  if (typeof module !== 'undefined') module.exports = { queueResponseAction };
++})();
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\fake-server.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\marks.spec.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\queue-response.test.js
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+index 766929b983da29a6bb7a3d614f26fdc1eb6cddad..42b9037b8aeb2c217aa1bd80199dd9b6295e9e91
+--- a/subtitle-tutor/e2e/tests/fake-server.js
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -33,6 +33,7 @@
+     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+     const record = { method: req.method, path, body: null };
+     requests.push(record);
++    res.once('finish', () => { record.status = res.statusCode; });
+     res.setHeader('Content-Type', 'application/json');
+     try {
+       const chunks = [];
+@@ -57,6 +58,10 @@
+         response = { ok: true };
+         break;
+       case '/marks':
++        if (req.method === 'POST' && record.body?.kind === 'word' && !record.body.term?.trim()) {
++          res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
++          return;
++        }
+         if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+         else if (req.method === 'GET') response = { marks: [] };
+         break;
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index b7eaed02aa2725d9520bf6120db3f6f9c01cfc8a..9c838071e1ff9766aab07cfe7237795d3c97337f
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -91,6 +91,32 @@
+   await expect.poll(queued).toEqual([]);
+ });
+ 
++test('a permanently rejected mark does not block the next mark', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  const rejected = await extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => chrome.runtime.sendMessage({
++        type: 'cs:mark', body: { kind: 'word', term: '', text: 'Example cue' },
++      }),
++    });
++    return result;
++  }, url);
++  expect(rejected).toMatchObject({ ok: true, clientId: expect.any(String) });
++  const statuses = () => savedMarks(fakeServer).map(({ status }) => status);
++  await expect.poll(statuses).toEqual([400]);
++
++  await seek(video, 2);
++  await page.keyboard.press('Alt+m');
++  await expect.poll(statuses).toEqual([400, 200]);
++  expect(savedMarks(fakeServer)[1].body).toMatchObject({ kind: 'video', t: 2, url });
++  await expect.poll(() => extension.sw.evaluate(async () => {
++    return (await chrome.storage.session.get('markQueue')).markQueue;
++  })).toEqual([]);
++});
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 24f59455b98c549d515a2833249fa9177b346f2f..fb008f0e0037087437e9fbeadb8a44b05a72e7e0
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,6 +1,7 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+ importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
++importScripts('lib/queue-response.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -28,6 +29,7 @@
+ const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
++const { queueResponseAction } = globalThis.ST_QueueResponse;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
+@@ -36,18 +38,35 @@
+   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+ }
+ 
+-async function postLocalJson(route, body, timeout, server) {
+-  const response = await fetch((server || await localServerUrl()) + route, {
++async function postLocal(route, body, timeout, server) {
++  return fetch((server || await localServerUrl()) + route, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify(body),
+     signal: AbortSignal.timeout(timeout),
+   });
++}
++
++async function postLocalJson(route, body, timeout, server) {
++  const response = await postLocal(route, body, timeout, server);
+   const json = await response.json().catch(() => ({}));
+   if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+   return json;
+ }
+ 
++async function postQueuedJson(route, body) {
++  try {
++    const response = await postLocal(route, body, 10_000);
++    const action = queueResponseAction(response.status);
++    if (action === 'ok') await response.arrayBuffer();
++    else await response.body?.cancel().catch(() => {});
++    if (action === 'drop') console.warn(`[Subtitle Tutor] Dropping queued ${route} request after HTTP ${response.status}`);
++    return action;
++  } catch {
++    return queueResponseAction();
++  }
++}
++
+ importScripts('bg-asr.js');
+ 
+ function serializeWatchStorage(operation) {
+@@ -87,8 +106,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+-    // Appends can run during the request. Remove only the prefix the server accepted.
++    const action = await postQueuedJson('/journal/watch', { items: batch });
++    if (action === 'retry') return;
++    // Drop or acknowledge only the posted batch, preserving concurrent appends.
+     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+   }
+ }
+@@ -124,6 +144,7 @@
+ 
+ // ---------------- marks ----------------
+ const MARK_QUEUE = 'markQueue';
++const MAX_QUEUED_MARKS = 500;
+ let markStorage = Promise.resolve();
+ let markFlush = null;
+ 
+@@ -138,9 +159,13 @@
+ 
+ async function enqueueMark(body) {
+   const clientId = crypto.randomUUID();
+-  await withMarkQueue((items) => chrome.storage.session.set({
+-    [MARK_QUEUE]: [...items, { ...body, clientId }],
+-  }));
++  await withMarkQueue(async (items) => {
++    const next = [...items, { ...body, clientId }];
++    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
++    if (next.length > MAX_QUEUED_MARKS) {
++      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
++    }
++  });
+   void flushMarkQueue();
+   return { ok: true, clientId };
+ }
+@@ -149,9 +174,12 @@
+   while (true) {
+     const mark = await withMarkQueue((items) => items[0]);
+     if (!mark) return;
+-    const response = await postLocalJson('/marks', mark, 10_000);
+-    if (!response.ok) return;
+-    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
++    const action = await postQueuedJson('/marks', mark);
++    if (action === 'retry') return;
++    // The limit may have evicted this mark while its request was in flight.
++    await withMarkQueue((items) => chrome.storage.session.set({
++      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
++    }));
+   }
+ }
+ 
+@@ -167,7 +195,13 @@
+   const { isYouTubeHost } = globalThis.ST_VideoId;
+   await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+   const frames = await chrome.webNavigation.getAllFrames({ tabId });
+-  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
++  const frameIds = (frames || []).filter(({ url }) => {
++    try {
++      return isYouTubeHost(new URL(url).hostname);
++    } catch {
++      return false;
++    }
++  }).map(({ frameId }) => frameId);
+   if (frameIds.length) {
+     const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+     await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+diff --git a/subtitle-tutor/extension/lib/queue-response.js b/subtitle-tutor/extension/lib/queue-response.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d4895ed1256c9001f1b8e93f6b3dc5c02365bd
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/queue-response.js
+@@ -0,0 +1,10 @@
++(() => {
++  function queueResponseAction(status) {
++    if (status >= 200 && status < 300) return 'ok';
++    if (status >= 400 && status < 500) return 'drop';
++    return 'retry';
++  }
++
++  globalThis.ST_QueueResponse = { queueResponseAction };
++  if (typeof module !== 'undefined') module.exports = { queueResponseAction };
++})();
+diff --git a/subtitle-tutor/server/test/queue-response.test.js b/subtitle-tutor/server/test/queue-response.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5a9ad39063715da87dff985cc028c470e673d85
+--- /dev/null
++++ b/subtitle-tutor/server/test/queue-response.test.js
+@@ -0,0 +1,17 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { queueResponseAction } = require('../../extension/lib/queue-response');
++
++test('successful HTTP responses acknowledge the queued request', () => {
++  for (const status of [200, 201, 204, 299]) assert.equal(queueResponseAction(status), 'ok');
++});
++
++test('client errors discard the queued request', () => {
++  for (const status of [400, 403, 408, 413, 429, 499]) assert.equal(queueResponseAction(status), 'drop');
++});
++
++test('network failures, timeouts and server errors leave the request queued', () => {
++  for (const status of [undefined, 0, 500, 503, 504, 599]) assert.equal(queueResponseAction(status), 'retry');
++});
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\fake-server.js
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+index 766929b983da29a6bb7a3d614f26fdc1eb6cddad..f87a4a4ab57d813a046ab6719a5b0384e0662906
+--- a/subtitle-tutor/e2e/tests/fake-server.js
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -33,6 +33,7 @@
+     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+     const record = { method: req.method, path, body: null };
+     requests.push(record);
++    res.once('finish', () => { record.status = res.statusCode; });
+     res.setHeader('Content-Type', 'application/json');
+     try {
+       const chunks = [];
+@@ -57,6 +58,11 @@
+         response = { ok: true };
+         break;
+       case '/marks':
++        if (req.method === 'POST' && record.body?.kind === 'word' &&
++            (typeof record.body.term !== 'string' || !record.body.term.trim())) {
++          res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
++          return;
++        }
+         if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+         else if (req.method === 'GET') response = { marks: [] };
+         break;
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index b7eaed02aa2725d9520bf6120db3f6f9c01cfc8a..9c838071e1ff9766aab07cfe7237795d3c97337f
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -91,6 +91,32 @@
+   await expect.poll(queued).toEqual([]);
+ });
+ 
++test('a permanently rejected mark does not block the next mark', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  const rejected = await extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => chrome.runtime.sendMessage({
++        type: 'cs:mark', body: { kind: 'word', term: '', text: 'Example cue' },
++      }),
++    });
++    return result;
++  }, url);
++  expect(rejected).toMatchObject({ ok: true, clientId: expect.any(String) });
++  const statuses = () => savedMarks(fakeServer).map(({ status }) => status);
++  await expect.poll(statuses).toEqual([400]);
++
++  await seek(video, 2);
++  await page.keyboard.press('Alt+m');
++  await expect.poll(statuses).toEqual([400, 200]);
++  expect(savedMarks(fakeServer)[1].body).toMatchObject({ kind: 'video', t: 2, url });
++  await expect.poll(() => extension.sw.evaluate(async () => {
++    return (await chrome.storage.session.get('markQueue')).markQueue;
++  })).toEqual([]);
++});
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 24f59455b98c549d515a2833249fa9177b346f2f..fb008f0e0037087437e9fbeadb8a44b05a72e7e0
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,6 +1,7 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+ importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
++importScripts('lib/queue-response.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -28,6 +29,7 @@
+ const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
++const { queueResponseAction } = globalThis.ST_QueueResponse;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
+@@ -36,18 +38,35 @@
+   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+ }
+ 
+-async function postLocalJson(route, body, timeout, server) {
+-  const response = await fetch((server || await localServerUrl()) + route, {
++async function postLocal(route, body, timeout, server) {
++  return fetch((server || await localServerUrl()) + route, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify(body),
+     signal: AbortSignal.timeout(timeout),
+   });
++}
++
++async function postLocalJson(route, body, timeout, server) {
++  const response = await postLocal(route, body, timeout, server);
+   const json = await response.json().catch(() => ({}));
+   if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+   return json;
+ }
+ 
++async function postQueuedJson(route, body) {
++  try {
++    const response = await postLocal(route, body, 10_000);
++    const action = queueResponseAction(response.status);
++    if (action === 'ok') await response.arrayBuffer();
++    else await response.body?.cancel().catch(() => {});
++    if (action === 'drop') console.warn(`[Subtitle Tutor] Dropping queued ${route} request after HTTP ${response.status}`);
++    return action;
++  } catch {
++    return queueResponseAction();
++  }
++}
++
+ importScripts('bg-asr.js');
+ 
+ function serializeWatchStorage(operation) {
+@@ -87,8 +106,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+-    // Appends can run during the request. Remove only the prefix the server accepted.
++    const action = await postQueuedJson('/journal/watch', { items: batch });
++    if (action === 'retry') return;
++    // Drop or acknowledge only the posted batch, preserving concurrent appends.
+     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+   }
+ }
+@@ -124,6 +144,7 @@
+ 
+ // ---------------- marks ----------------
+ const MARK_QUEUE = 'markQueue';
++const MAX_QUEUED_MARKS = 500;
+ let markStorage = Promise.resolve();
+ let markFlush = null;
+ 
+@@ -138,9 +159,13 @@
+ 
+ async function enqueueMark(body) {
+   const clientId = crypto.randomUUID();
+-  await withMarkQueue((items) => chrome.storage.session.set({
+-    [MARK_QUEUE]: [...items, { ...body, clientId }],
+-  }));
++  await withMarkQueue(async (items) => {
++    const next = [...items, { ...body, clientId }];
++    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
++    if (next.length > MAX_QUEUED_MARKS) {
++      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
++    }
++  });
+   void flushMarkQueue();
+   return { ok: true, clientId };
+ }
+@@ -149,9 +174,12 @@
+   while (true) {
+     const mark = await withMarkQueue((items) => items[0]);
+     if (!mark) return;
+-    const response = await postLocalJson('/marks', mark, 10_000);
+-    if (!response.ok) return;
+-    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
++    const action = await postQueuedJson('/marks', mark);
++    if (action === 'retry') return;
++    // The limit may have evicted this mark while its request was in flight.
++    await withMarkQueue((items) => chrome.storage.session.set({
++      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
++    }));
+   }
+ }
+ 
+@@ -167,7 +195,13 @@
+   const { isYouTubeHost } = globalThis.ST_VideoId;
+   await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+   const frames = await chrome.webNavigation.getAllFrames({ tabId });
+-  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
++  const frameIds = (frames || []).filter(({ url }) => {
++    try {
++      return isYouTubeHost(new URL(url).hostname);
++    } catch {
++      return false;
++    }
++  }).map(({ frameId }) => frameId);
+   if (frameIds.length) {
+     const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+     await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+diff --git a/subtitle-tutor/extension/lib/queue-response.js b/subtitle-tutor/extension/lib/queue-response.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d4895ed1256c9001f1b8e93f6b3dc5c02365bd
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/queue-response.js
+@@ -0,0 +1,10 @@
++(() => {
++  function queueResponseAction(status) {
++    if (status >= 200 && status < 300) return 'ok';
++    if (status >= 400 && status < 500) return 'drop';
++    return 'retry';
++  }
++
++  globalThis.ST_QueueResponse = { queueResponseAction };
++  if (typeof module !== 'undefined') module.exports = { queueResponseAction };
++})();
+diff --git a/subtitle-tutor/server/test/queue-response.test.js b/subtitle-tutor/server/test/queue-response.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5a9ad39063715da87dff985cc028c470e673d85
+--- /dev/null
++++ b/subtitle-tutor/server/test/queue-response.test.js
+@@ -0,0 +1,17 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { queueResponseAction } = require('../../extension/lib/queue-response');
++
++test('successful HTTP responses acknowledge the queued request', () => {
++  for (const status of [200, 201, 204, 299]) assert.equal(queueResponseAction(status), 'ok');
++});
++
++test('client errors discard the queued request', () => {
++  for (const status of [400, 403, 408, 413, 429, 499]) assert.equal(queueResponseAction(status), 'drop');
++});
++
++test('network failures, timeouts and server errors leave the request queued', () => {
++  for (const status of [undefined, 0, 500, 503, 504, 599]) assert.equal(queueResponseAction(status), 'retry');
++});
+
+codex
+Обе очереди теперь пропускают запросы, получившие HTTP 4xx. Очередь меток ограничена 500 записями, а ответ на отправленную метку удаляет запись по её ID, даже если лимит уже вытеснил её из очереди. Запускаю проверки.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$files = @('"'extension/background.js', 'extension/lib/queue-response.js', 'server/test/queue-response.test.js', 'e2e/tests/fake-server.js', 'e2e/tests/marks.spec.js'); foreach ("'$file in $files) { node --check $file; if ($LASTEXITCODE) { exit $LASTEXITCODE } }; Write-Output "node --check: $($files.Count) files, 0 failures"' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npx --no-install playwright test --list' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm test | Select-Object -Last 23; exit $LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'function (postQueuedJson|postWatchBatches|enqueueMark|postQueuedMarks|injectContent|queueResponseAction)|MAX_QUEUED_MARKS|new URL\\(url\\)|permanently rejected|Invalid mark|test\\(' extension/background.js extension/lib/queue-response.js e2e/tests/fake-server.js e2e/tests/marks.spec.js server/test/queue-response.test.js" in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+ succeeded in 38ms:
+server/test/queue-response.test.js:7:test('successful HTTP responses acknowledge the queued request', () => {
+server/test/queue-response.test.js:11:test('client errors discard the queued request', () => {
+server/test/queue-response.test.js:15:test('network failures, timeouts and server errors leave the request queued', () => {
+e2e/tests/marks.spec.js:8:test('panel recovery injects mark dependencies into an already open video tab', async ({ staticServer, fakeServer }) => {
+e2e/tests/marks.spec.js:44:test('Alt+M and Alt+Right pressed outside the iframe mark the elected video', async ({ extension, staticServer, fakeServer }) => {
+e2e/tests/marks.spec.js:67:test('the mark dot confirms queueing while the server is unavailable and retry keeps the client ID', async ({
+e2e/tests/marks.spec.js:94:test('a permanently rejected mark does not block the next mark', async ({ extension, staticServer, fakeServer }) => {
+e2e/tests/marks.spec.js:120:test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+e2e/tests/marks.spec.js:179:test('Alt+Right is not cancelled on a page without video or selected text', async ({ extension, staticServer, fakeServer }) => {
+e2e/tests/marks.spec.js:207:test('tab-capture lag can select recent text without shifting the saved playback time', async ({ extension, staticServer, fakeServer }) => {
+e2e/tests/fake-server.js:63:          res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
+extension/background.js:57:async function postQueuedJson(route, body) {
+extension/background.js:105:async function postWatchBatches() {
+extension/background.js:147:const MAX_QUEUED_MARKS = 500;
+extension/background.js:160:async function enqueueMark(body) {
+extension/background.js:164:    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
+extension/background.js:165:    if (next.length > MAX_QUEUED_MARKS) {
+extension/background.js:166:      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
+extension/background.js:173:async function postQueuedMarks() {
+extension/background.js:192:async function injectContent(tabId) {
+extension/background.js:200:      return isYouTubeHost(new URL(url).hostname);
+extension/lib/queue-response.js:2:  function queueResponseAction(status) {
+
+ succeeded in 519ms:
+node --check: 5 files, 0 failures
+
+ succeeded in 1702ms:
+Listing tests:
+  marks.spec.js:8:1 › panel recovery injects mark dependencies into an already open video tab
+  marks.spec.js:44:1 › Alt+M and Alt+Right pressed outside the iframe mark the elected video
+  marks.spec.js:67:1 › the mark dot confirms queueing while the server is unavailable and retry keeps the client ID
+  marks.spec.js:94:1 › a permanently rejected mark does not block the next mark
+  marks.spec.js:120:1 › Alt+M and Alt+Right save cue context while the video keeps playing
+  marks.spec.js:179:1 › Alt+Right is not cancelled on a page without video or selected text
+  marks.spec.js:207:1 › tab-capture lag can select recent text without shifting the saved playback time
+  overlay.spec.js:5:1 › Alt+C streams without the panel and selects the cue at the video clock
+  overlay.spec.js:85:1 › the site preference starts the next video and navigation stops the previous stream
+  overlay.spec.js:100:1 › replacing MediaSource keeps the ASR job and forwards audio from the new buffer
+  overlay.spec.js:115:1 › an unchanged iframe resumes ASR after its tab changes URL
+  overlay.spec.js:137:1 › Alt+C shows an offline indicator without an error message over the video
+  overlay.spec.js:149:1 › opening the panel consumes lines from the existing overlay session
+  real-server.spec.js:22:1 › Alt+C on a local MSE video shows real Whisper lines over the video
+  smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes
+  watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time
+Total: 16 tests in 5 files
+
+ succeeded in 2121ms:
+✔ ignores pause and resumes accounting on the next playback interval (0.8686ms)
+✔ ignores mute and resumes accounting on the next playback interval (0.1585ms)
+✔ ignores volume 0 and resumes accounting on the next playback interval (0.0768ms)
+✔ ignores rate 0 and resumes accounting on the next playback interval (0.0677ms)
+✔ ignores a gap over 5 s, and counts wall time at 1.25× including when hidden (0.911ms)
+✔ excludes Music and configured channel names and IDs before normalizing languages (0.3009ms)
+✔ drops a chunk when the tab is currently muted (0.1403ms)
+✔ prorates the seconds after the last tab transition in the chunk when unmuted (0.0952ms)
+✔ keeps unmuted chunks when timestamps are unavailable or the transition is outside the window (0.1252ms)
+✔ a single audio track uses auto-caption language ahead of authored captions and metadata (0.905ms)
+✔ active and default multi-track IDs take precedence over auto-captions (0.2407ms)
+✔ metadata audio language falls back from microformat to video details (0.118ms)
+✔ missing audio language and authored captions alone yield null (0.0887ms)
+✔ the overlay request replies for a mismatched video or a missing author track (2.7065ms)
+✔ the overlay request responds if navigation happens during timedtext fetch (3.713ms)
+ℹ tests 85
+ℹ suites 0
+ℹ pass 85
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1476.7255
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\final-fix-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md
+index a035c844bff6d5d572f96bee43c065062f0a4371..e55f5b0c2ab5077413fe8bc027f7ce679a8ad4c7
+--- a/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md
+@@ -29,3 +29,15 @@
+ ## Proposed commit message
+ 
+ `Fix Subtitle Tutor v2 final review findings`
++
++## Fix round 2
++
++- [x] 1. HTTP 4xx responses log a warning and remove the rejected mark or watch batch. The flush continues with the next request. Network errors, timeouts and HTTP 5xx keep entries queued for retry. The Playwright regression checks that a mark receiving 400 is followed by a distinct mark receiving 200. Evidence `subtitle-tutor/extension/background.js:57`, `subtitle-tutor/extension/background.js:105`, `subtitle-tutor/extension/background.js:173`, `subtitle-tutor/extension/lib/queue-response.js:2`, `subtitle-tutor/server/test/queue-response.test.js:7`, `subtitle-tutor/e2e/tests/fake-server.js:61`, `subtitle-tutor/e2e/tests/marks.spec.js:94`.
++- [x] 2. The mark queue retains the newest 500 entries and logs a warning when it evicts older entries. An in-flight response removes its own client ID even if the limit has already evicted that ID. Evidence `subtitle-tutor/extension/background.js:147`, `subtitle-tutor/extension/background.js:160`, `subtitle-tutor/extension/background.js:173`.
++- [x] 3. Late injection skips empty and malformed frame URLs during YouTube frame selection. Evidence `subtitle-tutor/extension/background.js:192`.
++
++| Command | Output |
++| --- | --- |
++| `cd subtitle-tutor/server; npm test` | `tests 85, pass 85, fail 0, skipped 0` |
++| `node --check` on all changed JavaScript | `5 files, 0 failures` |
++| `cd subtitle-tutor/e2e; npx --no-install playwright test --list` | `Total: 16 tests in 5 files`. Chromium execution remains with the controller. |
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+index 766929b983da29a6bb7a3d614f26fdc1eb6cddad..f87a4a4ab57d813a046ab6719a5b0384e0662906
+--- a/subtitle-tutor/e2e/tests/fake-server.js
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -33,6 +33,7 @@
+     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+     const record = { method: req.method, path, body: null };
+     requests.push(record);
++    res.once('finish', () => { record.status = res.statusCode; });
+     res.setHeader('Content-Type', 'application/json');
+     try {
+       const chunks = [];
+@@ -57,6 +58,11 @@
+         response = { ok: true };
+         break;
+       case '/marks':
++        if (req.method === 'POST' && record.body?.kind === 'word' &&
++            (typeof record.body.term !== 'string' || !record.body.term.trim())) {
++          res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
++          return;
++        }
+         if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+         else if (req.method === 'GET') response = { marks: [] };
+         break;
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index b7eaed02aa2725d9520bf6120db3f6f9c01cfc8a..9c838071e1ff9766aab07cfe7237795d3c97337f
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -91,6 +91,32 @@
+   await expect.poll(queued).toEqual([]);
+ });
+ 
++test('a permanently rejected mark does not block the next mark', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  const rejected = await extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => chrome.runtime.sendMessage({
++        type: 'cs:mark', body: { kind: 'word', term: '', text: 'Example cue' },
++      }),
++    });
++    return result;
++  }, url);
++  expect(rejected).toMatchObject({ ok: true, clientId: expect.any(String) });
++  const statuses = () => savedMarks(fakeServer).map(({ status }) => status);
++  await expect.poll(statuses).toEqual([400]);
++
++  await seek(video, 2);
++  await page.keyboard.press('Alt+m');
++  await expect.poll(statuses).toEqual([400, 200]);
++  expect(savedMarks(fakeServer)[1].body).toMatchObject({ kind: 'video', t: 2, url });
++  await expect.poll(() => extension.sw.evaluate(async () => {
++    return (await chrome.storage.session.get('markQueue')).markQueue;
++  })).toEqual([]);
++});
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 24f59455b98c549d515a2833249fa9177b346f2f..fb008f0e0037087437e9fbeadb8a44b05a72e7e0
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,6 +1,7 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+ importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
++importScripts('lib/queue-response.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -28,6 +29,7 @@
+ const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
++const { queueResponseAction } = globalThis.ST_QueueResponse;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
+@@ -36,18 +38,35 @@
+   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+ }
+ 
+-async function postLocalJson(route, body, timeout, server) {
+-  const response = await fetch((server || await localServerUrl()) + route, {
++async function postLocal(route, body, timeout, server) {
++  return fetch((server || await localServerUrl()) + route, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify(body),
+     signal: AbortSignal.timeout(timeout),
+   });
++}
++
++async function postLocalJson(route, body, timeout, server) {
++  const response = await postLocal(route, body, timeout, server);
+   const json = await response.json().catch(() => ({}));
+   if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+   return json;
+ }
+ 
++async function postQueuedJson(route, body) {
++  try {
++    const response = await postLocal(route, body, 10_000);
++    const action = queueResponseAction(response.status);
++    if (action === 'ok') await response.arrayBuffer();
++    else await response.body?.cancel().catch(() => {});
++    if (action === 'drop') console.warn(`[Subtitle Tutor] Dropping queued ${route} request after HTTP ${response.status}`);
++    return action;
++  } catch {
++    return queueResponseAction();
++  }
++}
++
+ importScripts('bg-asr.js');
+ 
+ function serializeWatchStorage(operation) {
+@@ -87,8 +106,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    await postLocalJson('/journal/watch', { items: batch }, 10_000);
+-    // Appends can run during the request. Remove only the prefix the server accepted.
++    const action = await postQueuedJson('/journal/watch', { items: batch });
++    if (action === 'retry') return;
++    // Drop or acknowledge only the posted batch, preserving concurrent appends.
+     await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+   }
+ }
+@@ -124,6 +144,7 @@
+ 
+ // ---------------- marks ----------------
+ const MARK_QUEUE = 'markQueue';
++const MAX_QUEUED_MARKS = 500;
+ let markStorage = Promise.resolve();
+ let markFlush = null;
+ 
+@@ -138,9 +159,13 @@
+ 
+ async function enqueueMark(body) {
+   const clientId = crypto.randomUUID();
+-  await withMarkQueue((items) => chrome.storage.session.set({
+-    [MARK_QUEUE]: [...items, { ...body, clientId }],
+-  }));
++  await withMarkQueue(async (items) => {
++    const next = [...items, { ...body, clientId }];
++    await chrome.storage.session.set({ [MARK_QUEUE]: next.slice(-MAX_QUEUED_MARKS) });
++    if (next.length > MAX_QUEUED_MARKS) {
++      console.warn(`[Subtitle Tutor] Mark queue is full. Dropped ${next.length - MAX_QUEUED_MARKS} oldest mark(s)`);
++    }
++  });
+   void flushMarkQueue();
+   return { ok: true, clientId };
+ }
+@@ -149,9 +174,12 @@
+   while (true) {
+     const mark = await withMarkQueue((items) => items[0]);
+     if (!mark) return;
+-    const response = await postLocalJson('/marks', mark, 10_000);
+-    if (!response.ok) return;
+-    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
++    const action = await postQueuedJson('/marks', mark);
++    if (action === 'retry') return;
++    // The limit may have evicted this mark while its request was in flight.
++    await withMarkQueue((items) => chrome.storage.session.set({
++      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
++    }));
+   }
+ }
+ 
+@@ -167,7 +195,13 @@
+   const { isYouTubeHost } = globalThis.ST_VideoId;
+   await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
+   const frames = await chrome.webNavigation.getAllFrames({ tabId });
+-  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
++  const frameIds = (frames || []).filter(({ url }) => {
++    try {
++      return isYouTubeHost(new URL(url).hostname);
++    } catch {
++      return false;
++    }
++  }).map(({ frameId }) => frameId);
+   if (frameIds.length) {
+     const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
+     await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
+diff --git a/subtitle-tutor/extension/lib/queue-response.js b/subtitle-tutor/extension/lib/queue-response.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d4895ed1256c9001f1b8e93f6b3dc5c02365bd
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/queue-response.js
+@@ -0,0 +1,10 @@
++(() => {
++  function queueResponseAction(status) {
++    if (status >= 200 && status < 300) return 'ok';
++    if (status >= 400 && status < 500) return 'drop';
++    return 'retry';
++  }
++
++  globalThis.ST_QueueResponse = { queueResponseAction };
++  if (typeof module !== 'undefined') module.exports = { queueResponseAction };
++})();
+diff --git a/subtitle-tutor/server/test/queue-response.test.js b/subtitle-tutor/server/test/queue-response.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5a9ad39063715da87dff985cc028c470e673d85
+--- /dev/null
++++ b/subtitle-tutor/server/test/queue-response.test.js
+@@ -0,0 +1,17 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { queueResponseAction } = require('../../extension/lib/queue-response');
++
++test('successful HTTP responses acknowledge the queued request', () => {
++  for (const status of [200, 201, 204, 299]) assert.equal(queueResponseAction(status), 'ok');
++});
++
++test('client errors discard the queued request', () => {
++  for (const status of [400, 403, 408, 413, 429, 499]) assert.equal(queueResponseAction(status), 'drop');
++});
++
++test('network failures, timeouts and server errors leave the request queued', () => {
++  for (const status of [undefined, 0, 500, 503, 504, 599]) assert.equal(queueResponseAction(status), 'retry');
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content -LiteralPath .superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md -Encoding UTF8 -Tail 13' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 178ms:
+`Fix Subtitle Tutor v2 final review findings`
+
+## Fix round 2
+
+- [x] 1. HTTP 4xx responses log a warning and remove the rejected mark or watch batch. The flush continues with the next request. Network errors, timeouts and HTTP 5xx keep entries queued for retry. The Playwright regression checks that a mark receiving 400 is followed by a distinct mark receiving 200. Evidence `subtitle-tutor/extension/background.js:57`, `subtitle-tutor/extension/background.js:105`, `subtitle-tutor/extension/background.js:173`, `subtitle-tutor/extension/lib/queue-response.js:2`, `subtitle-tutor/server/test/queue-response.test.js:7`, `subtitle-tutor/e2e/tests/fake-server.js:61`, `subtitle-tutor/e2e/tests/marks.spec.js:94`.
+- [x] 2. The mark queue retains the newest 500 entries and logs a warning when it evicts older entries. An in-flight response removes its own client ID even if the limit has already evicted that ID. Evidence `subtitle-tutor/extension/background.js:147`, `subtitle-tutor/extension/background.js:160`, `subtitle-tutor/extension/background.js:173`.
+- [x] 3. Late injection skips empty and malformed frame URLs during YouTube frame selection. Evidence `subtitle-tutor/extension/background.js:192`.
+
+| Command | Output |
+| --- | --- |
+| `cd subtitle-tutor/server; npm test` | `tests 85, pass 85, fail 0, skipped 0` |
+| `node --check` on all changed JavaScript | `5 files, 0 failures` |
+| `cd subtitle-tutor/e2e; npx --no-install playwright test --list` | `Total: 16 tests in 5 files`. Chromium execution remains with the controller. |
+
+codex
+Исправлены все три пункта. Ответы HTTP 4xx больше не блокируют очереди, очередь меток хранит до 500 записей, а поздняя инъекция пропускает некорректные URL фреймов. [Раздел Fix round 2 добавлен в отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md).
+
+`npm test` — 85/85. Синтаксис 5 файлов проверен. Playwright обнаружил 16 сценариев, включая регрессию 400 → 200. Прогон Chromium остаётся у контроллера.
+tokens used
+286 269
+Исправлены все три пункта. Ответы HTTP 4xx больше не блокируют очереди, очередь меток хранит до 500 записей, а поздняя инъекция пропускает некорректные URL фреймов. [Раздел Fix round 2 добавлен в отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md).
+
+`npm test` — 85/85. Синтаксис 5 файлов проверен. Playwright обнаружил 16 сценариев, включая регрессию 400 → 200. Прогон Chromium остаётся у контроллера.

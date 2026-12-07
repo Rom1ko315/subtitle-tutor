@@ -1,0 +1,5 @@
+**DONE_WITH_CONCERNS.** Исправлены все 8 замечаний. Изменено 12 файлов проекта и добавлен раздел [Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-6-report.md).
+
+**Проверки** — 60 юнит-тестов прошли, синтаксис и манифест проверены, Playwright обнаружил 8 сценариев.
+
+Контроллеру осталось прогнать новые E2E-сценарии смены MediaSource и восстановления iframe, а также проверить реальный mid-roll YouTube. `real-server.spec.js` не менялся.

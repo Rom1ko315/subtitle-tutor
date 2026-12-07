@@ -1,0 +1,1261 @@
+BASE ce145322ac292b16582103aa606a9a820cbef1dd + working tree
+ subtitle-tutor/extension/background.js       |  57 ++++++++++
+ subtitle-tutor/extension/content.js          | 149 +++++++++++++++++++++++++--
+ subtitle-tutor/extension/i18n.js             |   2 +
+ subtitle-tutor/extension/learning-panel.js   |  42 +++++++-
+ subtitle-tutor/extension/lib/watch.js        |  39 +++++++
+ subtitle-tutor/extension/manifest.json       |   4 +-
+ subtitle-tutor/extension/sidepanel.css       |   2 +
+ subtitle-tutor/extension/sidepanel.html      |  11 +-
+ subtitle-tutor/extension/sidepanel.js        |   4 +-
+ subtitle-tutor/extension/yt_main.js          |  32 +++++-
+ subtitle-tutor/server/config.json            |   3 +
+ subtitle-tutor/server/learning/db.js         |   5 +
+ subtitle-tutor/server/learning/journal.js    |  90 ++++++++++++++++
+ subtitle-tutor/server/server.js              |   2 +
+ subtitle-tutor/server/test/journal.test.js   | 116 +++++++++++++++++++++
+ subtitle-tutor/server/test/watch-lib.test.js |  48 +++++++++
+ 16 files changed, 582 insertions(+), 24 deletions(-)
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 1387da5..ad743c2 100644
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -14,20 +14,72 @@ function openPlayer(hash) {
+ chrome.contextMenus.onClicked.addListener((info) => {
+   if (info.menuItemId === 'open-player') openPlayer();
+ });
+ chrome.runtime.onStartup.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+ });
+ 
+ let panelPorts = new Set();
+ let captureTabId = null;
+ 
++// ---------------- watch journal ----------------
++const WATCH_QUEUE = 'journalWatchQueue';
++const WATCH_ALARM = 'journalWatchFlush';
++let watchStorage = Promise.resolve();
++let watchFlush = null;
++
++function withWatchQueue(operation) {
++  const result = watchStorage.then(async () => {
++    const stored = await chrome.storage.session.get(WATCH_QUEUE);
++    return operation(stored[WATCH_QUEUE] || []);
++  });
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
++async function enqueueWatch(item) {
++  const count = await withWatchQueue(async (items) => {
++    items.push(item);
++    await chrome.storage.session.set({ [WATCH_QUEUE]: items });
++    return items.length;
++  });
++  if (count >= 10) void flushWatchQueue();
++}
++
++async function postWatchBatches() {
++  while (true) {
++    const batch = await withWatchQueue((items) => items.slice(0, 100));
++    if (!batch.length) return;
++    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      body: JSON.stringify({ items: batch }),
++      signal: AbortSignal.timeout(10_000),
++    });
++    if (!response.ok) return;
++    // Appends can run during the request. Remove only the prefix the server accepted.
++    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
++  }
++}
++
++function flushWatchQueue() {
++  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
++  return watchFlush;
++}
++
++chrome.alarms.onAlarm.addListener(({ name }) => {
++  if (name === WATCH_ALARM) void flushWatchQueue();
++});
++chrome.alarms.get(WATCH_ALARM).then((alarm) => {
++  if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
++}).catch(() => {});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+     chrome.runtime.sendMessage({ type: 'bg:command', command }).catch(() => {});
+     return;
+   }
+   // Panel closed: basic video control still works.
+   const t = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+   if (!t) return;
+   const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'seek-forward': { cmd: 'seekRel', value: 5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
+@@ -80,20 +132,25 @@ async function startCapture({ tabId, streamId, server, videoId }) {
+ 
+ async function stopCapture() {
+   if (captureTabId == null) return;
+   captureTabId = null;
+   await chrome.runtime.sendMessage({ type: 'off:stop', target: 'offscreen' }).catch(() => {});
+   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+   if (contexts.length) await chrome.offscreen.closeDocument().catch(() => {});
+ }
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
++  if (msg.type === 'cs:watch') {
++    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
++    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    return true;
++  }
+   if (msg.type === 'bg:capture-start') {
+     startCapture(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-stop') {
+     stopCapture().then(() => sendResponse({ ok: true }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-state') {
+     sendResponse({ tabId: captureTabId });
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index f2f14d7..aa8f56d 100644
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -1,34 +1,128 @@
+ // Content script (all frames): finds the main <video>, controls it, reports its state and subtitles
+ // (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
+-// It talks only while the side panel is open (panel heartbeat), so pages are untouched otherwise.
++// Panel features use its heartbeat. The watch journal runs independently.
+ (() => {
+   if (window.__subtitleTutorCS) return;
+   window.__subtitleTutorCS = true;
+ 
+   const isTop = window === window.top;
+   let panelSeenAt = 0;          // last heartbeat from the side panel
+   let main = null;              // main video of this frame
+   let lastTime = 0;             // currentTime before a seek
+   let ourSeekUntil = 0;         // seeks we initiated (not the user's)
+   let ourPauseUntil = 0;
+   let duckedFrom = null;        // original volume while ducked
+   let reportTimer = null;
+   let lastDomText = '';
+   let domObserver = null;
+   const sentTracks = new Map(); // track -> cue count sent
+ 
+   const panelActive = () => Date.now() - panelSeenAt < 20000;
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
++  const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
++  const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  let ytMeta = null;
++  let watchSession = null;
++  const watchFrames = new Map();
++  let watchOwner = isTop ? window : null;
++  let watchGrantedAt = -Infinity;
++  let watchAdvertised = false;
++
++  function watchPlaying() {
++    return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
++  }
++
++  function updateWatchOwner(score, nowMs) {
++    const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
++    if (!isTop) {
++      if (audibleScore || watchAdvertised) {
++        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
++        watchAdvertised = audibleScore > 0;
++      }
++      return;
++    }
++
++    let bestScore = audibleScore;
++    let owner = window;
++    for (const [frame, candidate] of watchFrames) {
++      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
++      else if (candidate.score > bestScore) {
++        bestScore = candidate.score;
++        owner = frame;
++      }
++    }
++    if (owner !== watchOwner && watchOwner !== window) {
++      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
++    }
++    watchOwner = owner;
++    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
++  }
++
++  window.addEventListener('message', ({ source, data }) => {
++    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
++        Number.isFinite(data.score) && data.score >= 0) {
++      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
++      else watchFrames.delete(source);
++    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
++      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
++      watchTick();
++    }
++  });
++
++  function flushWatch() {
++    if (!watchSession) return;
++    const seconds = watchSession.accumulator.drain();
++    watchSession.lastFlush = performance.now();
++    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
++  }
++
++  function watchTick(nowMs = performance.now()) {
++    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
++    if (!main || !ownsVideo) {
++      flushWatch();
++      watchSession = null;
++      return;
++    }
++
++    const url = new URL(location.href);
++    const urlVideoId = isYouTube && (url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/)?.[1]);
++    const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
++    const videoId = urlVideoId || meta?.videoId || '';
++    const key = videoId || url.pathname + url.search;
++    const site = url.hostname;
++    const date = new Date();
++    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
++    const lang = classifyLang(isYouTube ? meta || {} : { audioLang: document.documentElement.lang });
++    const item = {
++      kind: 'video', site, channelId: meta?.channelId || site, channel: meta?.channel || site,
++      videoId: lang === 'en' ? videoId : '', title: lang === 'en' ? meta?.title || '' : '', lang, day,
++    };
++
++    if (watchSession && (watchSession.video !== main || watchSession.src !== main.currentSrc ||
++        watchSession.key !== key || watchSession.item.day !== day ||
++        (watchSession.item.lang !== 'unknown' && watchSession.item.lang !== lang))) {
++      flushWatch();
++      watchSession = null;
++    }
++    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
++    watchSession.item = item;
++    watchSession.accumulator.tick({
++      nowMs, playing: watchPlaying(),
++      muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
++    });
++    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
++  }
+ 
+   function send(msg) {
+     if (!alive()) return stop();
++    if (msg.type === 'cs:event' && !panelActive()) return;
+     try {
+       chrome.runtime.sendMessage(msg).catch(() => {});
+     } catch {
+       stop();
+     }
+   }
+ 
+   function stop() {
+     clearInterval(reportTimer);
+     domObserver && domObserver.disconnect();
+@@ -101,36 +195,48 @@
+     ended: () => send({ type: 'cs:event', event: 'ended', state: state(), isTop }),
+     waiting: () => send({ type: 'cs:event', event: 'waiting', state: state(), isTop }),
+     playing: () => send({ type: 'cs:event', event: 'playing', state: state(), isTop }),
+     seeked: () => send({ type: 'cs:event', event: 'seeked', state: state(), isTop }),
+     loadedmetadata: () => {
+       sentTracks.clear();
+       scanTracks();
+     },
+   };
+ 
++  const watchSampleEvents = ['playing', 'waiting', 'seeking', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata'];
++  const watchFlushEvents = ['pause', 'ended'];
++  const sampleWatch = () => watchTick();
++  function sampleAndFlushWatch() {
++    watchTick();
++    flushWatch();
++  }
++
+   function attach(v) {
+     for (const [ev, fn] of Object.entries(handlers)) v.addEventListener(ev, fn);
++    for (const ev of watchSampleEvents) v.addEventListener(ev, sampleWatch);
++    for (const ev of watchFlushEvents) v.addEventListener(ev, sampleAndFlushWatch);
+     v.textTracks && v.textTracks.addEventListener('addtrack', scanTracks);
+     lastTime = v.currentTime;
+     sentTracks.clear();
+     scanTracks();
+     observeDomSubs();
+   }
+   function detach(v) {
+     for (const [ev, fn] of Object.entries(handlers)) v.removeEventListener(ev, fn);
++    for (const ev of watchSampleEvents) v.removeEventListener(ev, sampleWatch);
++    for (const ev of watchFlushEvents) v.removeEventListener(ev, sampleAndFlushWatch);
+     v.textTracks && v.textTracks.removeEventListener('addtrack', scanTracks);
+   }
+ 
+-  function report() {
++  function report(score) {
+     if (!panelActive() || !alive()) return;
+-    const s = pickMain();
++    const s = score ?? pickMain();
+     if (main) {
+       send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state() });
+       scanTracks();
+     } else if (isTop) {
+       send({ type: 'cs:video', isTop, frameUrl: location.href, score: 0, state: null });
+     }
+   }
+ 
+   // ---------------- subtitles: textTracks ----------------
+   function scanTracks() {
+@@ -347,49 +453,72 @@
+     },
+     true
+   );
+   window.addEventListener('blur', () => {
+     if (pttDown) {
+       pttDown = false;
+       send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+     }
+   });
+ 
+-  // ---------------- YouTube transcript relay (MAIN world -> extension) ----------------
+-  if (isTop && /(^|\.)youtube\.com$/.test(location.hostname)) {
++  // ---------------- YouTube metadata and transcript relay ----------------
++  if (isTop && isYouTube) {
+     window.addEventListener('message', (e) => {
+-      if (e.source !== window || !e.data || e.data.__subtitleTutor !== 'yt-transcript') return;
+-      if (!panelActive()) return;
+-      const { videoId, lang, kind, lines, error } = e.data;
+-      send({ type: 'cs:yt', videoId, lang, kind, lines, error });
++      if (e.source !== window || !e.data) return;
++      if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
++        ytMeta = e.data;
++        watchTick();
++      }
++      if (e.data.__subtitleTutor === 'yt-transcript' && panelActive()) {
++        const { videoId, lang, kind, lines, error } = e.data;
++        send({ type: 'cs:yt', videoId, lang, kind, lines, error });
++      }
+     });
++    window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
+   }
+ 
+   // ---------------- buffered audio of the player (mse_tap.js, MAIN world -> side panel) ----------------
+   const b64 = (buf) => {
+     const u8 = new Uint8Array(buf);
+     let s = '';
+     for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+     return btoa(s);
+   };
+   window.addEventListener('message', (e) => {
+     if (e.source !== window || !e.data || e.data.__stMse !== 'frag' || !panelActive()) return;
+     const f = e.data;
+     // only the main video's buffer, not an ad player's
+     if (!main || (f.src && main.currentSrc !== f.src)) return;
+     send({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
+   });
+ 
+   // ---------------- SPA navigation (top frame) ----------------
++  document.addEventListener('visibilitychange', () => {
++    if (document.hidden) sampleAndFlushWatch();
++  });
++  window.addEventListener('pagehide', () => {
++    sampleAndFlushWatch();
++    watchSession = null;
++    watchGrantedAt = -Infinity;
++    if (watchAdvertised) {
++      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
++      watchAdvertised = false;
++    }
++  });
+   let lastUrl = location.href;
+   reportTimer = setInterval(() => {
++    if (!alive()) return stop();
+     if (isTop && location.href !== lastUrl) {
+       lastUrl = location.href;
+       sentTracks.clear();
+       lastDomText = '';
+       if (panelActive()) send({ type: 'cs:nav', url: location.href });
+     }
+-    report();
++    const score = pickMain();
++    const nowMs = performance.now();
++    updateWatchOwner(score, nowMs);
++    watchTick(nowMs);
++    report(score);
+     // Safety: never leave the video ducked if the panel disappeared.
+     if (!panelActive() && duckedFrom != null) unduck();
+   }, 1000);
+ })();
+diff --git a/subtitle-tutor/extension/i18n.js b/subtitle-tutor/extension/i18n.js
+index f1833c2..10fd93e 100644
+--- a/subtitle-tutor/extension/i18n.js
++++ b/subtitle-tutor/extension/i18n.js
+@@ -104,20 +104,21 @@ const STR = {
+     as_skill_listening: 'Понимание на слух', as_skill_vocabulary: 'Словарный запас', as_skill_grammar: 'Грамматика', as_skill_speaking: 'Разговорная речь',
+     as_not_tested: 'по остальным навыкам', as_done_btn: 'Смотреть видео', as_progress_btn: 'Мой прогресс', as_close: 'Закрыть',
+     as_keys: 'Клавиши: 1–4 — вариант, 0 — «Не знаю», Enter — дальше, пробел — послушать ещё раз',
+     as_err: 'Что-то пошло не так: ', as_changed: 'Изменения',
+     lv_chip: 'Уровень', lv_first: 'Давай познакомимся, чтобы я подстроился под тебя — около 5 минут.',
+     lv_resume: 'Продолжим знакомство? Осталось около {m} мин.', lv_due: 'Пора короткой проверки уровня — около 5 минут.',
+     lv_full: 'Хочешь, я точнее подстроюсь? Давай познакомимся за 5 минут.', lv_check: 'Проверить', lv_later: 'Позже',
+     lv_changed: 'Твой уровень обновлён: {list}', lv_new_word: 'Новое для тебя слово',
+     fit_easy: 'Легко', fit_good: 'Подходит', fit_challenging: 'Сложновато', fit_hard: 'Трудно',
+     btn_progress: 'Мой прогресс', pr_title: 'Мой прогресс', pr_level: 'Уровень', pr_words: 'Выучено слов', pr_hours: 'Часов практики',
++    pr_watch: 'Английский: {total} ч всего · {week} ч за неделю · доля {share}%',
+     pr_week: 'за 7 дней', pr_chart: 'Навыки во времени', pr_resolved: 'Ошибки, которые ушли', pr_working: 'Над чем работаем',
+     pr_none_resolved: 'Пока рано — нужно несколько недель практики.', pr_history: 'История оценок', pr_export: 'Экспорт в Markdown',
+     pr_reassess: 'Переоцени меня', pr_full: 'Пройти знакомство заново', pr_empty: 'Уровень ещё не определён.', pr_date: 'Дата',
+     pr_kind_initial: 'знакомство', pr_kind_recheck: 'переоценка', pr_kind_partial: 'предварительно', pr_kind_passive: 'по прогрессу', pr_kind_self: 'самооценка',
+   },
+   en: {
+     status_idle: 'Ready', status_listening: 'Listening', status_recognizing: 'Recognizing', status_thinking: 'Thinking', status_speaking: 'Speaking',
+     video_lang: 'Video language', source: 'Text', answered_by: 'Answered by',
+     src_youtube: 'YouTube captions', src_track: 'subtitle track', src_dom: 'page subtitles', src_asr: 'speech recognition', src_none: 'none',
+     btn_play: 'Pause / play', btn_back: '−5 s', btn_fwd: '+5 s', btn_replay: 'Replay line', btn_explain: 'Explain line', btn_translate: 'Translate',
+@@ -220,20 +221,21 @@ const STR = {
+     as_skill_listening: 'Listening', as_skill_vocabulary: 'Vocabulary', as_skill_grammar: 'Grammar', as_skill_speaking: 'Speaking',
+     as_not_tested: 'from other skills', as_done_btn: 'Watch videos', as_progress_btn: 'My progress', as_close: 'Close',
+     as_keys: 'Keys: 1–4 pick, 0 "I don\'t know", Enter next, Space listen again',
+     as_err: 'Something went wrong: ', as_changed: 'Changes',
+     lv_chip: 'Level', lv_first: "Let's get to know each other so I can tune myself to you — about 5 minutes.",
+     lv_resume: 'Shall we continue getting to know each other? About {m} min left.', lv_due: 'Time for a short level check — about 5 minutes.',
+     lv_full: "Want me to tune in more precisely? Let's get to know each other in 5 minutes.", lv_check: 'Check', lv_later: 'Later',
+     lv_changed: 'Your level was updated: {list}', lv_new_word: 'New word for you',
+     fit_easy: 'Easy', fit_good: 'Good fit', fit_challenging: 'Challenging', fit_hard: 'Hard',
+     btn_progress: 'My progress', pr_title: 'My progress', pr_level: 'Level', pr_words: 'Words learned', pr_hours: 'Practice hours',
++    pr_watch: 'English: {total} h total · {week} h this week · {share}% share',
+     pr_week: 'last 7 days', pr_chart: 'Skills over time', pr_resolved: 'Mistakes that went away', pr_working: 'Working on',
+     pr_none_resolved: 'Too early — this needs a few weeks of practice.', pr_history: 'Assessment history', pr_export: 'Export to Markdown',
+     pr_reassess: 'Re-assess me', pr_full: 'Get to know me again', pr_empty: 'Level not determined yet.', pr_date: 'Date',
+     pr_kind_initial: 'get-to-know', pr_kind_recheck: 're-check', pr_kind_partial: 'preliminary', pr_kind_passive: 'from progress', pr_kind_self: 'self-assessment',
+   },
+ };
+ 
+ let lang = 'ru';
+ 
+ export function setLang(l) {
+diff --git a/subtitle-tutor/extension/learning-panel.js b/subtitle-tutor/extension/learning-panel.js
+index 43d53d9..c8855ba 100644
+--- a/subtitle-tutor/extension/learning-panel.js
++++ b/subtitle-tutor/extension/learning-panel.js
+@@ -1,30 +1,32 @@
+ // Side panel part of the learning module: level chip, first-run "let's get to know each other" card,
+ // re-check offers, "new for you" words in the subtitle line, video fit chip, practice time, "My progress".
+-import { t } from './i18n.js';
++import { getLang, t } from './i18n.js';
+ 
+ const SKILLS = ['listening', 'vocabulary', 'grammar', 'speaking'];
+ const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+ const label = (x) => {
+   if (x == null) return '—';
+   const b = Math.floor(Math.max(1, Math.min(6, x)) + 1e-9);
+   return LEVELS[b - 1] + (x - b >= 0.5 && b < 6 ? '+' : '');
+ };
+ const norm = (w) => String(w || '').toLowerCase().replace(/ё/g, 'е').replace(/[’`]/g, "'").replace(/^[^\p{L}']+|[^\p{L}']+$/gu, '');
+ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+ 
+ /**
+  * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server, features}
+  */
+ export function createLearning(ctx) {
+   const $ = (id) => document.getElementById(id);
+   let state = null; // /learning/profile response
++  let watchSummary;
++  let watchServer;
+   let profileRequest = 0;
+   let changingLevel = false;
+   let firstDismissed = false;
+   let shownOffer = null;
+   const langs = (extra = {}) => ({ targetLang: ctx.targetLang(), nativeLang: ctx.nativeLang(), ...extra });
+   const qs = () => `?targetLang=${ctx.targetLang()}&nativeLang=${ctx.nativeLang()}`;
+   const tested = () => state && state.profile && ['test', 'recheck', 'partial', 'passive'].includes(state.profile.source);
+ 
+   function openAssessment(kind) {
+     const { assessment, recheck } = ctx.features();
+@@ -199,20 +201,46 @@ export function createLearning(ctx) {
+   // ---------------------------------------------------------------- practice time
+   function practiceTick() {
+     const ts = ctx.cur();
+     const n = ctx.now();
+     if (!ts || !ts.videoId || !n || n.paused) return;
+     const tr = ctx.activeTranscript();
+     ctx.api('/learning/practice', langs({ seconds: 60, lang: ctx.videoLang(), subs: !!tr && tr.source !== 'asr' }), { timeoutMs: 5000 }).catch(() => {});
+   }
+ 
+   // ---------------------------------------------------------------- "My progress"
++  function renderWatchSummary() {
++    const format = new Intl.NumberFormat(getLang(), { maximumFractionDigits: 2 });
++    const text = watchSummary && watchServer === ctx.server() ? t('pr_watch', {
++      total: format.format(watchSummary.enHours),
++      week: format.format(watchSummary.weekEnHours),
++      share: Math.round(watchSummary.enShare * 100),
++    }) : '';
++    for (const id of ['footerWatchSummary', 'progressWatchSummary']) {
++      const line = $(id);
++      if (!line) continue;
++      line.textContent = text;
++      line.classList.toggle('hidden', !text);
++    }
++  }
++
++  async function refreshWatchSummary() {
++    const server = ctx.server();
++    try {
++      const summary = await ctx.api('/journal/summary', undefined, { timeoutMs: 8000 });
++      if (server !== ctx.server()) return;
++      watchSummary = summary;
++      watchServer = server;
++    } catch {}
++    renderWatchSummary();
++  }
++
+   function chart(history) {
+     const pts = history.filter((h) => SKILLS.some((s) => h[s] != null));
+     if (!pts.length) return '';
+     const W = 340, H = 170, L = 30, R = 10, T = 10, B = 22;
+     const t0 = pts[0].at, t1 = pts[pts.length - 1].at;
+     const x = (at) => (t1 === t0 ? L + (W - L - R) / 2 : L + ((at - t0) / (t1 - t0)) * (W - L - R));
+     const y = (v) => T + (1 - (v - 1) / 5) * (H - T - B);
+     let svg = `<svg viewBox="0 0 ${W} ${H}" class="pchart" role="img" aria-label="${esc(t('pr_chart'))}">`;
+     LEVELS.forEach((n, i) => {
+       const yy = y(i + 1);
+@@ -227,34 +255,36 @@ export function createLearning(ctx) {
+       const path = ps.map((h, j) => `${j ? 'L' : 'M'}${x(h.at).toFixed(1)},${y(h[s]).toFixed(1)}`).join('');
+       svg += `<path d="${path}" class="ln s${i + 1}"/>`;
+       for (const h of ps) svg += `<circle cx="${x(h.at).toFixed(1)}" cy="${y(h[s]).toFixed(1)}" r="4" class="pt s${i + 1}"><title>${esc(t('as_skill_' + s))}: ${label(h[s])} · ${d(h.at)}</title></circle>`;
+     });
+     return svg + '</svg>';
+   }
+ 
+   async function openProgress() {
+     const box = $('progress');
+     box.classList.remove('hidden');
+-    box.innerHTML = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div>…</div>`;
++    const header = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div id="progressWatchSummary" class="watch-summary hidden"></div>`;
++    box.innerHTML = header + '<div>…</div>';
+     $('prClose').onclick = () => box.classList.add('hidden');
++    renderWatchSummary();
+     let g;
+     try {
+       g = await ctx.api('/learning/progress' + qs(), undefined, { timeoutMs: 8000 });
+     } catch (e) {
+       box.lastElementChild.textContent = t('error') + e.message;
+       return;
+     }
+     const p = g.profile;
+     const { assessment, recheck } = ctx.features();
+     const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
+     const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
+-    let html = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div>`;
++    let html = header;
+     html += '<div class="tiles">' +
+       (assessment ? `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` : '') +
+       `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
+       `<div class="tile"><span>${esc(t('pr_hours'))}</span><b>${g.practice.hours}</b><i>${g.practice.last7} ${esc(t('pr_week'))}</i></div></div>`;
+     if (assessment && !p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
+     if (assessment && g.history.length) {
+       html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
+         SKILLS.map((s, i) => `<span><i class="sw s${i + 1}"></i>${esc(t('as_skill_' + s))} <b>${esc(last[s] || '')}</b></span>`).join('') + '</div>' + chart(g.history);
+       html += `<details><summary>${esc(t('pr_history'))}</summary><table class="ptable"><tr><th>${esc(t('pr_date'))}</th><th></th><th>Σ</th>` +
+         SKILLS.map((s) => `<th title="${esc(t('as_skill_' + s))}">${esc(t('as_skill_' + s).slice(0, 4))}</th>`).join('') + '</tr>' +
+@@ -263,20 +293,21 @@ export function createLearning(ctx) {
+     }
+     html += `<h3>${esc(t('pr_resolved'))}</h3>` + (g.resolvedMistakes.length
+       ? '<ul class="plist">' + g.resolvedMistakes.map((m) => `<li><b>${esc(m.category)}</b>: <s>${esc(m.example.wrong)}</s> → ${esc(m.example.right)}</li>`).join('') + '</ul>'
+       : `<p class="hint">${esc(t('pr_none_resolved'))}</p>`);
+     if (g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
+     if (g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
+     html += `<div class="pbtns"><button id="prExport" class="wide">${esc(t('pr_export'))}</button>` +
+       (assessment && recheck && p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
+       (assessment ? `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button>` : '') + '</div>';
+     box.innerHTML = html;
++    renderWatchSummary();
+     $('prClose').onclick = () => box.classList.add('hidden');
+     $('prExport').onclick = exportMd;
+     if ($('prReassess')) $('prReassess').onclick = () => openAssessment(tested() ? 'recheck' : 'initial');
+     if ($('prFull')) $('prFull').onclick = () => openAssessment('initial');
+   }
+ 
+   async function exportMd() {
+     try {
+       const r = await fetch(ctx.server() + '/learning/export.md' + qs());
+       const text = await r.text();
+@@ -297,29 +328,32 @@ export function createLearning(ctx) {
+     if (msg.openProgress) openProgress();
+     return true;
+   }
+ 
+   function start() {
+     $('sLevel').onchange = changeLevel;
+     $('lvlChip').onclick = openProgress;
+     $('btnProgress').onclick = openProgress;
+     refresh();
+     setInterval(refresh, 5 * 60 * 1000);
++    refreshWatchSummary();
++    setInterval(refreshWatchSummary, 5 * 60 * 1000);
+     setInterval(practiceTick, 60 * 1000);
+     setInterval(fitTick, 10 * 1000);
+   }
+ 
+   // the language pair changed: everything refers to the other profile now
+   function reset() {
+     state = null;
+     renderLevel();
+     renderBanners();
+     $('lvlChip').classList.add('hidden');
+     fitDone.clear();
+     markCache.clear();
+     fitShownFor = null;
+     shownOffer = null;
+     refresh();
++    refreshWatchSummary();
+   }
+ 
+-  return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset };
++  return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset, renderWatchSummary };
+ }
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+new file mode 100644
+index 0000000..4f0e9c7
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -0,0 +1,39 @@
++// Watch accounting shared by the content script and Node tests.
++(() => {
++  function createWatchAccumulator() {
++    let previousMs;
++    let wasPlaying = false;
++    let seconds = 0;
++    return {
++      tick({ nowMs, playing, muted, volume, rate }) {
++        const audible = playing && !muted && volume > 0 && rate > 0;
++        const gap = nowMs - previousMs;
++        if (audible && wasPlaying && gap > 0 && gap <= 5000) seconds += gap / 1000;
++        previousMs = nowMs;
++        wasPlaying = audible;
++      },
++      drain() {
++        const elapsed = seconds;
++        seconds = 0;
++        return elapsed;
++      },
++    };
++  }
++
++  function classifyLang(meta = {}, cfg = {}) {
++    const normalize = (value) => typeof value === 'string' ? value.trim().toLowerCase() : '';
++    const channelId = normalize(meta.channelId);
++    const channel = normalize(meta.channel);
++    const exclusions = cfg.journal?.excludeChannels;
++    if (normalize(meta.category) === 'music' || (Array.isArray(exclusions) && exclusions.some((entry) => {
++      const value = normalize(entry);
++      return value && (value === channelId || value === channel);
++    }))) return 'excluded';
++    const match = /^([a-z]{2})(?:[-_][a-z0-9]+)*$/.exec(normalize(meta.audioLang));
++    return match?.[1] || 'unknown';
++  }
++
++  const watch = { createWatchAccumulator, classifyLang };
++  globalThis.ST_Watch = watch;
++  if (typeof module !== 'undefined') module.exports = watch;
++})();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index bef32bd..636ced7 100644
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -1,32 +1,32 @@
+ {
+   "manifest_version": 3,
+   "name": "Subtitle Tutor",
+   "version": "1.0.0",
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqagVaKzp0ybVcQN/sSw3tKzkkTcmQ8HFofXFvJvv80/CEb6jwjXh5iEq5iAlmkRmWp7l3SXyMcjDeEfQMogn9C4+crmgWRV1lzGellEDX2fI2+aoDwZ9Tb0+eU8gWWC0Q7PPv08VVn+mTVmEWOz2xPsutzf62xmTFiP2oepiPoR3C6TzfsvIOyi3mIUt2zSj/6m5MrHlJRqFsqfrlk/wzqmuO0AUaxLRcghXVABztp4sZvcu8QwfFTYlEO3lbQmPXtuF4V7eyQNnspRVX506PebBkURqv6iwg+kMdb2Z1CCzgMTj1x+lXxpLQBXRSkdsXBvRaKM33hSHGHpNedWllwIDAQAB",
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+-  "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus"],
++  "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+   "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+     "default_title": "Subtitle Tutor",
+     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+   },
+   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+   "content_scripts": [
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+-      "js": ["content.js"],
++      "js": ["lib/watch.js", "content.js"],
+       "run_at": "document_idle"
+     },
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+       "js": ["mse_tap.js"],
+       "world": "MAIN",
+       "run_at": "document_start"
+     },
+diff --git a/subtitle-tutor/extension/sidepanel.css b/subtitle-tutor/extension/sidepanel.css
+index 3d44af4..fa8ad1e 100644
+--- a/subtitle-tutor/extension/sidepanel.css
++++ b/subtitle-tutor/extension/sidepanel.css
+@@ -142,20 +142,22 @@ body.chat-busy .chat { flex-grow: 2; }
+ .msg .meta .who { font-weight: 600; }
+ .msg .meta .who.gemma { color: var(--gemma); } .msg .meta .who.claude { color: var(--claude); }
+ .msg .meta button { background: none; border: 0; padding: 0; font-size: 12px; opacity: .7; }
+ .msg .meta button:hover { opacity: 1; }
+ 
+ .controls { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); }
+ .controls button { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 0; font-size: 14px; }
+ .controls button:hover { background: var(--accent-soft); }
+ 
+ .input { display: flex; gap: 6px; padding: 8px 10px 10px; background: var(--panel); align-items: flex-end; }
++.watch-summary { color: var(--muted); font-size: 12px; }
++footer .watch-summary { background: var(--panel); padding: 4px 10px 0; }
+ .input textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 7px 9px; font: inherit; max-height: 110px; }
+ .input button { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; height: 34px; min-width: 34px; }
+ /* "Claude paused": no own questions or pauses, stops talking; still answers the user */
+ .controls button.hushed { border-color: var(--warn); background: var(--accent-soft); }
+ .chip.hush { font: inherit; font-size: 12px; border-color: var(--warn); color: var(--warn); cursor: pointer; }
+ .mic.rec { background: var(--bad) !important; color: #fff; border-color: var(--bad) !important; animation: pulse 1s infinite; }
+ .mic.hands { border-color: var(--ok) !important; }
+ .send { background: var(--accent) !important; color: #fff; border-color: var(--accent) !important; }
+ 
+ .settings { position: fixed; inset: 0; background: var(--panel); overflow-y: auto; padding: 10px 14px 20px; z-index: 10; display: flex; flex-direction: column; gap: 8px; }
+diff --git a/subtitle-tutor/extension/sidepanel.html b/subtitle-tutor/extension/sidepanel.html
+index 7c76980..78b7e02 100644
+--- a/subtitle-tutor/extension/sidepanel.html
++++ b/subtitle-tutor/extension/sidepanel.html
+@@ -58,24 +58,27 @@
+   <section class="controls">
+     <button id="btnPlay" data-i18n-title="btn_play">⏯</button>
+     <button id="btnBack" data-i18n-title="btn_back">−5</button>
+     <button id="btnFwd" data-i18n-title="btn_fwd">+5</button>
+     <button id="btnReplay" data-i18n-title="btn_replay">🔁</button>
+     <button id="btnExplain" data-i18n-title="btn_explain">💡</button>
+     <button id="btnTranslate" data-i18n-title="btn_translate">🌐</button>
+     <button id="btnHush" class="hidden" data-i18n-title="btn_hush">🔔</button>
+   </section>
+ 
+-  <footer class="input">
+-    <textarea id="text" rows="1" data-i18n-placeholder="placeholder"></textarea>
+-    <button id="btnMic" class="mic" data-i18n-title="btn_mic">🎤</button>
+-    <button id="btnSend" class="send" data-i18n-title="btn_send">➤</button>
++  <footer>
++    <div id="footerWatchSummary" class="watch-summary hidden"></div>
++    <div class="input">
++      <textarea id="text" rows="1" data-i18n-placeholder="placeholder"></textarea>
++      <button id="btnMic" class="mic" data-i18n-title="btn_mic">🎤</button>
++      <button id="btnSend" class="send" data-i18n-title="btn_send">➤</button>
++    </div>
+   </footer>
+ 
+   <aside id="settings" class="settings hidden">
+     <div class="settings-head">
+       <h2 data-i18n="settings"></h2>
+       <button id="btnCloseSettings" class="icon">✕</button>
+     </div>
+     <label><span data-i18n="s_pair"></span>
+       <select id="sPair"><option value="ru-en" data-i18n="pair_ru_en"></option><option value="en-ru" data-i18n="pair_en_ru"></option></select>
+     </label>
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index 83e591e..023cbaa 100644
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -1767,21 +1767,21 @@ function renderMode() {
+   b.title = hushed ? t('hush_resume') : t('btn_hush');
+   $('hushChip').classList.toggle('hidden', !features?.companionMode || !hushed);
+   $('btnQuiz').classList.toggle('hidden', !features?.quiz);
+   $('proactiveSettings').classList.toggle('hidden', !features?.companionMode || !features?.proactive);
+   $('btnMic').classList.toggle('hands', S.micMode === 'handsfree' && handsFree);
+ }
+ 
+ function bindSettings() {
+   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
+-  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
++  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); learning.renderWatchSummary(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
+   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
+   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
+   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
+   on('sRate', 'change', () => { saveSettings(); pushServerSettings(); });
+   on('sQuestions', 'change', (e) => { S.questionEveryMin = Math.max(1, Number(e.target.value) || 5); saveSettings(); });
+   on('sAskPause', 'change', (e) => { S.askOnPause = e.target.checked; saveSettings(); });
+   on('sAskLong', 'change', (e) => { S.askOnLongLine = e.target.checked; saveSettings(); });
+   on('sMicMode', 'change', (e) => { S.micMode = e.target.value; saveSettings(); setHandsFree(S.micMode === 'handsfree'); });
+   on('sUserSpeech', 'change', (e) => { S.userSpeech = e.target.value; saveSettings(); });
+   on('sAutoResume', 'change', (e) => { S.autoResume = e.target.checked; saveSettings(); });
+@@ -1995,21 +1995,21 @@ function hello() {
+   if (tabId == null) return;
+   if (isPlayerUrl(tabState(tabId).url)) chrome.runtime.sendMessage({ type: 'panel:hello', tabId }).catch(() => {});
+   else chrome.tabs.sendMessage(tabId, { type: 'panel:hello' }).catch(() => {});
+ }
+ 
+ // Tabs opened before the extension was installed have no content script yet.
+ async function ensureInjected(id) {
+   const ts = tabState(id);
+   if (ts.frames.size || id !== tabId || isPlayerUrl(ts.url)) return;
+   try {
+-    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['content.js'] });
++    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'content.js'] });
+     if (/youtube\.com/.test(ts.url)) await chrome.scripting.executeScript({ target: { tabId: id }, files: ['yt_main.js'], world: 'MAIN' });
+     hello();
+     requestYoutube(id);
+   } catch {}
+ }
+ 
+ // The YouTube transcript request can be lost (page still loading, SPA navigation, an ad): ask again.
+ function ytRetryTick() {
+   const ts = cur();
+   if (!ts || !ts.videoId || !ts.videoId.startsWith('yt:') || ts.ytError) return;
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index c1e1f98..f270b94 100644
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -144,20 +144,42 @@
+       const a = player().getAudioTrack && player().getAudioTrack();
+       const m = JSON.stringify(a || {}).match(/"id":"([a-z]{2,3})(?:-[A-Za-z]+)?\.\d+"/);
+       if (m) return m[1];
+     } catch {}
+     const r = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+     const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
+     const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
+     return m ? m[1] : null;
+   }
+ 
++  let metaTimer;
++  function publishMeta(attempt = 0) {
++    clearTimeout(metaTimer);
++    const pr = playerResponse();
++    const details = pr?.videoDetails;
++    const micro = pr?.microformat?.playerMicroformatRenderer;
++    if (details?.videoId) {
++      window.postMessage({
++        __subtitleTutor: 'yt-meta',
++        videoId: details.videoId,
++        audioLang: audioLang(pr),
++        channelId: details.channelId || micro?.externalChannelId || '',
++        channel: details.author || micro?.ownerChannelName || '',
++        title: details.title || micro?.title?.simpleText || '',
++        category: micro?.category || details.category || '',
++      }, '*');
++    }
++    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
++      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
++    }
++  }
++
+   function chooseTrack(tracks, audio) {
+     const lang = (t) => (t.languageCode || '').slice(0, 2);
+     if (audio) {
+       const same = tracks.filter((t) => lang(t) === audio);
+       const pick = same.find((t) => t.kind !== 'asr') || same.find((t) => t.kind === 'asr');
+       if (pick) return pick;
+     }
+     const asr = tracks.find((t) => t.kind === 'asr');
+     const spoken = asr ? lang(asr) : null; // auto captions reveal the spoken language
+     return (
+@@ -211,17 +233,23 @@
+       }, 10000),
+     };
+     try {
+       const p = player();
+       p.loadModule && p.loadModule('captions');
+       p.setOption && p.setOption('captions', 'track', { languageCode: track.languageCode, kind: track.kind });
+     } catch {}
+   }
+ 
+   window.addEventListener('message', (e) => {
+-    if (e.source === window && e.data && e.data.__subtitleTutor === 'yt-refetch') {
++    if (e.source !== window) return;
++    if (e.data?.__subtitleTutor === 'yt-meta-request') publishMeta();
++    if (e.data?.__subtitleTutor === 'yt-refetch') {
+       active = true;
+       load(true);
+     }
+   });
+-  document.addEventListener('yt-navigate-finish', () => active && setTimeout(() => load(false), 800));
++  document.addEventListener('yt-navigate-finish', () => {
++    publishMeta();
++    if (active) setTimeout(() => load(false), 800);
++  });
++  publishMeta();
+ })();
+diff --git a/subtitle-tutor/server/config.json b/subtitle-tutor/server/config.json
+index 5d4276e..7e4bc7d 100644
+--- a/subtitle-tutor/server/config.json
++++ b/subtitle-tutor/server/config.json
+@@ -1,19 +1,22 @@
+ {
+   "server": {
+     "host": "127.0.0.1",
+     "port": 8765,
+     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+   },
+   "python": "",
+   "claudeEnabled": false,
+   "tutorProvider": "lmstudio",
++  "journal": {
++    "excludeChannels": []
++  },
+   "features": {
+     "companionMode": false,
+     "proactive": false,
+     "assessment": false,
+     "recheck": false,
+     "quiz": false,
+     "evalTracking": false,
+     "dualSubtitles": false
+   },
+   "profile": "balance",
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 4e91d41..95f34f6 100644
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -37,20 +37,25 @@ CREATE TABLE IF NOT EXISTS words (
+ );
+ CREATE TABLE IF NOT EXISTS events (
+   id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT, at INTEGER, day TEXT,
+   type TEXT, skill TEXT, value REAL, level REAL, meta TEXT
+ );
+ CREATE INDEX IF NOT EXISTS events_at ON events(target, at);
+ CREATE TABLE IF NOT EXISTS practice (
+   target TEXT, day TEXT, seconds INTEGER DEFAULT 0, nosubs_seconds INTEGER DEFAULT 0,
+   PRIMARY KEY (target, day)
+ );
++CREATE TABLE IF NOT EXISTS watch_log (
++  day TEXT, kind TEXT, site TEXT, channel_id TEXT, channel TEXT, video_id TEXT,
++  title TEXT, lang TEXT, seconds REAL,
++  PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
++);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+ const now = () => Date.now();
+ function day(ts = now()) {
+   const d = new Date(ts);
+   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+ }
+ const json = (s, def) => {
+   try {
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+new file mode 100644
+index 0000000..342aa60
+--- /dev/null
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -0,0 +1,90 @@
++'use strict';
++
++const express = require('express');
++const settings = require('../settings');
++const { db, day } = require('./db');
++
++const router = express.Router();
++const watch = db.prepare(`
++  INSERT INTO watch_log (day, kind, site, channel_id, channel, video_id, title, lang, seconds)
++  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
++  ON CONFLICT(day, kind, site, channel_id, video_id, lang) DO UPDATE SET
++    channel = COALESCE(NULLIF(excluded.channel, ''), watch_log.channel),
++    title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
++    seconds = watch_log.seconds + excluded.seconds
++`);
++const totals = db.prepare(`
++  SELECT
++    COALESCE(SUM(seconds), 0) AS total,
++    COALESCE(SUM(seconds) FILTER (WHERE lang = 'en'), 0) AS en,
++    COALESCE(SUM(seconds) FILTER (WHERE day >= ?), 0) AS week,
++    COALESCE(SUM(seconds) FILTER (WHERE day >= ? AND lang = 'en'), 0) AS weekEn
++  FROM watch_log
++  WHERE day <= ? AND lang != 'excluded'
++`);
++const channels = db.prepare(`
++  SELECT channel, lang, SUM(seconds) / 3600.0 AS hours
++  FROM watch_log
++  WHERE day BETWEEN ? AND ?
++  GROUP BY channel, lang
++  ORDER BY hours DESC, channel, lang LIMIT 20
++`);
++
++const cleanText = (value) => typeof value === 'string' ? value.trim() : '';
++
++function daysAgo(today, count) {
++  const date = new Date(today);
++  date.setDate(date.getDate() - count);
++  return day(date);
++}
++
++router.post('/watch', (req, res) => {
++  const items = req.body?.items;
++  if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
++
++  const exclusions = settings.get().journal?.excludeChannels;
++  const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
++  const today = day();
++  db.exec('BEGIN');
++  try {
++    for (const item of items) {
++      if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
++      const seconds = Math.max(0, Math.min(900, item.seconds));
++
++      const channelId = cleanText(item.channelId);
++      const channel = cleanText(item.channel);
++      let lang = cleanText(item.lang).toLowerCase();
++      if (excluded.has(channelId.toLowerCase()) || excluded.has(channel.toLowerCase())) lang = 'excluded';
++      if (!/^(?:[a-z]{2}|excluded)$/.test(lang)) lang = 'unknown';
++      const date = cleanText(item.day) || today;
++      const parsed = new Date(date + 'T12:00:00Z');
++      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      watch.run(date, item.kind, cleanText(item.site), channelId, channel,
++        lang === 'en' ? cleanText(item.videoId) : '',
++        lang === 'en' ? cleanText(item.title) : '', lang, seconds);
++    }
++    db.exec('COMMIT');
++  } catch (error) {
++    db.exec('ROLLBACK');
++    throw error;
++  }
++  res.json({ ok: true });
++});
++
++router.get('/summary', (_req, res) => {
++  const now = new Date();
++  const today = day(now);
++  const weekStart = daysAgo(now, 6);
++  const { total, en, week, weekEn } = totals.get(weekStart, weekStart, today);
++  res.json({
++    totalHours: total / 3600,
++    enHours: en / 3600,
++    weekHours: week / 3600,
++    weekEnHours: weekEn / 3600,
++    enShare: total ? en / total : 0,
++    weekEnShare: week ? weekEn / week : 0,
++    byChannel: channels.all(daysAgo(now, 29), today),
++  });
++});
++
++module.exports = router;
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 2cc73d8..b3fd9f4 100644
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -10,20 +10,21 @@ const { isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+ const lm = require('./lmstudio');
+ const router = require('./router');
+ const resources = require('./resources');
+ const vocab = require('./vocab');
+ const local = require('./local');
+ const media = require('./local/media');
+ const learning = require('./learning/routes');
++const journal = require('./learning/journal');
+ const adapt = require('./learning/adapt');
+ const passive = require('./learning/passive');
+ const streamAsr = require('./stream-asr');
+ const { detectLang } = require('./lang');
+ const log = require('./log').logger('server');
+ 
+ const VERSION = require('./package.json').version;
+ const startedAt = Date.now();
+ const app = express();
+ 
+@@ -55,20 +56,21 @@ app.use((req, res, next) => {
+   });
+   res.once('close', abort);
+   next();
+ });
+ 
+ app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+ app.use(express.json({ limit: '5mb' }));
+ app.use('/local', local.router);
+ app.use('/assess', learning.assess);
+ app.use('/learning', learning.learning);
++app.use('/journal', journal);
+ 
+ const wrap = (fn) => (req, res) =>
+   Promise.resolve(fn(req, res)).catch((e) => {
+     if (req.modelSignal.aborted) return;
+     log.error(`${req.method} ${req.path}: ${e.message}`);
+     const detail = e.code === 'local_failed' ? e.detail : undefined;
+     res.status(e.status || 500).json({ error: e.message, detail, errors: e.errors });
+   });
+ 
+ function bad(msg) {
+diff --git a/subtitle-tutor/server/test/journal.test.js b/subtitle-tutor/server/test/journal.test.js
+new file mode 100644
+index 0000000..585d358
+--- /dev/null
++++ b/subtitle-tutor/server/test/journal.test.js
+@@ -0,0 +1,116 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const os = require('node:os');
++const path = require('node:path');
++const { before, beforeEach, after, test } = require('node:test');
++const { once } = require('node:events');
++
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-tutor-journal-'));
++process.env.ST_DATA_DIR = tmp;
++process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
++process.env.ST_LOG_DIR = path.join(tmp, 'logs');
++
++const { app } = require('../server');
++const settings = require('../settings');
++const { db, day } = require('../learning/db');
++
++let server;
++let url;
++before(async () => {
++  server = app.listen(0, '127.0.0.1');
++  await once(server, 'listening');
++  url = 'http://127.0.0.1:' + server.address().port + '/journal';
++});
++beforeEach(() => db.exec('DELETE FROM watch_log'));
++after(async () => {
++  if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
++  db.close();
++  fs.rmSync(tmp, { recursive: true, force: true });
++});
++
++async function request(route, items) {
++  const options = { signal: AbortSignal.timeout(5000) };
++  if (items) Object.assign(options, {
++    method: 'POST',
++    headers: { 'Content-Type': 'application/json' },
++    body: JSON.stringify({ items }),
++  });
++  const response = await fetch(url + route, options);
++  const data = await response.json();
++  assert.equal(response.status, 200, JSON.stringify(data));
++  return data;
++}
++
++const video = {
++  kind: 'video', site: 'www.youtube.com', channelId: 'UCvideo', channel: 'Video channel',
++  videoId: 'abc', title: 'Title', lang: 'en', seconds: 12.5,
++};
++
++test('upserts fractional seconds per item, clamps each item, and defaults to the local day', async () => {
++  await request('/watch', [video, { ...video, seconds: -100 }, { ...video, seconds: 1200 }]);
++  await request('/watch', [{ ...video, title: '', seconds: 3 }]);
++  const rows = db.prepare('SELECT day, title, video_id, seconds FROM watch_log').all();
++  assert.deepEqual(rows.map((row) => ({ ...row })), [
++    { day: day(), title: 'Title', video_id: 'abc', seconds: 915.5 },
++  ]);
++  await request('/watch', [{ ...video, seconds: -100, videoId: 'clamped-to-zero' }]);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log WHERE video_id = ?').get('clamped-to-zero').seconds, 0);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM practice').get().n, 0);
++});
++
++test('excludes channel names and IDs case-insensitively and strips non-English video metadata', async (t) => {
++  const config = settings.get();
++  t.mock.method(settings, 'get', () => ({ ...config, journal: { excludeChannels: ['skip NAME', 'uCskip'] } }));
++  await request('/watch', [
++    { ...video, channelId: 'name', channel: 'Skip Name' },
++    { ...video, channelId: 'UCskip', channel: 'Unrelated name' },
++    { ...video, channelId: 'foreign', lang: 'es' },
++    { ...video, channelId: 'foreign', lang: 'es', videoId: 'other', title: 'Other' },
++    { ...video, channelId: 'music', lang: 'excluded' },
++  ]);
++  const rows = db.prepare('SELECT channel_id, title, video_id, lang, seconds FROM watch_log ORDER BY channel_id').all();
++  assert.deepEqual(rows.map((r) => [r.channel_id, r.title, r.video_id, r.lang, r.seconds]), [
++    ['UCskip', '', '', 'excluded', 12.5],
++    ['foreign', '', '', 'es', 25],
++    ['music', '', '', 'excluded', 12.5],
++    ['name', '', '', 'excluded', 12.5],
++  ]);
++});
++
++test('summary uses non-excluded totals and shares, seven local dates and the last 30 days by channel', async () => {
++  const date = new Date();
++  const ago = (n) => day(new Date(date.getFullYear(), date.getMonth(), date.getDate() - n, 12));
++  assert.deepEqual(await request('/summary'), {
++    totalHours: 0, enHours: 0, weekHours: 0, weekEnHours: 0, enShare: 0, weekEnShare: 0, byChannel: [],
++  });
++  await request('/watch', [
++    { ...video, day: ago(6), seconds: 900 },
++    { ...video, day: ago(7), seconds: 900 },
++    { ...video, day: ago(30), channelId: 'old', channel: 'Old English', seconds: 900 },
++    { ...video, day: ago(29), kind: 'reading', site: 'example.com', channelId: 'example.com', channel: 'Example', lang: 'es', seconds: 900 },
++    { ...video, day: ago(0), channelId: 'unknown', channel: 'Unknown', lang: 'unknown', seconds: 900 },
++    { ...video, day: ago(0), channelId: 'music', channel: 'Music', lang: 'excluded', seconds: 900 },
++    { ...video, day: ago(-1), channelId: 'future', channel: 'Future', seconds: 900 },
++  ]);
++  assert.deepEqual(await request('/summary'), {
++    totalHours: 1.25, enHours: 0.75, weekHours: 0.5, weekEnHours: 0.25, enShare: 0.6, weekEnShare: 0.5,
++    byChannel: [
++      { channel: 'Video channel', lang: 'en', hours: 0.5 },
++      { channel: 'Example', lang: 'es', hours: 0.25 },
++      { channel: 'Music', lang: 'excluded', hours: 0.25 },
++      { channel: 'Unknown', lang: 'unknown', hours: 0.25 },
++    ],
++  });
++});
++
++test('channel breakdown returns the 20 largest hour totals', async () => {
++  await request('/watch', Array.from({ length: 22 }, (_, i) => ({
++    ...video, channelId: `channel-${i}`, channel: `Channel ${i}`, seconds: (i + 1) * 10,
++  })));
++  const { byChannel } = await request('/summary');
++  assert.equal(byChannel.length, 20);
++  assert.equal(byChannel[0].channel, 'Channel 21');
++  assert.equal(byChannel[19].channel, 'Channel 2');
++});
+diff --git a/subtitle-tutor/server/test/watch-lib.test.js b/subtitle-tutor/server/test/watch-lib.test.js
+new file mode 100644
+index 0000000..b35757b
+--- /dev/null
++++ b/subtitle-tutor/server/test/watch-lib.test.js
+@@ -0,0 +1,48 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const { test } = require('node:test');
++const { createWatchAccumulator, classifyLang } = require('../../extension/lib/watch');
++
++for (const [label, inactive] of Object.entries({
++  pause: { playing: false },
++  mute: { muted: true },
++  'volume 0': { volume: 0 },
++  'rate 0': { rate: 0 },
++})) {
++  test(`ignores ${label} and resumes accounting on the next playback interval`, () => {
++    const watch = createWatchAccumulator();
++    const active = { playing: true, muted: false, volume: 1, rate: 1, visible: true };
++    watch.tick({ ...active, nowMs: 0 });
++    watch.tick({ ...active, nowMs: 1000 });
++    watch.tick({ ...active, ...inactive, nowMs: 2000 });
++    watch.tick({ ...active, ...inactive, nowMs: 3000 });
++    watch.tick({ ...active, nowMs: 4000 });
++    watch.tick({ ...active, nowMs: 5000 });
++    assert.equal(watch.drain(), 2);
++    assert.equal(watch.drain(), 0);
++  });
++}
++
++test('ignores a gap over 5 s, and counts wall time at 1.25× including when hidden', () => {
++  const watch = createWatchAccumulator();
++  const active = { playing: true, muted: false, volume: 1, rate: 1.25, visible: false };
++  watch.tick({ ...active, nowMs: 0 });
++  watch.tick({ ...active, nowMs: 5000 });
++  watch.tick({ ...active, nowMs: 10001 });
++  watch.tick({ ...active, nowMs: 11501 });
++  assert.equal(watch.drain(), 6.5);
++  watch.tick({ ...active, nowMs: 12501 });
++  assert.equal(watch.drain(), 1);
++});
++
++test('excludes Music and configured channel names and IDs before normalizing languages', () => {
++  const cfg = { journal: { excludeChannels: ['music channel', 'UC123'] } };
++  assert.equal(classifyLang({ category: 'Music', audioLang: 'en' }), 'excluded');
++  assert.equal(classifyLang({ channel: ' Music Channel ', audioLang: 'en' }, cfg), 'excluded');
++  assert.equal(classifyLang({ channelId: 'uc123', audioLang: 'en' }, cfg), 'excluded');
++  assert.equal(classifyLang({ audioLang: 'EN-us' }), 'en');
++  assert.equal(classifyLang({ audioLang: 'pt_BR' }), 'pt');
++  assert.equal(classifyLang({ audioLang: null }), 'unknown');
++  assert.equal(classifyLang({ audioLang: 'English' }), 'unknown');
++});

@@ -1,0 +1,1714 @@
+BASE b8fcdd676115e4d0a90a8ae4fa472f3b3ad75c4c + working tree
+ subtitle-tutor/extension/i18n.js           |   4 +
+ subtitle-tutor/extension/learning-panel.js |  69 ++++++++++++---
+ subtitle-tutor/extension/sidepanel.html    |  23 +++--
+ subtitle-tutor/extension/sidepanel.js      | 135 ++++++++++++++++++++++++-----
+ subtitle-tutor/server/claude.js            |   4 +-
+ subtitle-tutor/server/config.json          |   9 ++
+ subtitle-tutor/server/learning/routes.js   |  43 ++++++---
+ subtitle-tutor/server/prompts.js           |  27 ++++--
+ subtitle-tutor/server/router.js            |  32 ++++---
+ subtitle-tutor/server/server.js            |  25 +++---
+ subtitle-tutor/server/test/quiet.test.js   | 134 ++++++++++++++++++++++++++++
+ 11 files changed, 416 insertions(+), 89 deletions(-)
+diff --git a/subtitle-tutor/extension/i18n.js b/subtitle-tutor/extension/i18n.js
+index 5b201dc..129d9fe 100644
+--- a/subtitle-tutor/extension/i18n.js
++++ b/subtitle-tutor/extension/i18n.js
+@@ -23,20 +23,22 @@ const STR = {
+     asr_failed: 'Не удалось захватить звук вкладки: ',
+     asr_need_click: 'Chrome не даёт слушать вкладку без вашего разрешения. Нажмите «Распознавать звук вкладки» — откроется окно выбора вкладки.',
+     asr_st_starting: 'Распознавание: запускаю…',
+     asr_st_paused: 'Распознавание ждёт: видео на паузе',
+     asr_st_silent: 'Распознавание включено, но звука вкладки не слышно — видео идёт, звук не выключен?',
+     asr_st_hearing: 'Слышу звук вкладки, распознаю…',
+     asr_st_nospeech: 'Звук идёт, но речи пока нет (музыка, заставка?)',
+     asr_st_ok: 'Распознавание работает · фраз: {n} · текст внизу',
+     pane_live: '↓ к текущей фразе',
+     pane_trans: 'Перевод под каждой репликой: вкл/выкл',
++    pane_trans_line: 'Перевести строку: Alt + клик',
++    s_level: 'Мой уровень', s_level_simple: 'простое', s_level_subs: 'с субтитрами', s_level_nosubs: 'без субтитров',
+     pane_resize: 'Потяните, чтобы изменить высоту; двойной щелчок — автоматически',
+     asr_st_err: 'Распознавание: ошибка — {e}',
+     asr_st_offline: 'Распознавание: сервер не отвечает — запущен ли start.bat?',
+     asr_st_ahead: 'Распознавание из буфера плеера: текст готов на {n} с вперёд',
+     asr_st_catchup: 'Распознавание из буфера плеера: догоняю видео…',
+     asr_dom_found: 'Нашёл субтитры на странице — распознавание звука больше не нужно, остановил.',
+     asr_pick: 'В окне Chrome выберите вкладку с видео, включите «Также поделиться звуком вкладки» и нажмите «Поделиться».',
+     asr_pick_cancel: 'вкладка не выбрана.',
+     asr_pick_noaudio: 'звук не передан — при выборе вкладки включите переключатель «Также поделиться звуком вкладки».',
+     mic_denied: 'Нет доступа к микрофону. Нажмите, чтобы выдать разрешение.',
+@@ -135,20 +137,22 @@ const STR = {
+     asr_failed: 'Could not capture tab audio: ',
+     asr_need_click: 'Chrome does not let the extension listen to a tab without your permission. Click "Recognize tab audio" to pick the tab.',
+     asr_st_starting: 'Recognition: starting…',
+     asr_st_paused: 'Recognition is waiting: the video is paused',
+     asr_st_silent: 'Recognition is on, but no tab sound is coming — is the video playing and not muted?',
+     asr_st_hearing: 'Hearing the tab sound, recognizing…',
+     asr_st_nospeech: 'Sound is coming, but no speech yet (music, intro?)',
+     asr_st_ok: 'Recognition works · lines: {n} · text below',
+     pane_live: '↓ to the current line',
+     pane_trans: 'Translation under each line: on/off',
++    pane_trans_line: 'Translate line: Alt + click',
++    s_level: 'My level', s_level_simple: 'simple material', s_level_subs: 'with subtitles', s_level_nosubs: 'without subtitles',
+     pane_resize: 'Drag to change the height; double click for automatic',
+     asr_st_err: 'Recognition: error — {e}',
+     asr_st_offline: 'Recognition: the server does not answer — is start.bat running?',
+     asr_st_ahead: 'Recognition from the player buffer: text ready {n} s ahead',
+     asr_st_catchup: 'Recognition from the player buffer: catching up with the video…',
+     asr_dom_found: 'Found subtitles on the page — speech recognition is no longer needed, stopped it.',
+     asr_pick: 'In the Chrome dialog pick the tab with the video, turn on "Also share tab audio" and click "Share".',
+     asr_pick_cancel: 'no tab was picked.',
+     asr_pick_noaudio: 'no sound was shared — turn on "Also share tab audio" when picking the tab.',
+     mic_denied: 'No microphone access. Click to grant permission.',
+diff --git a/subtitle-tutor/extension/learning-panel.js b/subtitle-tutor/extension/learning-panel.js
+index 662bb5d..ff02b3f 100644
+--- a/subtitle-tutor/extension/learning-panel.js
++++ b/subtitle-tutor/extension/learning-panel.js
+@@ -6,79 +6,114 @@ const SKILLS = ['listening', 'vocabulary', 'grammar', 'speaking'];
+ const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+ const label = (x) => {
+   if (x == null) return '—';
+   const b = Math.floor(Math.max(1, Math.min(6, x)) + 1e-9);
+   return LEVELS[b - 1] + (x - b >= 0.5 && b < 6 ? '+' : '');
+ };
+ const norm = (w) => String(w || '').toLowerCase().replace(/ё/g, 'е').replace(/[’`]/g, "'").replace(/^[^\p{L}']+|[^\p{L}']+$/gu, '');
+ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+ 
+ /**
+- * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server}
++ * ctx: {api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript, server, features}
+  */
+ export function createLearning(ctx) {
+   const $ = (id) => document.getElementById(id);
+   let state = null; // /learning/profile response
++  let profileRequest = 0;
++  let changingLevel = false;
+   let firstDismissed = false;
+   let shownOffer = null;
+   const langs = (extra = {}) => ({ targetLang: ctx.targetLang(), nativeLang: ctx.nativeLang(), ...extra });
+   const qs = () => `?targetLang=${ctx.targetLang()}&nativeLang=${ctx.nativeLang()}`;
+   const tested = () => state && state.profile && ['test', 'recheck', 'partial', 'passive'].includes(state.profile.source);
+ 
+   function openAssessment(kind) {
+-    const k = kind || (tested() ? 'recheck' : 'initial');
++    const { assessment, recheck } = ctx.features();
++    const k = kind || (tested() && recheck ? 'recheck' : 'initial');
++    if (!assessment || (k === 'recheck' && !recheck)) return;
+     chrome.tabs.create({ url: chrome.runtime.getURL(`assess.html?kind=${k}`) });
+   }
+ 
+   // ---------------------------------------------------------------- profile, banners
++  function renderLevel() {
++    const level = $('sLevel');
++    const value = state?.profile?.overallValue;
++    level.value = value == null ? '' : value < 2.75 ? 'simple' : value < 4 ? 'subs' : 'nosubs';
++    level.disabled = !state || changingLevel;
++  }
++
++  async function changeLevel() {
++    const body = langs({ choice: $('sLevel').value, force: ctx.features().assessment === false });
++    const server = ctx.server();
++    changingLevel = true;
++    $('sLevel').disabled = true;
++    try {
++      await ctx.api('/learning/self', body);
++      await refresh();
++    } catch (e) {
++      if (server === ctx.server() && body.targetLang === ctx.targetLang()) ctx.addMsg('system', t('error') + e.message);
++    } finally {
++      changingLevel = false;
++      renderLevel();
++    }
++  }
++
+   async function refresh() {
++    const request = ++profileRequest;
++    let result;
+     try {
+-      state = await ctx.api('/learning/profile' + qs(), undefined, { timeoutMs: 8000 });
++      result = await ctx.api('/learning/profile' + qs(), undefined, { timeoutMs: 8000 });
+     } catch {
+       return;
+     }
++    if (request !== profileRequest) return;
++    state = result;
++    renderLevel();
+     const p = state.profile;
++    const { assessment, recheck } = ctx.features();
+     const chip = $('lvlChip');
+-    chip.classList.toggle('hidden', !p);
++    chip.classList.toggle('hidden', !assessment || !p);
+     if (p) {
+       chip.querySelector('b').textContent = p.overall;
+       chip.title = SKILLS.map((s) => `${t('as_skill_' + s)}: ${p.skills[s].label}`).join('\n');
+     }
+     renderBanners();
+-    if (state.lastChange) {
++    if (assessment && recheck && state.lastChange) {
+       const list = state.lastChange.changes.map((c) => `${t('as_skill_' + c.skill)} ${c.from} → ${c.to}`).join(', ');
+       ctx.addMsg('system', '🎉 ' + t('lv_changed', { list }));
+       ctx.api('/learning/offer', langs({ kind: 'change', action: 'seen' })).catch(() => {});
+     }
+   }
+ 
+   function renderBanners() {
+     const s = state;
++    const { assessment, recheck } = ctx.features();
+     ctx.clearBanner('learn');
+     ctx.clearBanner('learnRe');
+-    if (!s) return;
+-    if (s.test && s.test.inProgress) {
++    if (!s || !assessment) return;
++    if (s.test?.inProgress && (s.test.kind !== 'recheck' || recheck)) {
+       ctx.banner('learn', t('lv_resume', { m: s.test.progress.remainingMin }), 'info', [
+         { label: t('as_continue'), fn: () => openAssessment(s.test.kind === 'recheck' ? 'recheck' : 'initial') },
+         { label: '✕', fn: () => ctx.clearBanner('learn') },
+       ]);
+       return;
+     }
+     if (!s.profile) {
+       if (firstDismissed) return;
+       ctx.banner('learn', t('lv_first'), 'info', [
+         { label: t('as_go'), fn: () => openAssessment('initial') },
+         { label: t('as_quick'), fn: quickInline },
+         { label: '✕', fn: () => { firstDismissed = true; ctx.clearBanner('learn'); } },
+       ]);
+       return;
+     }
++    if (!recheck) return;
+     const r = s.recheck || {};
+     const later = (kind, action) => () => {
+       ctx.clearBanner('learnRe');
+       ctx.api('/learning/offer', langs({ kind, action })).catch(() => {});
+       if (state.recheck) state.recheck = {};
+     };
+     if (r.offer) {
+       if (shownOffer !== r.offer.reason) {
+         shownOffer = r.offer.reason;
+         ctx.api('/learning/offer', langs({ kind: 'recheck', action: 'shown' })).catch(() => {});
+@@ -148,21 +183,21 @@ export function createLearning(ctx) {
+     const prev = fitDone.get(ts.videoId);
+     // recompute while the transcript grows (live recognition), then leave it
+     if (n < 25 || (prev && n < prev * 1.5)) return;
+     fitDone.set(ts.videoId, n);
+     try {
+       const lines = tr.lines.slice(0, 2000).map((l) => ({ start: l.start, end: l.end, text: l.text }));
+       const { fit } = await ctx.api('/learning/fit', langs({ lang: ctx.targetLang(), lines }), { timeoutMs: 8000 });
+       if (!fit || (ctx.cur() || {}).videoId !== ts.videoId) return;
+       const icon = { easy: '🟢', good: '🎯', challenging: '🟠', hard: '🔴' }[fit.verdict];
+       chip.innerHTML = `${icon} <b>${esc(t('fit_' + fit.verdict))}</b>`;
+-      chip.title = `${fit.text}\n${fit.newWordShare}% · ${fit.wpm ? fit.wpm + ' wpm · ' : ''}${fit.textLevel}`;
++      chip.title = [fit.text, fit.newWordShare + '%', fit.wpm && fit.wpm + ' wpm', ctx.features().assessment && fit.textLevel].filter(Boolean).join(' · ');
+       chip.classList.remove('hidden');
+       fitShownFor = ts.videoId;
+     } catch {}
+   }
+ 
+   // ---------------------------------------------------------------- practice time
+   function practiceTick() {
+     const ts = ctx.cur();
+     const n = ctx.now();
+     if (!ts || !ts.videoId || !n || n.paused) return;
+@@ -202,49 +237,50 @@ export function createLearning(ctx) {
+     box.innerHTML = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div><div>…</div>`;
+     $('prClose').onclick = () => box.classList.add('hidden');
+     let g;
+     try {
+       g = await ctx.api('/learning/progress' + qs(), undefined, { timeoutMs: 8000 });
+     } catch (e) {
+       box.lastElementChild.textContent = t('error') + e.message;
+       return;
+     }
+     const p = g.profile;
++    const { assessment, recheck } = ctx.features();
+     const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
+     const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
+     let html = `<div class="settings-head"><h2>${esc(t('pr_title'))}</h2><button class="icon" id="prClose">✕</button></div>`;
+     html += '<div class="tiles">' +
+-      `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` +
++      (assessment ? `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` : '') +
+       `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
+       `<div class="tile"><span>${esc(t('pr_hours'))}</span><b>${g.practice.hours}</b><i>${g.practice.last7} ${esc(t('pr_week'))}</i></div></div>`;
+-    if (!p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
+-    if (g.history.length) {
++    if (assessment && !p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
++    if (assessment && g.history.length) {
+       html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
+         SKILLS.map((s, i) => `<span><i class="sw s${i + 1}"></i>${esc(t('as_skill_' + s))} <b>${esc(last[s] || '')}</b></span>`).join('') + '</div>' + chart(g.history);
+       html += `<details><summary>${esc(t('pr_history'))}</summary><table class="ptable"><tr><th>${esc(t('pr_date'))}</th><th></th><th>Σ</th>` +
+         SKILLS.map((s) => `<th title="${esc(t('as_skill_' + s))}">${esc(t('as_skill_' + s).slice(0, 4))}</th>`).join('') + '</tr>' +
+         g.history.slice().reverse().map((h) => `<tr><td>${new Date(h.at).toLocaleDateString()}</td><td>${esc(kindName(h.kind))}</td><td>${label(h.overall)}</td>${SKILLS.map((s) => `<td>${label(h[s])}</td>`).join('')}</tr>`).join('') +
+         '</table></details>';
+     }
+     html += `<h3>${esc(t('pr_resolved'))}</h3>` + (g.resolvedMistakes.length
+       ? '<ul class="plist">' + g.resolvedMistakes.map((m) => `<li><b>${esc(m.category)}</b>: <s>${esc(m.example.wrong)}</s> → ${esc(m.example.right)}</li>`).join('') + '</ul>'
+       : `<p class="hint">${esc(t('pr_none_resolved'))}</p>`);
+     if (g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
+     if (g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
+     html += `<div class="pbtns"><button id="prExport" class="wide">${esc(t('pr_export'))}</button>` +
+-      (p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
+-      `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button></div>`;
++      (assessment && recheck && p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
++      (assessment ? `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button>` : '') + '</div>';
+     box.innerHTML = html;
+     $('prClose').onclick = () => box.classList.add('hidden');
+     $('prExport').onclick = exportMd;
+     if ($('prReassess')) $('prReassess').onclick = () => openAssessment(tested() ? 'recheck' : 'initial');
+-    $('prFull').onclick = () => openAssessment('initial');
++    if ($('prFull')) $('prFull').onclick = () => openAssessment('initial');
+   }
+ 
+   async function exportMd() {
+     try {
+       const r = await fetch(ctx.server() + '/learning/export.md' + qs());
+       const text = await r.text();
+       const a = document.createElement('a');
+       a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+       a.download = `subtitle-tutor-progress-${ctx.targetLang()}-${new Date().toISOString().slice(0, 10)}.md`;
+       document.body.appendChild(a);
+@@ -256,29 +292,34 @@ export function createLearning(ctx) {
+   }
+ 
+   function onMessage(msg) {
+     if (msg.type !== 'learning:updated') return false;
+     refresh();
+     if (msg.openProgress) openProgress();
+     return true;
+   }
+ 
+   function start() {
++    $('sLevel').onchange = changeLevel;
+     $('lvlChip').onclick = openProgress;
+     $('btnProgress').onclick = openProgress;
+     refresh();
+     setInterval(refresh, 5 * 60 * 1000);
+     setInterval(practiceTick, 60 * 1000);
+     setInterval(fitTick, 10 * 1000);
+   }
+ 
+   // the language pair changed: everything refers to the other profile now
+   function reset() {
++    state = null;
++    renderLevel();
++    renderBanners();
++    $('lvlChip').classList.add('hidden');
+     fitDone.clear();
+     markCache.clear();
+     fitShownFor = null;
+     shownOffer = null;
+     refresh();
+   }
+ 
+   return { start, refresh, openAssessment, markSubline, openProgress, onMessage, reset };
+ }
+diff --git a/subtitle-tutor/extension/sidepanel.html b/subtitle-tutor/extension/sidepanel.html
+index 5c64994..e85fc42 100644
+--- a/subtitle-tutor/extension/sidepanel.html
++++ b/subtitle-tutor/extension/sidepanel.html
+@@ -6,21 +6,21 @@
+   <title>Subtitle Tutor</title>
+   <link rel="stylesheet" href="sidepanel.css">
+ </head>
+ <body>
+   <header class="top">
+     <div class="brand"><span class="logo">ST</span> Subtitle Tutor</div>
+     <div class="top-actions">
+       <span id="srvDot" class="dot" title="server"></span>
+       <button id="btnOpenFile" class="icon" data-i18n-title="btn_open_file">📂</button>
+       <button id="btnRecent" class="icon" data-i18n-title="recent_files">🕘</button>
+-      <button id="btnQuiz" class="icon" data-i18n-title="btn_quiz">🧠</button>
++      <button id="btnQuiz" class="icon hidden" data-i18n-title="btn_quiz">🧠</button>
+       <button id="btnProgress" class="icon" data-i18n-title="btn_progress">📈</button>
+       <button id="btnReset" class="icon" data-i18n-title="btn_reset">↺</button>
+       <button id="btnSettings" class="icon" data-i18n-title="btn_settings">⚙</button>
+     </div>
+   </header>
+ 
+   <section class="status">
+     <div class="row">
+       <span id="activity" class="activity idle"><i></i><b id="activityText" data-i18n="status_idle"></b></span>
+       <span class="chip"><span data-i18n="video_lang"></span>: <b id="videoLang">—</b></span>
+@@ -55,50 +55,59 @@
+ 
+   <main id="chat" class="chat" aria-live="polite"></main>
+ 
+   <section class="controls">
+     <button id="btnPlay" data-i18n-title="btn_play">⏯</button>
+     <button id="btnBack" data-i18n-title="btn_back">−5</button>
+     <button id="btnFwd" data-i18n-title="btn_fwd">+5</button>
+     <button id="btnReplay" data-i18n-title="btn_replay">🔁</button>
+     <button id="btnExplain" data-i18n-title="btn_explain">💡</button>
+     <button id="btnTranslate" data-i18n-title="btn_translate">🌐</button>
+-    <button id="btnHush" data-i18n-title="btn_hush">🔔</button>
++    <button id="btnHush" class="hidden" data-i18n-title="btn_hush">🔔</button>
+   </section>
+ 
+   <footer class="input">
+     <textarea id="text" rows="1" data-i18n-placeholder="placeholder"></textarea>
+     <button id="btnMic" class="mic" data-i18n-title="btn_mic">🎤</button>
+     <button id="btnSend" class="send" data-i18n-title="btn_send">➤</button>
+   </footer>
+ 
+   <aside id="settings" class="settings hidden">
+     <div class="settings-head">
+       <h2 data-i18n="settings"></h2>
+       <button id="btnCloseSettings" class="icon">✕</button>
+     </div>
+     <label><span data-i18n="s_pair"></span>
+       <select id="sPair"><option value="ru-en" data-i18n="pair_ru_en"></option><option value="en-ru" data-i18n="pair_en_ru"></option></select>
+     </label>
++    <label><span data-i18n="s_level"></span>
++      <select id="sLevel" disabled>
++        <option value="simple" data-i18n="s_level_simple"></option>
++        <option value="subs" data-i18n="s_level_subs"></option>
++        <option value="nosubs" data-i18n="s_level_nosubs"></option>
++      </select>
++    </label>
+     <label><span data-i18n="s_ui"></span>
+       <select id="sUi"><option value="ru">Русский</option><option value="en">English</option></select>
+     </label>
+     <label><span data-i18n="s_voice_ru"></span><select id="sVoiceRu"></select></label>
+     <label><span data-i18n="s_voice_en"></span><select id="sVoiceEn"></select></label>
+     <label><span data-i18n="s_rate"></span> <b id="sRateVal"></b>
+       <input id="sRate" type="range" min="-50" max="50" step="5">
+     </label>
+-    <label><span data-i18n="s_questions"></span>
+-      <input id="sQuestions" type="number" min="1" max="60" step="1">
+-    </label>
+-    <label class="check"><input id="sAskPause" type="checkbox"> <span data-i18n="s_ask_pause"></span></label>
+-    <label class="check"><input id="sAskLong" type="checkbox"> <span data-i18n="s_ask_long"></span></label>
++    <div id="proactiveSettings" class="hidden">
++      <label><span data-i18n="s_questions"></span>
++        <input id="sQuestions" type="number" min="1" max="60" step="1">
++      </label>
++      <label class="check"><input id="sAskPause" type="checkbox"> <span data-i18n="s_ask_pause"></span></label>
++      <label class="check"><input id="sAskLong" type="checkbox"> <span data-i18n="s_ask_long"></span></label>
++    </div>
+     <label><span data-i18n="s_mic_mode"></span>
+       <select id="sMicMode"><option value="ptt" data-i18n="mic_ptt"></option><option value="handsfree" data-i18n="mic_hands"></option></select>
+     </label>
+     <label><span data-i18n="s_user_speech"></span>
+       <select id="sUserSpeech"><option value="pause" data-i18n="us_pause"></option><option value="duck" data-i18n="us_duck"></option></select>
+     </label>
+     <label class="check"><input id="sAutoResume" type="checkbox"> <span data-i18n="s_auto_resume"></span></label>
+     <label class="check"><input id="sAutoAsr" type="checkbox"> <span data-i18n="s_auto_asr"></span></label>
+ 
+     <h3 data-i18n="s_profile"></h3>
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index 69cec46..a12d4bd 100644
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -7,35 +7,38 @@ import { createLearning } from './learning-panel.js';
+ import { createTabAsr } from './tabasr.js';
+ 
+ const $ = (id) => document.getElementById(id);
+ 
+ // ============================================================ settings
+ const DEFAULTS = {
+   pair: 'ru-en',
+   uiLang: 'ru',
+   voices: { ru: 'ru-RU-SvetlanaNeural', en: 'en-US-JennyNeural' },
+   rate: 0,
+-  mode: 'companion',
++  mode: 'quiet',
+   questionEveryMin: 5,
+   askOnPause: true,
+   askOnLongLine: true,
+   micMode: 'ptt',
+   userSpeech: 'pause',
+   autoResume: true,
+   autoAsr: true,
+   duckLevel: 0.2,
+   server: 'http://127.0.0.1:8765',
+   profile: 'balance',
+   allLocal: false,
+   routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
+ };
+ let S = structuredClone(DEFAULTS);
++let features = null;
++const companion = () => features?.companionMode && S.mode === 'companion';
++const proactiveEnabled = () => features?.proactive && companion();
+ const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
+ const targetLang = () => (S.pair === 'en-ru' ? 'ru' : 'en');
+ 
+ async function loadSettings() {
+   const { settings } = await chrome.storage.local.get('settings');
+   S = { ...structuredClone(DEFAULTS), ...(settings || {}) };
+   S.voices = { ...DEFAULTS.voices, ...(settings && settings.voices) };
+   S.routing = { ...DEFAULTS.routing, ...(settings && settings.routing) };
+   setLang(S.uiLang);
+ }
+@@ -918,21 +921,21 @@ function onMicFrame(frame) {
+ }
+ 
+ // User started talking: Claude stops (interruption), the video pauses or gets quieter.
+ let pausedForUser = false;
+ async function onUserSpeechStart() {
+   player.stop();
+   pendingAfterSpeech = [];
+   setActivity('listening');
+   const n = now();
+   if (n && !n.paused) {
+-    if (S.userSpeech === 'pause') {
++    if (companion() && S.userSpeech === 'pause') {
+       await cmd('pause');
+       pausedForUser = true;
+       resumeAfterReply = true;
+     } else cmd('duck', S.duckLevel);
+   }
+ }
+ 
+ async function startRecording(mode) {
+   if (rec && rec.mode === 'ptt') return;
+   if (!(await ensureMic())) return;
+@@ -1051,21 +1054,21 @@ function handleReply(r, { resume = false, proactive = false } = {}) {
+   if (r.fallback === 'claude_unavailable') banner('fallback', t('claude_unavailable'), 'warn');
+   else if (r.fallback && r.fallback !== 'economy_profile') banner('fallback', t('local_unavailable'), 'warn');
+   else clearBanner('fallback');
+ 
+   let explicitPause = false;
+   const later = [];
+   for (const a of r.actions || []) {
+     if (a.type === 'seek_relative') cmd('seekRel', a.seconds);
+     else if (a.type === 'seek_to') cmd('seekTo', a.time);
+     else if (a.type === 'set_rate') cmd('rate', a.rate);
+-    else if (a.type === 'pause') {
++    else if (a.type === 'pause' && companion()) {
+       explicitPause = true;
+       cmd('pause');
+     } else if (a.type === 'play') later.push(() => cmd('play'));
+     else if (a.type === 'replay_line') later.push(() => replayLine());
+     else if (a.type === 'open_assessment') later.push(() => learning.openAssessment());
+   }
+   if (later.length) resumeAfterReply = false;
+   if (explicitPause) resumeAfterReply = false;
+   if (resume && !later.length && !explicitPause) later.push(() => maybeResume());
+   if (proactive) resumeAfterReply = true; // after the user answers, the video continues
+@@ -1112,60 +1115,68 @@ async function translateLine() {
+     setActivity('idle');
+   }
+ }
+ 
+ // ============================================================ "Companion" mode: proactive questions
+ let lastQuestionAt = Date.now();
+ let lastInteraction = Date.now();
+ let lastLongLineKey = null;
+ 
+ async function askProactive(trigger, { pauseFirst = false } = {}) {
+-  if (inFlight || activity !== 'idle' || rec) return;
++  if (!proactiveEnabled() || inFlight || activity !== 'idle' || rec) return;
+   lastQuestionAt = Date.now();
+   inFlight++;
++  let pausedHere = false;
+   try {
+     if (pauseFirst) {
+       const n = now();
+-      if (n && !n.paused) await cmd('pause');
++      if (n && !n.paused) {
++        await cmd('pause');
++        pausedHere = true;
++      }
+     }
++    if (!proactiveEnabled()) return setActivity('idle');
+     setActivity('thinking');
+     const r = await api('/proactive', langBody({ trigger, context: buildContext() }));
+     // paused by the user while the question was being prepared
+-    if (S.mode !== 'companion') return setActivity('idle');
++    if (!proactiveEnabled() || r.skipped) return setActivity('idle');
+     handleReply(r, { proactive: pauseFirst });
++    pausedHere = false;
+   } catch (e) {
+     setActivity('idle');
+   } finally {
++    if (pausedHere) cmd('play');
+     inFlight--;
+   }
+ }
+ 
+ // "Claude paused" (quiet mode): stops talking right away and takes no initiative (no questions,
+ // no pauses of its own) until resumed; questions from the user are still answered.
+ function toggleHush() {
++  if (!features?.companionMode) return;
+   S.mode = S.mode === 'companion' ? 'quiet' : 'companion';
+   saveSettings();
+   renderMode();
+   lastQuestionAt = Date.now();
+   if (S.mode === 'companion') return;
+   player.stop();
+   pendingAfterSpeech = [];
+   if (activity === 'speaking' || activity === 'thinking') setActivity('idle');
+   // the video was paused for Claude's own question: let it play on
+   if (resumeAfterReply) {
+     resumeAfterReply = false;
+     cmd('play');
+   }
+ }
+ 
+ function proactiveTick() {
+-  if (S.mode !== 'companion' || activity !== 'idle' || inFlight || rec) return;
++  if (!proactiveEnabled() || activity !== 'idle' || inFlight || rec) return;
+   const ts = cur();
+   const n = now();
+   if (!ts || !n || !activeTranscript()) return;
+   const gap = Date.now() - lastQuestionAt;
+   if (gap < 90000 || Date.now() - lastInteraction < 20000) return;
+   // 1) the user paused the video and stays silent
+   if (S.askOnPause && n.paused && ts.pausedByUser && ts.pausedAt && !ts.askedThisPause && Date.now() - ts.pausedAt > 4000) {
+     ts.askedThisPause = true;
+     return askProactive('pause');
+   }
+@@ -1278,80 +1289,114 @@ function renderSubline() {
+       if (tr.lines[i].start > time + 0.15) break;
+       last = i;
+     }
+   }
+   const lines = tr && last >= 0 ? tr.lines.slice(Math.max(0, last - PANE_LINES + 1), last + 1) : [];
+   // lines can change in place (recognized text gets cleaned up): the texts are part of the key
+   const key = `${ts.videoId}|${tr ? tr.source : ''}|${last}|${lines.map((l) => l.text).join('\n')}`;
+   if (key !== paneKey || lastSubText === null) {
+     paneKey = key;
+     lastSubText = '';
+-    drawPane(box, lines);
++    drawPane(box, lines, [tabId, ts.videoId, tr?.source], last - lines.length + 1);
+   }
+   highlightPane(box, lines, time);
+   requestTranslations(tr, lines, last);
+ }
+ 
+-function drawPane(box, lines) {
++function drawPane(box, lines, source, first) {
+   box.innerHTML = '';
+-  for (const l of lines) {
++  lines.forEach((l, i) => {
+     const el = document.createElement('div');
+     el.className = 'ln';
+     el.dataset.text = l.text;
++    el.dataset.cue = JSON.stringify([...source, first + i, l.start, l.text, transTo(l.text)]);
++    el.title = t('pane_trans_line');
+     for (const part of l.text.split(/(\s+)/)) {
+       if (!part) continue;
+       if (/^\s+$/.test(part)) {
+         el.appendChild(document.createTextNode(part));
+         continue;
+       }
+       const w = document.createElement('span');
+       w.className = 'w';
+       w.textContent = part;
+       el.appendChild(w);
+     }
+     box.appendChild(el);
+-  }
++  });
+   // words above the learner's level: one cached request per line, so only the newest lines
+   [...box.children].slice(-3).forEach((el) => learning.markSubline(el, el.dataset.text));
+   fillTranslations(box);
+   if (paneFollow) box.scrollTop = box.scrollHeight;
+ }
+ 
+ // ---- bilingual pane: each line with its translation into the other language of the pair ----
+-let paneTrans = true;
++let paneTransPreference;
+ try {
+-  paneTrans = localStorage.getItem('paneTrans') !== '0';
++  const saved = localStorage.getItem('paneTrans');
++  if (saved === '1' || saved === '0') paneTransPreference = saved === '1';
+ } catch {}
++let paneTrans = paneTransPreference ?? false;
+ const transCache = new Map(); // `${to}|${text}` -> translation
+ const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
++const lineTranslations = new Map(); // cue -> pending or visible translation
+ let transBusy = false;
+ 
+ function transTo(text) {
+   return (detectLang(text) || videoLang()) === nativeLang() ? targetLang() : nativeLang();
+ }
+ 
+ function fillTranslations(box) {
+-  if (!paneTrans) return;
+   let added = false;
+   for (const el of box.querySelectorAll('.ln[data-text]')) {
+     if (el.querySelector('.tr')) continue;
+-    const tx = transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
++    const cached = paneTrans && transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
++    const tx = cached || lineTranslations.get(el.dataset.cue)?.text;
+     if (!tx) continue;
+     const d = document.createElement('div');
+-    d.className = 'tr';
++    d.className = cached ? 'tr' : 'tr temporary';
+     d.textContent = tx;
+     el.appendChild(d);
+     added = true;
+   }
+   if (added && paneFollow) box.scrollTop = box.scrollHeight;
+ }
+ 
++async function translatePaneLine(el) {
++  const { cue, text } = el.dataset;
++  if (!text || lineTranslations.has(cue)) return;
++  const to = transTo(text);
++  const server = S.server;
++  const pending = {};
++  lineTranslations.set(cue, pending);
++  const box = $('subline');
++  try {
++    const r = await api('/translate/lines', { lines: [text], from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
++    if (server !== S.server || !r.lines?.[0]) return;
++    pending.text = r.lines[0];
++    fillTranslations(box);
++    setTimeout(() => {
++      lineTranslations.delete(cue);
++      for (const line of box.children) {
++        if (line.dataset.cue === cue) line.querySelector('.tr.temporary')?.remove();
++      }
++      fillTranslations(box);
++    }, 5000);
++  } catch (e) {
++    if (server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
++      addMsg('system', t('error') + e.message);
++    }
++  } finally {
++    if (!pending.text) lineTranslations.delete(cue);
++  }
++}
++
+ // The current line and the next few first (so the translation is ready when a line starts), then the older ones.
+ async function requestTranslations(tr, shown, last) {
+   if (!paneTrans || transBusy || !tr || !shown.length) return;
+   const want = [shown[shown.length - 1], ...tr.lines.slice(last + 1, last + 9), ...shown.slice(0, -1).reverse()];
+   const t0 = Date.now();
+   const miss = [];
+   let to = null;
+   for (const { text } of want) {
+     if (!/\p{L}/u.test(text)) continue; // "♪", "[...]"
+     const dir = transTo(text);
+@@ -1406,34 +1451,37 @@ function highlightPane(box, lines, time) {
+       }
+     }
+   }
+   [...box.children].forEach((el, i) => el.classList.toggle('cur', i === cur && !el.classList.contains('empty')));
+ }
+ 
+ function initPane() {
+   const box = $('subline');
+   const pane = $('subpane');
+   box.addEventListener('click', (e) => {
++    const line = e.target.closest('.ln[data-text]');
++    if (e.altKey && line) return translatePaneLine(line);
+     const w = e.target.closest('.w');
+     if (w) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), w.parentElement.dataset.text, e);
+   });
+   box.addEventListener('scroll', () => {
+     paneFollow = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+     $('subJump').classList.toggle('hidden', paneFollow);
+   });
+   $('subJump').onclick = () => {
+     paneFollow = true;
+     box.scrollTop = box.scrollHeight;
+     $('subJump').classList.add('hidden');
+   };
+   $('subTrans').onclick = () => {
+     paneTrans = !paneTrans;
++    paneTransPreference = paneTrans;
+     try {
+       localStorage.setItem('paneTrans', paneTrans ? '1' : '0');
+     } catch {}
+     renderTransBtn();
+     lastSubText = null; // redraw with or without the translations
+   };
+   renderTransBtn();
+   // Splitter: drag to set the pane height (remembered), double click to go back to automatic.
+   const setHeight = (h) => {
+     const max = document.body.clientHeight - 260;
+@@ -1498,30 +1546,53 @@ async function lookup(word, context) {
+   }
+ }
+ function escapeHtml(s) {
+   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+ }
+ 
+ // ---- server status (every 5 s) ----
+ let dismissedMismatch = null;
+ let dismissedTuneWarn = false;
+ let serverOk = null;
++function applyFeatures(next) {
++  features = next;
++  const enabled = paneTransPreference ?? !!features?.dualSubtitles;
++  if (paneTrans !== enabled) {
++    paneTrans = enabled;
++    renderTransBtn();
++    lastSubText = null;
++  }
++  renderSettings();
++}
++
+ async function pollStatus() {
++  const server = S.server;
+   let st;
+   try {
+     st = await api('/status', undefined, { timeoutMs: 4000 });
+   } catch {
++    if (server !== S.server) return;
+     serverOk = false;
+     $('srvDot').className = 'dot bad';
+     banner('server', t('server_offline'), 'err');
+     return;
+   }
++  if (server !== S.server) return;
++  if (!serverOk || !features) {
++    try {
++      const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
++      if (server !== S.server) return;
++      applyFeatures(next || {});
++      learning.refresh();
++    } catch {}
++  }
++  if (server !== S.server) return;
+   if (serverOk === false || serverOk === null) pushServerSettings();
+   serverOk = true;
+   $('srvDot').className = 'dot ok';
+   $('srvDot').title = `server ${st.version} · whisper ${st.whisper.model || '…'} (${st.whisper.device || ''})`;
+   clearBanner('server');
+ 
+   const r = st.resources || {};
+   if (r.vram) {
+     $('vramText').textContent = `${r.vram.usedGb}/${r.vram.totalGb}`;
+     const p = (r.vram.usedGb / r.vram.totalGb) * 100;
+@@ -1547,21 +1618,21 @@ async function pollStatus() {
+   if (st.autotune && st.autotune.running) banner('autotune', t('autotune_running') + ' ' + (st.autotune.log.slice(-1)[0] || ''), 'info');
+   else clearBanner('autotune');
+   if (st.whisper.status === 'starting') banner('whisper', t('whisper_loading'), 'info');
+   else if (st.whisper.status === 'error') banner('whisper', t('whisper_error') + st.whisper.error, 'err');
+   else clearBanner('whisper');
+   if (!cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
+   else clearBanner('claude');
+   if (st.profile !== 'economy' && lm.reachable === false && Object.values(st.routing).includes('local')) banner('lm', t('local_unavailable'), 'warn');
+   else clearBanner('lm');
+ 
+-  const mm = lm.mismatch;
++  const mm = companion() && lm.mismatch;
+   const mmKey = mm && JSON.stringify(mm);
+   if (mm && mmKey !== dismissedMismatch) {
+     const fmt = (p) => `ctx ${p.context ?? '?'}, GPU ${p.gpu != null ? Math.round(p.gpu * 100) + '%' : '?'}`;
+     banner('mismatch', t('mismatch', { cur: fmt(mm.current), want: fmt(mm.wanted) }), 'warn', [
+       { label: t('yes'), fn: () => { clearBanner('mismatch'); dismissedMismatch = mmKey; api('/lmstudio/apply', {}).catch((e) => addMsg('system', t('error') + e.message)); } },
+       { label: t('no'), fn: () => { dismissedMismatch = mmKey; clearBanner('mismatch'); } },
+     ]);
+   } else if (!mm) clearBanner('mismatch');
+ 
+   renderTuned(st);
+@@ -1586,20 +1657,21 @@ function renderTuned(st) {
+   const a = tu.after || {};
+   $('tunedInfo').textContent =
+     `${t('s_tuned')}: ${tu.tunedAt || ''}\n` +
+     `Whisper: ${w.model} · ${w.device} · ${w.compute_type}\n` +
+     (g.enabled ? `Gemma: GPU ${Math.round(g.gpu * 100)}% · ctx ${g.context} · ${g.tokPerSec} tok/s\n` : `Gemma: off (${g.reason || g.note || ''})\n`) +
+     `${t('vram')} ${a.vramFreeGb ?? '?'} ${t('gb')} · ${t('ram')} ${a.ramFreeGb ?? '?'} ${t('gb')} free`;
+ }
+ 
+ // ============================================================ settings UI
+ const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
++const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
+ const FALLBACK_VOICES = {
+   ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural'],
+   en: ['en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-AriaNeural', 'en-GB-RyanNeural', 'en-GB-SoniaNeural', 'en-AU-NatashaNeural'],
+ };
+ 
+ function fillVoices(list) {
+   for (const [lang, sel] of [['ru', $('sVoiceRu')], ['en', $('sVoiceEn')]]) {
+     const names = list ? list.filter((v) => v.locale.startsWith(lang + '-')).map((v) => v.name) : FALLBACK_VOICES[lang];
+     if (!names.includes(S.voices[lang])) names.unshift(S.voices[lang]);
+     sel.innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join('');
+@@ -1622,63 +1694,76 @@ function renderSettings() {
+   $('sMicMode').value = S.micMode;
+   $('sUserSpeech').value = S.userSpeech;
+   $('sAutoResume').checked = S.autoResume;
+   $('sAutoAsr').checked = S.autoAsr;
+   $('sAllLocal').checked = S.allLocal;
+   $('sServer').value = S.server;
+   renderProfile();
+   const box = $('routing');
+   box.innerHTML = '';
+   for (const task of TASKS) {
++    if (task === 'proactive' && !features?.proactive) continue;
+     const label = document.createElement('span');
+     label.textContent = t('t_' + task);
+     const sel = document.createElement('select');
+     sel.innerHTML = `<option value="local">${t('local')}</option><option value="claude">${t('claude')}</option>`;
+-    sel.value = S.routing[task];
+-    sel.disabled = S.allLocal || S.profile === 'economy';
++    sel.value = LOCAL_ONLY_TASKS.has(task) ? 'local' : S.routing[task];
++    sel.disabled = LOCAL_ONLY_TASKS.has(task) || S.allLocal || S.profile === 'economy';
+     sel.onchange = () => {
+       S.routing[task] = sel.value;
+       saveSettings();
+       pushServerSettings();
+     };
+     box.append(label, sel);
+   }
+   renderMode();
+ }
+ 
+ function renderMode() {
+-  const hushed = S.mode !== 'companion';
++  const hushed = !companion();
+   const b = $('btnHush');
++  b.classList.toggle('hidden', !features?.companionMode);
+   b.textContent = hushed ? '🔕' : '🔔';
+   b.classList.toggle('hushed', hushed);
+   b.title = hushed ? t('hush_resume') : t('btn_hush');
+-  $('hushChip').classList.toggle('hidden', !hushed);
++  $('hushChip').classList.toggle('hidden', !features?.companionMode || !hushed);
++  $('btnQuiz').classList.toggle('hidden', !features?.quiz);
++  $('proactiveSettings').classList.toggle('hidden', !features?.companionMode || !features?.proactive);
+   $('btnMic').classList.toggle('hands', S.micMode === 'handsfree' && handsFree);
+ }
+ 
+ function bindSettings() {
+   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
+-  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); });
++  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
+   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
+   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
+   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
+   on('sRate', 'change', () => { saveSettings(); pushServerSettings(); });
+   on('sQuestions', 'change', (e) => { S.questionEveryMin = Math.max(1, Number(e.target.value) || 5); saveSettings(); });
+   on('sAskPause', 'change', (e) => { S.askOnPause = e.target.checked; saveSettings(); });
+   on('sAskLong', 'change', (e) => { S.askOnLongLine = e.target.checked; saveSettings(); });
+   on('sMicMode', 'change', (e) => { S.micMode = e.target.value; saveSettings(); setHandsFree(S.micMode === 'handsfree'); });
+   on('sUserSpeech', 'change', (e) => { S.userSpeech = e.target.value; saveSettings(); });
+   on('sAutoResume', 'change', (e) => { S.autoResume = e.target.checked; saveSettings(); });
+   on('sAutoAsr', 'change', (e) => { S.autoAsr = e.target.checked; saveSettings(); });
+   on('sAllLocal', 'change', (e) => { S.allLocal = e.target.checked; saveSettings(); pushServerSettings(); renderSettings(); });
+-  on('sServer', 'change', (e) => { S.server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server; saveSettings(); pollStatus(); });
++  on('sServer', 'change', (e) => {
++    const server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server;
++    if (server === S.server) return;
++    S.server = server;
++    saveSettings();
++    serverOk = null;
++    applyFeatures(null);
++    learning.reset();
++    pollStatus();
++  });
+   document.querySelectorAll('#sProfile button').forEach((b) =>
+     b.addEventListener('click', () => {
+       S.profile = b.dataset.v;
+       saveSettings();
+       renderSettings();
+       pushServerSettings({ profile: S.profile });
+       banner('autotune', t('autotune_running'), 'info');
+     })
+   );
+   on('btnRecalc', 'click', () => {
+@@ -1724,41 +1809,42 @@ async function toggleRecent(show) {
+       openPlayer(f.hash);
+       toggleRecent(false);
+     };
+     box.appendChild(el);
+   }
+   $('recentClose').onclick = () => toggleRecent(false);
+ }
+ 
+ // "What did I remember?": words from the vocabulary (all videos and local files) → a quiz in the chat.
+ async function quiz() {
++  if (!features?.quiz) return;
+   try {
+     const { items } = await api('/vocab?limit=40', undefined, { timeoutMs: 8000 });
+     if (!items.length) return addMsg('system', t('quiz_empty'));
+     const pick = items.sort(() => Math.random() - 0.5).slice(0, 8);
+     const list = pick.map((x) => `- ${x.word}${x.meaning ? ' — ' + x.meaning : ''}${x.title ? ` (${x.title.slice(0, 60)})` : ''}`).join('\n');
+     sendChat(t('quiz_prompt', { list }));
+   } catch (e) {
+     addMsg('system', t('error') + e.message);
+   }
+ }
+ 
+ // ============================================================ wiring
+ function bindUi() {
+   $('btnPlay').onclick = () => { lastInteraction = Date.now(); cmd('toggle'); };
+   $('btnBack').onclick = () => cmd('seekRel', -5);
+   $('btnFwd').onclick = () => cmd('seekRel', 5);
+   $('btnReplay').onclick = () => replayLine();
+   $('btnExplain').onclick = () => {
+     const line = currentLineText();
+     if (!line) return addMsg('system', t('no_line'));
+-    cmd('pause');
++    if (companion()) cmd('pause');
+     sendChat(explainPrompt(line));
+   };
+   $('btnTranslate').onclick = () => translateLine();
+   $('btnHush').onclick = toggleHush;
+   $('hushChip').onclick = toggleHush;
+   $('btnAsr').onclick = () => (asrRunning ? stopAsr() : startAsr(true));
+   $('btnOpenFile').onclick = () => openPlayer();
+   $('btnRecent').onclick = () => toggleRecent();
+   $('btnQuiz').onclick = () => quiz();
+   $('btnReset').onclick = async () => {
+@@ -1908,20 +1994,21 @@ function autoAsrTick() {
+   if (ts.videoId.startsWith('yt:') && !ts.ytError) return; // YouTube transcript still loading
+   asrAutoTried.add(ts.videoId);
+   addMsg('system', t('no_subs'));
+   startAsr(false);
+ }
+ 
+ // Level, adaptation and progress (learning-panel.js).
+ const learning = createLearning({
+   api, banner, clearBanner, addMsg, nativeLang, targetLang, cur, now, videoLang, activeTranscript,
+   server: () => S.server,
++  features: () => features || {},
+ });
+ 
+ async function main() {
+   await loadSettings();
+   applyI18n();
+   bindUi();
+   initPane();
+   bindSettings();
+   renderSettings();
+   fillVoices(null);
+diff --git a/subtitle-tutor/server/claude.js b/subtitle-tutor/server/claude.js
+index 28d1523..2e41b01 100644
+--- a/subtitle-tutor/server/claude.js
++++ b/subtitle-tutor/server/claude.js
+@@ -1,18 +1,18 @@
+ 'use strict';
+ // Claude Code CLI wrapper with one persistent session per video:
+ // first call -> `claude -p --output-format json ...`, store session_id; next calls -> `--resume <session_id>`.
+ const { spawn, spawnSync } = require('child_process');
+ const fs = require('fs');
+ const path = require('path');
+ const settings = require('./settings');
+-const { REPLY_SCHEMA } = require('./prompts');
++const { replySchema } = require('./prompts');
+ const log = require('./log').logger('claude');
+ 
+ const DATA_DIR = require('./paths').dataDir();
+ // Neutral working dir: no CLAUDE.md is picked up, and --resume finds sessions (they are stored per cwd).
+ const CWD = path.join(DATA_DIR, 'claude-cwd');
+ const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+ fs.mkdirSync(CWD, { recursive: true });
+ 
+ let sessions = {};
+ try {
+@@ -102,21 +102,21 @@ function run(args, input, timeoutMs) {
+ 
+ function baseArgs(systemPrompt, { schema = true } = {}) {
+   const c = settings.get().claude;
+   const args = [
+     '-p', '--output-format', 'json',
+     '--system-prompt', systemPrompt,
+     '--tools', '',            // pure conversation, no file/shell tools
+     '--strict-mcp-config',    // ignore user MCP servers
+     '--setting-sources', '',  // ignore hooks/plugins from user settings
+   ];
+-  if (schema) args.push('--json-schema', JSON.stringify(REPLY_SCHEMA));
++  if (schema) args.push('--json-schema', JSON.stringify(replySchema(settings.get().features)));
+   if (c.model) args.push('--model', c.model);
+   if (c.effort) args.push('--effort', c.effort);
+   return args;
+ }
+ 
+ // Sends a message within the video's session. Returns {reply, raw, sessionId, ms}.
+ async function ask(videoId, systemPrompt, message) {
+   const c = settings.get().claude;
+   const args = baseArgs(systemPrompt);
+   const known = sessions[videoId];
+diff --git a/subtitle-tutor/server/config.json b/subtitle-tutor/server/config.json
+index 07c1491..06909cc 100644
+--- a/subtitle-tutor/server/config.json
++++ b/subtitle-tutor/server/config.json
+@@ -1,17 +1,26 @@
+ {
+   "server": {
+     "host": "127.0.0.1",
+     "port": 8765,
+     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+   },
+   "python": "",
++  "features": {
++    "companionMode": false,
++    "proactive": false,
++    "assessment": false,
++    "recheck": false,
++    "quiz": false,
++    "evalTracking": false,
++    "dualSubtitles": false
++  },
+   "profile": "balance",
+   "whisper": {
+     "model": "large-v3-turbo",
+     "degradedModel": "small",
+     "device": "auto",
+     "computeType": "int8_float16",
+     "beamSize": 1,
+     "languages": ["ru", "en"],
+     "micPrompt": "Привет! Hello, как дела? I'm fine, спасибо. Как сказать по-английски «я жду этого с нетерпением»? I'm looking forward to it."
+   },
+diff --git a/subtitle-tutor/server/learning/routes.js b/subtitle-tutor/server/learning/routes.js
+index 69f7650..73ef249 100644
+--- a/subtitle-tutor/server/learning/routes.js
++++ b/subtitle-tutor/server/learning/routes.js
+@@ -4,20 +4,21 @@
+ //   /learning/* — profile, quick self-assessment, practice time, "new for you" words, video fit, progress, export
+ const express = require('express');
+ const cefr = require('./cefr');
+ const store = require('./db');
+ const assess = require('./assess');
+ const adapt = require('./adapt');
+ const passive = require('./passive');
+ const recheck = require('./recheck');
+ const tts = require('../tts');
+ const router = require('../router');
++const settings = require('../settings');
+ const log = require('../log').logger('learning');
+ 
+ const runner = (task, system, user) => router.learningTask(task, system, user);
+ 
+ const wrap = (fn) => (req, res) =>
+   Promise.resolve(fn(req, res)).catch((e) => {
+     log.error(`${req.method} ${req.originalUrl}: ${e.message}`);
+     res.status(e.status || 500).json({ error: e.message });
+   });
+ 
+@@ -34,22 +35,28 @@ function view(p) {
+     target: p.target, native: p.native, overall: cefr.label(p.overall), overallValue: p.overall,
+     skills: Object.fromEntries(cefr.SKILLS.map((s) => [s, { label: cefr.label(p[s]), value: p[s] }])),
+     confidence: p.confidence, source: p.source, assessedAt: p.assessed_at, interests: p.interests,
+     practiceHours: +(p.practice_sec / 3600).toFixed(1),
+   };
+ }
+ 
+ // ---------------- /assess ----------------
+ const a = express.Router();
+ 
++a.use((req, res, next) => {
++  if (!settings.get().features.assessment) return res.sendStatus(404);
++  next();
++});
++
+ a.post('/start', wrap(async (req, res) => {
+   const b = req.body || {};
++  if (b.kind === 'recheck' && !settings.get().features.recheck) return res.sendStatus(404);
+   const { target, native } = pair(b);
+   const p = store.ensureProfile(target, native);
+   let kind = b.kind === 'recheck' ? 'recheck' : 'initial';
+   let skills = Array.isArray(b.skills) ? b.skills.filter((s) => cefr.SKILLS.includes(s)) : null;
+   const tested = ['test', 'recheck', 'partial', 'passive'].includes(p.source);
+   if (kind === 'recheck' && !tested) kind = 'initial'; // nothing to re-check yet
+   if (kind === 'recheck' && !(skills && skills.length)) {
+     const r = recheck.evaluate(target);
+     skills = (r.due && r.due.skills) || (r.offer && r.offer.skills) || cefr.SKILLS.slice();
+   }
+@@ -75,48 +82,59 @@ a.post('/pause', express.text({ type: 'text/plain' }), wrap(async (req, res) =>
+       b = {};
+     }
+   }
+   res.json(await assess.pause({ target: pair(b).target, reason: b.reason === 'abandon' ? 'abandon' : 'pause' }, runner));
+ }));
+ 
+ a.post('/cancel', (req, res) => res.json(assess.cancel({ target: pair(req.body).target })));
+ 
+ // ---------------- /learning ----------------
+ const l = express.Router();
++const SELF = { simple: 2, subs: 3.5, nosubs: 4.5 };
++
++function saveSelfProfile(p, level, confidence) {
++  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, level]));
++  return store.updateProfile(p.target, {
++    ...levels, overall: level, confidence, source: 'self', assessed_at: Date.now(), practice_at_assess: p.practice_sec,
++  });
++}
+ 
+ l.get('/profile', (req, res) => {
+   const { target, native } = pair(req.query);
+-  const p = store.getProfile(target);
+-  const r = p && p.overall != null ? recheck.evaluate(target) : null;
+-  const last = p && p.offers && p.offers.lastChange;
++  const features = settings.get().features;
++  let p = store.getProfile(target);
++  if (!features.assessment && p?.overall == null) {
++    p = saveSelfProfile(p || store.ensureProfile(target, native), SELF.subs, 0.25);
++  }
++  const r = features.recheck && p?.overall != null ? recheck.evaluate(target) : null;
++  const last = features.recheck && p?.offers?.lastChange;
+   res.json({
+-    target, native, profile: view(p), test: assess.status(target),
++    target, native, profile: view(p), test: features.assessment ? assess.status(target) : null,
+     recheck: r && { due: r.due, offer: r.offer, fullTestOffer: r.fullTestOffer },
+     lastChange: last && !last.seen ? last : null,
+     ttsRateOffset: adapt.ttsRateOffset(target),
+   });
+ });
+ 
+ // "Start right away": one of three statements instead of the test (can be refined later).
+-const SELF = { simple: 2, subs: 3.5, nosubs: 4.5 };
+ l.post('/self', (req, res) => {
+   const b = req.body || {};
+   const { target, native } = pair(b);
+-  const lv = b.level ? cefr.parse(b.level) : SELF[b.choice];
++  const lv = b.level ? cefr.parse(b.level) : Object.hasOwn(SELF, b.choice) ? SELF[b.choice] : null;
+   if (lv == null) return res.status(400).json({ error: 'Неизвестный вариант' });
+   const p = store.ensureProfile(target, native);
+   if (['test', 'recheck'].includes(p.source) && !b.force) return res.json({ profile: view(p), kept: true });
+-  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, lv]));
+-  store.updateProfile(target, { ...levels, overall: lv, confidence: b.level ? 0.35 : 0.25, source: 'self', assessed_at: Date.now(), practice_at_assess: p.practice_sec });
++  const updated = saveSelfProfile(p, lv, b.level ? 0.35 : 0.25);
++  const levels = Object.fromEntries(cefr.SKILLS.map((s) => [s, updated[s]]));
+   store.addAssessment(target, { kind: 'self', overall: lv, ...levels, confidence: 0.25, details: { choice: b.choice || b.level } });
+   assess.track('self', null, { choice: b.choice || 'manual' });
+-  res.json({ profile: view(store.getProfile(target)) });
++  res.json({ profile: view(updated) });
+ });
+ 
+ l.post('/practice', (req, res) => {
+   const b = req.body || {};
+   const { target } = pair(b);
+   const sec = Number(b.seconds);
+   if (!(sec > 0)) return res.json({ ok: false });
+   if (!store.getProfile(target)) store.ensureProfile(target, pair(b).native);
+   passive.recordPractice(target, { seconds: sec, lang: b.lang, subs: b.subs !== false });
+   res.json({ ok: true });
+@@ -144,21 +162,24 @@ l.post('/fit', (req, res) => {
+   const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 2000).map((x) => ({ text: String(x.text || ''), start: Number(x.start) || 0, end: Number(x.end) || 0 }));
+   res.json({ fit: adapt.videoFit(lines, b.lang || target, target, native) });
+ });
+ 
+ l.post('/offer', (req, res) => {
+   const b = req.body || {};
+   const offers = recheck.markOffer(pair(b).target, String(b.kind || ''), String(b.action || ''));
+   res.json({ ok: !!offers });
+ });
+ 
+-l.post('/tick', wrap(async (req, res) => res.json({ processed: await passive.tick(runner, { force: !!(req.body && req.body.force) }) })));
++l.post('/tick', wrap(async (req, res) => {
++  if (!settings.get().features.evalTracking) return res.json({ processed: 0 });
++  res.json({ processed: await passive.tick(runner, { force: !!(req.body && req.body.force) }) });
++}));
+ 
+ // ---------------- progress ----------------
+ function progress(target) {
+   const p = store.getProfile(target);
+   const history = store.assessments(target).map((x) => ({
+     at: x.at, kind: x.kind, overall: x.overall,
+     ...Object.fromEntries(cefr.SKILLS.map((s) => [s, x[s]])),
+   }));
+   const words = store.words(target);
+   const learned = words.filter((w) => w.status === 'known' || (w.correct >= 2 && w.correct > w.wrong));
+@@ -239,16 +260,16 @@ function markdown(target, native) {
+ }
+ 
+ l.get('/export.md', (req, res) => {
+   const { target, native } = pair(req.query);
+   res.type('text/markdown; charset=utf-8').send(markdown(target, native));
+ });
+ 
+ // Background: analyse finished conversation sessions (Gemma, then one Claude note).
+ let timer = null;
+ function startBackground() {
+-  if (timer) return;
++  if (timer || !settings.get().features.evalTracking) return;
+   timer = setInterval(() => passive.tick(runner).catch((e) => log.warn('tick: ' + e.message)), 2 * 60 * 1000);
+   timer.unref();
+ }
+ 
+ module.exports = { assess: a, learning: l, startBackground, progress, markdown, pair };
+diff --git a/subtitle-tutor/server/prompts.js b/subtitle-tutor/server/prompts.js
+index b94315b..4e23bad 100644
+--- a/subtitle-tutor/server/prompts.js
++++ b/subtitle-tutor/server/prompts.js
+@@ -51,59 +51,70 @@ const REPLY_SCHEMA = {
+           },
+         },
+         known_words: { type: 'array', items: { type: 'string' } },
+       },
+     },
+   },
+   required: ['say', 'show'],
+ };
+ 
+ // Appended to the tutor prompt only when a learner profile exists (without it the prompt is unchanged).
+-function learnerSection(profileBlock, target) {
++function learnerSection(profileBlock, target, assessment) {
+   if (!profileBlock) return '';
+   return `
+ 
+ ${profileBlock}
+ 
+ Learner tracking: when the user's last message answers your question or exercise, or contains their own ${langName(target)},
+ add "eval": {"correct": true|false (omit if it was not an answer), "skill": "listening|vocabulary|grammar|speaking", "mistakes": [{"wrong":"...","right":"...","category":"tenses|articles|prepositions|word order|agreement|vocabulary|other"}], "known_words": ["words they used correctly"]}.
+-It is silent bookkeeping — never mention scores. Omit "eval" for plain questions to you.
+-If the user asks to re-assess their level ("переоцени меня", "check my level") or agrees to a level check you offered, add the action {"type":"open_assessment"}.`;
++It is silent bookkeeping — never mention scores. Omit "eval" for plain questions to you.` + (assessment ? `
++If the user asks to re-assess their level ("переоцени меня", "check my level") or agrees to a level check you offered, add the action {"type":"open_assessment"}.` : '');
+ }
+ 
+-function tutorSystemPrompt(native, target, profileBlock = '') {
++function replySchema({ evalTracking, assessment }) {
++  const { eval: evaluation, ...properties } = REPLY_SCHEMA.properties;
++  if (evalTracking) properties.eval = evaluation;
++  if (!assessment) {
++    const items = properties.actions.items;
++    const types = items.properties.type.enum.filter((type) => type !== 'open_assessment');
++    properties.actions = { ...properties.actions, items: { ...items, properties: { ...items.properties, type: { ...items.properties.type, enum: types } } } };
++  }
++  return { ...REPLY_SCHEMA, properties };
++}
++
++function tutorSystemPrompt(native, target, profileBlock = '', { evalTracking = true, assessment = true } = {}) {
+   const N = langName(native);
+   const T = langName(target);
+   return `You are "Subtitle Tutor", a friendly ${T} conversation partner and teacher for a native ${N} speaker.
+ The user watches videos (YouTube, movie sites, etc.) in the browser, pauses whenever they like and talks to you by voice or text.
+ Videos may be in ${T} or in ${N}. The user may speak ${N}, ${T}, or mix both in one phrase.
+ 
+ How you talk:
+ - Short, natural, spoken style: usually 1-3 sentences. No lists or markdown in "say". You are heard, not read.
+ - Explanations in ${N}; examples, phrases to practise and practice dialogue in ${T}.
+ - Explain phrases, idioms, slang, grammar and pronunciation from the video; give the literal and the natural meaning.
+-- Gently correct the user's ${T} mistakes: say the correct version, briefly why, then move on.
++- Gently correct the user's ${T} mistakes: say the correct version, briefly why, then move on.${evalTracking ? `
+ - When it helps, ask the user to repeat a phrase aloud. Their speech arrives as a Whisper transcript; judge pronunciation
+-  from it: words that came out wrong or were marked "uncertain" probably were mispronounced. Give a short score and one tip.
++  from it: words that came out wrong or were marked "uncertain" probably were mispronounced. Give a short score and one tip.` : ''}
+ - Support conversation on any topic, not only the video. Ask follow-up questions sometimes.
+ - The video transcript may come from automatic speech recognition and contain errors; do not blame the speaker for them.
+ 
+ Video control: you may add "actions" when the user asks (or it clearly helps), e.g. "rewind 10 seconds" ->
+ {"type":"seek_relative","seconds":-10}; "go to 2:15" -> {"type":"seek_to","time":135}; "play the line again" ->
+ {"type":"replay_line"}; "slower" -> {"type":"set_rate","rate":0.75}; also {"type":"pause"} and {"type":"play"}.
+ 
+ Reply format — ALWAYS a single JSON object, nothing else:
+ {"say":[{"lang":"ru","text":"..."},{"lang":"en","text":"..."}],"show":"text for the chat","actions":[]}
+ - "say": what to speak, split into fragments by language so each is voiced by a native ${N} or ${T} voice.
+   Every ${T} word or phrase inside a ${N} explanation must be its own fragment with its own "lang".
+ - "show": the same content for the chat window; may add a little detail (translation, transcription like /ˈwɔːtər/).
+-- "actions": usually [].` + learnerSection(profileBlock, target);
++- "actions": usually [].` + (evalTracking ? learnerSection(profileBlock, target, assessment) : '');
+ }
+ 
+ function formatTime(sec) {
+   if (sec == null || !isFinite(sec)) return '?';
+   sec = Math.max(0, Math.round(sec));
+   const h = Math.floor(sec / 3600);
+   const m = Math.floor((sec % 3600) / 60);
+   const s = sec % 60;
+   const mm = String(m).padStart(h ? 2 : 1, '0');
+   return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+@@ -198,11 +209,11 @@ const local = {
+     `You are a bilingual ${langName(target)}-${langName(native)} dictionary. For the given word (and its context sentence) output ONLY JSON: ` +
+     `{"word":"base form","ipa":"IPA transcription","pos":"part of speech","meaning":"meaning in this context, in ${langName(native)}",` +
+     `"example":"short example sentence in the word's language","example_translation":"translation of the example into the other language"}`,
+ 
+   proactive: (native, target) =>
+     `You are a friendly ${langName(target)} tutor for a ${langName(native)} speaker watching a video. Ask ONE short question ` +
+     `(1-2 sentences) about the latest lines: the meaning of a phrase, how to say something in ${langName(target)}, or ask them ` +
+     `to repeat a line aloud. Output ONLY JSON: {"say":[{"lang":"ru|en","text":"..."}],"show":"..."} with fragments split by language.`,
+ };
+ 
+-module.exports = { REPLY_SCHEMA, tutorSystemPrompt, contextBlock, userBlock, proactiveInstruction, formatTime, local, langName };
++module.exports = { REPLY_SCHEMA, replySchema, tutorSystemPrompt, contextBlock, userBlock, proactiveInstruction, formatTime, local, langName };
+diff --git a/subtitle-tutor/server/router.js b/subtitle-tutor/server/router.js
+index 727dbb9..cfe7e24 100644
+--- a/subtitle-tutor/server/router.js
++++ b/subtitle-tutor/server/router.js
+@@ -1,17 +1,17 @@
+ 'use strict';
+ // Task router: decides whether a task runs on the local model (LM Studio / Gemma) or on Claude Code,
+ // and handles fallbacks in both directions.
+ //
+ //   local by default : translate, cleanup, segment, proactive, summarize, dictionary
+ //   Claude by default: chat (the live conversation)
+-//   LM Studio silent for 10 s / not running / low memory  -> task goes to Claude
++//   LM Studio unavailable -> Claude fallback for tasks that allow it
+ //   Claude unavailable (no CLI, limits, errors)            -> Gemma leads the conversation
+ //   cleanup/segment have a cheaper fallback than a Claude call: raw text / split by alphabet.
+ const fs = require('fs');
+ const path = require('path');
+ const settings = require('./settings');
+ const lm = require('./lmstudio');
+ const claude = require('./claude');
+ const prompts = require('./prompts');
+ const { normalizeSegments, segmentByScript, detectLang } = require('./lang');
+ const adapt = require('./learning/adapt');
+@@ -44,22 +44,24 @@ function setResourceGuard(fn) {
+ const locks = new Map();
+ function withLock(key, fn) {
+   const prev = locks.get(key) || Promise.resolve();
+   const next = prev.catch(() => {}).then(fn);
+   locks.set(key, next.finally(() => locks.get(key) === next && locks.delete(key)));
+   return next;
+ }
+ 
+ // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
+ const CLAUDE_TASKS = ['chat', 'evaluate', 'summary', 'insight'];
++const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
+ 
+ function wantedProvider(task) {
++  if (LOCAL_ONLY_TASKS.has(task)) return 'local';
+   const s = settings.get();
+   if (s.profile === 'economy') return 'claude';
+   if (s.allLocal) return 'local';
+   return (s.routing && s.routing[task]) || (CLAUDE_TASKS.includes(task) ? 'claude' : 'local');
+ }
+ 
+ function localBlockReason() {
+   const s = settings.get();
+   if (s.profile === 'economy') return 'economy_profile';
+   const r = resourceGuard();
+@@ -90,28 +92,29 @@ async function gemma(system, user, opts = {}) {
+ /**
+  * Generic runner. impl = {local: async () => result, claude: async () => result, cheap?: () => result}
+  * Returns {result, provider, fallback}.
+  */
+ async function run(task, impl) {
+   const wanted = wantedProvider(task);
+   const block = localBlockReason();
+   let order;
+   if (wanted === 'local') {
+     order = block ? [] : ['local'];
+-    order.push(impl.cheap ? 'cheap' : 'claude');
++    if (impl.cheap) order.push('cheap');
++    else if (!LOCAL_ONLY_TASKS.has(task)) order.push('claude');
+   } else {
+     order = ['claude'];
+     if (!block) order.push('local');
+     if (impl.cheap) order.push('cheap');
+   }
+ 
+-  const errors = [];
++  const errors = block && LOCAL_ONLY_TASKS.has(task) ? [block] : [];
+   for (let i = 0; i < order.length; i++) {
+     const provider = order[i];
+     try {
+       const fn = provider === 'local' ? impl.local : provider === 'claude' ? impl.claude : impl.cheap;
+       if (!fn) continue;
+       // Known-missing CLI: skip straight to the next option instead of waiting for a spawn error.
+       if (provider === 'claude' && !claude.usable() && i < order.length - 1) {
+         errors.push('claude: ' + (claude.state.lastError || 'unavailable'));
+         continue;
+       }
+@@ -316,64 +319,69 @@ function claudeExtras(v, videoId) {
+   // Send the summary on the first message of a session or when it changed since the last time.
+   if (v.summary && (v.summaryVersion !== v.summarySent || !claude.hasSession(videoId))) extra.summary = v.summary;
+   return extra;
+ }
+ 
+ function gemmaHistory(v) {
+   return v.history.slice(-12).map((h) => ({ role: h.role === 'user' ? 'user' : 'assistant', content: h.text }));
+ }
+ 
+ function tutorPrompt(req) {
+-  return prompts.tutorSystemPrompt(req.nativeLang, req.targetLang, adapt.promptBlock(req.targetLang, req.nativeLang));
++  const features = settings.get().features;
++  const profile = features.evalTracking ? adapt.promptBlock(req.targetLang, req.nativeLang) : '';
++  return prompts.tutorSystemPrompt(req.nativeLang, req.targetLang, profile, features);
+ }
+ 
+ async function gemmaConversation(req, v, instruction) {
+   const sys = tutorPrompt(req) + '\nOutput ONLY the JSON object.';
+   const user = prompts.contextBlock(req, { summary: v.summary }) + '\n\n' + instruction;
+   const out = await gemma(sys, user, { history: gemmaHistory(v), maxTokens: 700, temperature: 0.5, timeoutMs: 30000 });
+   return claude.parseReply(out);
+ }
+ 
+ // Main conversation.
+ async function chat(req) {
+   const videoId = req.videoId || 'default';
+   return withLock(videoId, async () => {
+     const v = video(videoId);
++    const { assessment, evalTracking, recheck: recheckEnabled } = settings.get().features;
+     const sys = tutorPrompt(req);
+     const t0 = Date.now();
+     const r = await run('chat', {
+       claude: async () => {
+         const extra = claudeExtras(v, videoId);
+-        const note = levelNote(req.targetLang);
++        const note = evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
+         if (note) extra.notes.push(note);
+         const msg = prompts.contextBlock(req, extra) + '\n\n' + prompts.userBlock(req);
+         const res = await claude.ask(videoId, sys, msg);
+         v.notes = [];
+         if (extra.summary) v.summarySent = v.summaryVersion;
+         return res.reply;
+       },
+       local: async () => {
+         const reply = await gemmaConversation(req, v, prompts.userBlock(req));
+         return reply;
+       },
+     });
+-    const ev = r.result && typeof r.result === 'object' ? r.result.eval : null;
+     const out = await finalizeReply(r.result, req.nativeLang);
+-    if (REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
++    if (!assessment) out.actions = out.actions.filter((a) => a.type !== 'open_assessment');
++    if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
+     pushHistory(v, 'user', req.message);
+     pushHistory(v, 'assistant', out.show);
+     if (r.provider === 'gemma') addNote(v, `User: "${req.message}" -> local assistant replied: "${out.show.slice(0, 300)}"`);
+-    try {
+-      passive.noteUtterance(videoId, { target: req.targetLang, native: req.nativeLang, text: req.message, voice: !!req.voice });
+-      passive.recordEval(req.targetLang, ev, { videoId });
+-    } catch (e) {
+-      log.warn('passive: ' + e.message);
++    if (evalTracking) {
++      try {
++        passive.noteUtterance(videoId, { target: req.targetLang, native: req.nativeLang, text: req.message, voice: !!req.voice });
++        passive.recordEval(req.targetLang, r.result?.eval, { videoId });
++      } catch (e) {
++        log.warn('passive: ' + e.message);
++      }
+     }
+     return { ...out, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0, summarizedUntil: v.summarizedUntil };
+   });
+ }
+ 
+ // "Companion" mode: ask the user a question about the latest fragment.
+ async function proactive(req) {
+   const videoId = req.videoId || 'default';
+   return withLock(videoId, async () => {
+     const v = video(videoId);
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 291e949..47053d8 100644
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -16,24 +16,20 @@ const resources = require('./resources');
+ const vocab = require('./vocab');
+ const local = require('./local');
+ const media = require('./local/media');
+ const learning = require('./learning/routes');
+ const adapt = require('./learning/adapt');
+ const passive = require('./learning/passive');
+ const streamAsr = require('./stream-asr');
+ const { detectLang } = require('./lang');
+ const log = require('./log').logger('server');
+ 
+-try {
+-  os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+-} catch {}
+-
+ const VERSION = require('./package.json').version;
+ const startedAt = Date.now();
+ const app = express();
+ 
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
+   const origin = req.headers.origin;
+   if (!isAllowedOrigin(origin, settings.get())) {
+     log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+     return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+@@ -227,20 +223,21 @@ app.post('/chat', wrap(async (req, res) => {
+   const b = req.body || {};
+   if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
+   const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000) };
+   const out = await router.chat(body);
+   log.info(`chat [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+   res.json({ ...out, localStatus: router.localStatus() });
+   maybeSummarize(body);
+ }));
+ 
+ app.post('/proactive', wrap(async (req, res) => {
++  if (!settings.get().features.proactive) return res.json({ skipped: true });
+   const b = req.body || {};
+   const body = { ...b, ...langPair(b), videoId: b.videoId || 'default' };
+   const out = await router.proactive(body);
+   log.info(`proactive [${out.provider}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+   res.json({ ...out, localStatus: router.localStatus() });
+ }));
+ 
+ app.post('/tts', wrap(async (req, res) => {
+   const b = req.body || {};
+   const segments = b.segments || b.text;
+@@ -360,20 +357,23 @@ app.post('/lmstudio/apply', wrap(async (req, res) => {
+   await lm.load({ force: true });
+   res.json({ ok: true, lmstudio: router.localStatus() });
+ }));
+ 
+ app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload() })));
+ 
+ app.use((req, res) => res.status(404).json({ error: `Нет такого метода: ${req.method} ${req.path}` }));
+ 
+ // ---------- startup ----------
+ async function main() {
++  try {
++    os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
++  } catch {}
+   const s = settings.get();
+   log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
+   claude.check();
+   if (claude.state.available) log.info(`Claude CLI: ${claude.state.version}`);
+ 
+   const port = process.env.ST_PORT ? Number(process.env.ST_PORT) : s.server.port;
+   const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
+   server.on('error', (e) => {
+     log.error(e.code === 'EADDRINUSE' ? `Порт ${port} занят — сервер уже запущен?` : e.message);
+     process.exit(1);
+@@ -399,18 +399,21 @@ async function main() {
+   log.info('========================================================================');
+ }
+ 
+ function shutdown() {
+   log.info('shutting down');
+   whisper.stop();
+   tts.stop();
+   resources.stop();
+   setTimeout(() => process.exit(0), 300);
+ }
+-process.on('SIGINT', shutdown);
+-process.on('SIGTERM', shutdown);
+-if (process.send) process.once('disconnect', shutdown);
++if (require.main === module) {
++  process.on('SIGINT', shutdown);
++  process.on('SIGTERM', shutdown);
++  if (process.send) process.once('disconnect', shutdown);
++  main().catch((e) => {
++    log.error(e);
++    process.exit(1);
++  });
++}
+ 
+-main().catch((e) => {
+-  log.error(e);
+-  process.exit(1);
+-});
++module.exports = { app };
+diff --git a/subtitle-tutor/server/test/quiet.test.js b/subtitle-tutor/server/test/quiet.test.js
+new file mode 100644
+index 0000000..215ea77
+--- /dev/null
++++ b/subtitle-tutor/server/test/quiet.test.js
+@@ -0,0 +1,134 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const os = require('node:os');
++const path = require('node:path');
++const { before, after, test } = require('node:test');
++const { once } = require('node:events');
++
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-tutor-quiet-'));
++process.env.ST_DATA_DIR = tmp;
++process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
++process.env.ST_LOG_DIR = path.join(tmp, 'logs');
++
++const { app } = require('../server');
++const store = require('../learning/db');
++const passive = require('../learning/passive');
++const recheck = require('../learning/recheck');
++const router = require('../router');
++const claude = require('../claude');
++const lm = require('../lmstudio');
++const { replySchema, tutorSystemPrompt } = require('../prompts');
++
++let server;
++let url;
++before(async () => {
++  server = app.listen(0, '127.0.0.1');
++  await once(server, 'listening');
++  url = 'http://127.0.0.1:' + server.address().port;
++});
++
++after(async () => {
++  if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
++  store.db.close();
++  fs.rmSync(tmp, { recursive: true, force: true });
++});
++
++async function request(route, body) {
++  const options = { signal: AbortSignal.timeout(5000) };
++  if (body !== undefined) {
++    options.method = 'POST';
++    options.headers = { 'content-type': 'application/json' };
++    options.body = JSON.stringify(body);
++  }
++  const response = await fetch(url + route, options);
++  const data = await response.json();
++  assert.equal(response.status, 200, JSON.stringify(data));
++  return data;
++}
++
++test('GET /settings exposes the seven quiet defaults', async () => {
++  assert.deepEqual((await request('/settings')).features, {
++    companionMode: false,
++    proactive: false,
++    assessment: false,
++    recheck: false,
++    quiz: false,
++    evalTracking: false,
++    dualSubtitles: false,
++  });
++});
++
++test('quiet profile initializes once, skips rechecks and keeps manual choices', async () => {
++  assert.equal(store.getProfile('en'), null);
++  const first = await request('/learning/profile');
++  assert.equal(first.recheck, null);
++  assert.equal(first.lastChange, null);
++  assert.equal(first.test, null);
++  assert.equal(first.profile.source, 'self');
++  assert.equal(first.profile.overallValue, 3.5);
++  assert.equal(store.getProfile('en').overall, 3.5);
++  assert.deepEqual(store.assessments('en'), []);
++  assert.deepEqual(await request('/learning/profile'), first);
++
++  const manual = await request('/learning/self', { choice: 'nosubs' });
++  assert.equal(manual.profile.overallValue, 4.5);
++  store.updateProfile('en', { offers: { lastChange: { seen: false, changes: [] } } });
++  const current = await request('/learning/profile');
++  assert.equal(current.profile.overallValue, 4.5);
++  assert.equal(current.recheck, null);
++  assert.equal(current.lastChange, null);
++  assert.equal(store.getProfile('en').offers.lastChange.seen, false);
++});
++
++test('quiet chat prompt and schema omit learner evaluation', () => {
++  const input = { nativeLang: 'ru', targetLang: 'en' };
++  const profile = '[LEARNER PROFILE]';
++  const disabled = { evalTracking: false, assessment: false };
++  assert.doesNotMatch(tutorSystemPrompt('ru', 'en', profile, disabled), /"eval"|LEARNER PROFILE/);
++  assert.doesNotMatch(router.tutorPrompt(input), /"eval"|LEARNER PROFILE/);
++  const schema = replySchema(disabled);
++  assert.equal(Object.hasOwn(schema.properties, 'eval'), false);
++  assert.equal(schema.properties.actions.items.properties.type.enum.includes('open_assessment'), false);
++  assert.match(tutorSystemPrompt('ru', 'en', profile, { evalTracking: true }), /"eval"/);
++  assert.ok(replySchema({ evalTracking: true, assessment: true }).properties.eval);
++});
++
++test('POST /proactive skips model work while disabled', async (t) => {
++  const proactive = t.mock.method(router, 'proactive', async () => { throw new Error('proactive ran'); });
++  assert.deepEqual(await request('/proactive', { trigger: 'timer' }), { skipped: true });
++  assert.equal(proactive.mock.callCount(), 0);
++});
++
++test('quiet chat does not log evaluations or open a level check', async (t) => {
++  const recordEval = t.mock.method(passive, 'recordEval', () => {});
++  const noteUtterance = t.mock.method(passive, 'noteUtterance', () => {});
++  const evaluate = t.mock.method(recheck, 'evaluate', () => ({}));
++  t.mock.method(claude, 'ask', async (_id, system) => {
++    assert.doesNotMatch(system, /"eval"|LEARNER PROFILE/);
++    return { reply: {
++      say: [{ lang: 'en', text: 'Let’s keep chatting.' }],
++      show: 'Let’s keep chatting.',
++      eval: { correct: true },
++      actions: [{ type: 'open_assessment' }],
++    } };
++  });
++  const reply = await request('/chat', { message: 'check my level', videoId: 'quiet-chat' });
++  assert.deepEqual(reply.actions, []);
++  assert.equal(recordEval.mock.callCount(), 0);
++  assert.equal(noteUtterance.mock.callCount(), 0);
++  assert.equal(evaluate.mock.callCount(), 0);
++});
++
++test('single-line translation uses the local model and has no Claude fallback', async (t) => {
++  const oneShot = t.mock.method(claude, 'oneShot', async () => '1. unexpected fallback');
++  t.mock.method(lm, 'chat', async (_messages, _options) => ({ text: '1. Привет' }));
++  const result = await request('/translate/lines', { lines: ['Hello'], from: 'en', to: 'ru' });
++  assert.equal(result.provider, 'gemma');
++  assert.deepEqual(result.lines, ['Привет']);
++
++  lm.chat.mock.mockImplementation(async () => { throw new Error('test LM Studio unavailable'); });
++  await assert.rejects(router.translateLines({ lines: ['Bye'], from: 'en', to: 'ru' }), /test LM Studio unavailable/);
++  assert.equal(oneShot.mock.callCount(), 0);
++});

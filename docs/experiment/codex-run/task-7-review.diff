@@ -1,0 +1,1676 @@
+BASE 44d5b745e89a828fab000b343d45dcabac51a83b + working tree
+ subtitle-tutor/e2e/tests/fake-server.js     |   4 +-
+ subtitle-tutor/e2e/tests/helpers.js         |  55 +++++++++-
+ subtitle-tutor/e2e/tests/marks.spec.js      |  62 ++++++++++++
+ subtitle-tutor/e2e/tests/overlay.spec.js    |  50 +---------
+ subtitle-tutor/extension/background.js      |  25 ++++-
+ subtitle-tutor/extension/content.js         | 133 ++++++++++++++++++++++--
+ subtitle-tutor/extension/lib/cues.js        |  29 +++++-
+ subtitle-tutor/extension/lib/mark-key.js    |  18 ++++
+ subtitle-tutor/extension/manifest.json      |   4 +-
+ subtitle-tutor/extension/player.css         |   1 +
+ subtitle-tutor/extension/player.html        |   1 +
+ subtitle-tutor/extension/player.js          |  41 +++++++-
+ subtitle-tutor/extension/sidepanel.js       |  46 +++++++--
+ subtitle-tutor/extension/tabasr.js          |   8 +-
+ subtitle-tutor/server/config.json           |   3 +
+ subtitle-tutor/server/learning/db.js        |   5 +
+ subtitle-tutor/server/learning/marks.js     |  53 ++++++++++
+ subtitle-tutor/server/server.js             |   7 +-
+ subtitle-tutor/server/test/cues-lib.test.js |  16 ++-
+ subtitle-tutor/server/test/marks.test.js    | 150 ++++++++++++++++++++++++++++
+ 20 files changed, 626 insertions(+), 85 deletions(-)
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+index 34f53b5..714354a 100644
+--- a/subtitle-tutor/e2e/tests/fake-server.js
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -17,16 +17,17 @@ async function startLoopbackServer(server) {
+       server.closeAllConnections();
+     }),
+   };
+ }
+ 
+ async function startFakeServer() {
+   const requests = [];
+   const streamJobs = new Map();
++  let nextMarkId = 1;
+   const server = http.createServer(async (req, res) => {
+     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+     const record = { method: req.method, path, body: null };
+     requests.push(record);
+     res.setHeader('Content-Type', 'application/json');
+     try {
+       const chunks = [];
+       for await (const chunk of req) chunks.push(chunk);
+@@ -40,17 +41,18 @@ async function startFakeServer() {
+     switch (path) {
+       case '/health':
+         response = { ok: true, version: 'e2e' };
+         break;
+       case '/journal/watch':
+         response = { ok: true };
+         break;
+       case '/marks':
+-        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
++        if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
++        else if (req.method === 'GET') response = { marks: [] };
+         break;
+       case '/stream/push':
+         streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));
+         response = { ok: true };
+         break;
+       case '/stream/tick': {
+         const { videoId, t, since = 0 } = record.body;
+         const end = streamJobs.get(videoId);
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+index 094b215..421b5cf 100644
+--- a/subtitle-tutor/e2e/tests/helpers.js
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -1,13 +1,13 @@
+ const http = require('node:http');
+ const os = require('node:os');
+ const path = require('node:path');
+ const { mkdtemp, readFile, rm } = require('node:fs/promises');
+-const { chromium, test: base } = require('@playwright/test');
++const { chromium, expect, test: base } = require('@playwright/test');
+ const { startFakeServer, startLoopbackServer } = require('./fake-server');
+ 
+ const extensionDir = path.resolve(__dirname, '../../extension');
+ const pagesDir = path.resolve(__dirname, '../pages');
+ const contentTypes = {
+   '.html': 'text/html; charset=utf-8',
+   '.webm': 'audio/webm',
+ };
+@@ -55,16 +55,67 @@ async function startStaticServer() {
+       res.end(data);
+     } catch (error) {
+       res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
+     }
+   });
+   return startLoopbackServer(server);
+ }
+ 
++async function openVideo(extension, url) {
++  const page = await extension.context.newPage();
++  await page.goto(url);
++  await page.evaluate(() => window.videoReady);
++  await expect.poll(() => extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    if (!tab) return false;
++    return (await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 }))?.ok;
++  }, url).catch(() => false)).toBe(true);
++  const video = page.locator('video');
++  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
++  return { page, video };
++}
++
++async function seek(video, position) {
++  return video.evaluate((v, t) => new Promise((resolve) => {
++    if (v.currentTime === t) return resolve(t);
++    v.addEventListener('seeked', () => resolve(v.currentTime), { once: true });
++    v.currentTime = t;
++  }), position);
++}
++
++const attribute = (node, name) => node.attributes?.filter((_, i) => i % 2 === 0).includes(name);
++const children = (node) => node.children || [];
++const text = (node) => node.nodeType === 3 ? node.nodeValue : children(node).map(text).join('');
++function find(node, predicate) {
++  if (predicate(node)) return node;
++  for (const child of children(node)) {
++    const match = find(child, predicate);
++    if (match) return match;
++  }
++}
++
++async function readOverlay(cdp) {
++  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
++  const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
++  if (!host) return { cue: '', translation: '', markDot: false };
++  const shadow = host.shadowRoots[0];
++  const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
++  const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
++  const cue = part('line') || part('line with-translation');
++  const translation = part('translation');
++  return {
++    cue: visible(cue) ? text(cue) : '',
++    translation: visible(translation) ? text(translation) : '',
++    markDot: visible(part('mark-dot')),
++    mode: shadow.shadowRootType,
++    hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
++  };
++}
++
+ const test = base.extend({
+   staticServer: async ({}, use) => {
+     const server = await startStaticServer();
+     try {
+       await use(server);
+     } finally {
+       await server.close();
+     }
+@@ -86,9 +137,9 @@ const test = base.extend({
+       }, fakeServer.url);
+       await use(extension);
+     } finally {
+       await extension.close();
+     }
+   },
+ });
+ 
+-module.exports = { launchWithExtension, startStaticServer, test };
++module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test };
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+new file mode 100644
+index 0000000..2d6559d
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -0,0 +1,62 @@
++const { expect } = require('@playwright/test');
++const { streamLines } = require('./fake-server');
++const { openVideo, readOverlay, seek, test } = require('./helpers');
++
++test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  const cdp = await extension.context.newCDPSession(page);
++  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
++  const marks = () => fakeServer.requests.filter((r) => r.path === '/marks' && r.method === 'POST' && r.body);
++
++  // Give Alt+Right an actual forward history entry to navigate to.
++  await page.evaluate(() => new Promise((resolve) => {
++    history.pushState({}, '', '?forward=1');
++    window.addEventListener('popstate', resolve, { once: true });
++    history.back();
++  }));
++  await page.keyboard.press('Alt+c');
++  await seek(video, 2);
++  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, markDot: false });
++
++  await page.evaluate(() => document.body.append(document.createElement('input')));
++  const input = page.locator('input');
++  await input.focus();
++  await page.keyboard.press('Alt+m');
++  await input.evaluate((el) => el.remove());
++  expect(marks()).toHaveLength(0);
++
++  await video.evaluate((v) => {
++    v.playbackRate = 0.25;
++    window.pauseCount = 0;
++    v.addEventListener('pause', () => window.pauseCount++);
++    return v.play();
++  });
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
++  await expect.poll(() => marks()[0]?.body).toMatchObject({
++    kind: 'video', text: streamLines[0].text, prev: '', next: streamLines[1].text, source: 'asr', lang: 'en', url,
++  });
++  expect(marks()[0].body.t).toBeGreaterThanOrEqual(2);
++  expect(marks()[0].body.t).toBeLessThan(3.5);
++  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
++  await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeGreaterThan(marks()[0].body.t);
++  expect(await page.evaluate(() => window.pauseCount)).toBe(0);
++  await expect(page).toHaveURL(url);
++
++  await seek(video, 4.5);
++  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[1].text });
++  await page.keyboard.press('Alt+ArrowRight');
++  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
++  await expect.poll(() => marks()[1]?.body).toMatchObject({
++    kind: 'video', text: streamLines[1].text, prev: streamLines[0].text, next: '', source: 'asr', url,
++  });
++  expect(marks()[1].body.t).toBeGreaterThanOrEqual(4.5);
++  expect(marks()[1].body.t).toBeLessThan(6);
++  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
++  await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeGreaterThan(marks()[1].body.t);
++  expect(await video.evaluate((v) => v.paused)).toBe(false);
++  expect(await page.evaluate(() => window.pauseCount)).toBe(0);
++  expect(marks()).toHaveLength(2);
++  await expect(page).toHaveURL(url);
++});
+diff --git a/subtitle-tutor/e2e/tests/overlay.spec.js b/subtitle-tutor/e2e/tests/overlay.spec.js
+index 98f0a72..ae5f10c 100644
+--- a/subtitle-tutor/e2e/tests/overlay.spec.js
++++ b/subtitle-tutor/e2e/tests/overlay.spec.js
+@@ -1,59 +1,11 @@
+ const { expect } = require('@playwright/test');
+ const { streamLines } = require('./fake-server');
+-const { test } = require('./helpers');
+-
+-const attribute = (node, name) => node.attributes?.filter((_, i) => i % 2 === 0).includes(name);
+-const children = (node) => node.children || [];
+-const text = (node) => node.nodeType === 3 ? node.nodeValue : children(node).map(text).join('');
+-function find(node, predicate) {
+-  if (predicate(node)) return node;
+-  for (const child of children(node)) {
+-    const match = find(child, predicate);
+-    if (match) return match;
+-  }
+-}
+-
+-async function readOverlay(cdp) {
+-  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+-  const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
+-  if (!host) return { cue: '', translation: '' };
+-  const shadow = host.shadowRoots[0];
+-  const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
+-  const visible = (el) => attribute(host, 'hidden') || attribute(el, 'hidden') ? '' : text(el);
+-  return {
+-    cue: visible(part('line') || part('line with-translation')),
+-    translation: visible(part('translation')),
+-    mode: shadow.shadowRootType,
+-    hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
+-  };
+-}
+-
+-async function openVideo(extension, url) {
+-  const page = await extension.context.newPage();
+-  await page.goto(url);
+-  await page.evaluate(() => window.videoReady);
+-  await expect.poll(() => extension.sw.evaluate(async (url) => {
+-    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+-    if (!tab) return false;
+-    return (await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 }))?.ok;
+-  }, url).catch(() => false)).toBe(true);
+-  const video = page.locator('video');
+-  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
+-  return { page, video };
+-}
+-
+-async function seek(video, position) {
+-  return video.evaluate((v, t) => new Promise((resolve) => {
+-    if (v.currentTime === t) return resolve(t);
+-    v.addEventListener('seeked', () => resolve(v.currentTime), { once: true });
+-    v.currentTime = t;
+-  }), position);
+-}
++const { openVideo, readOverlay, seek, test } = require('./helpers');
+ 
+ test('Alt+C streams without the panel and selects the cue at the video clock', async ({ extension, staticServer, fakeServer }) => {
+   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+   const cdp = await extension.context.newCDPSession(page);
+   await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+   const byPath = (path) => fakeServer.requests.filter((r) => r.path === path && r.body);
+   const push = () => byPath('/stream/push');
+ 
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 5896699..716a5dc 100644
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -115,30 +115,42 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+     const stored = await chrome.storage.session.get(key);
+     if (stored[key]?.muted !== muted) {
+       await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
+     }
+   }).catch(() => {});
+ });
+ 
+ // ---------------- hotkeys ----------------
++async function requestMark(tab, key) {
++  const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
++  if (!target) return;
++  if (target.url?.startsWith(PLAYER_URL)) {
++    await chrome.runtime.sendMessage({ type: 'player:mark', tabId: target.id, key }).catch(() => {});
++    return;
++  }
++  const message = key ? { type: 'mark:make', key } : { type: 'mark:make' };
++  await chrome.tabs.sendMessage(target.id, message).catch(() => {});
++}
++
+ chrome.commands.onCommand.addListener(async (command, tab) => {
++  if (command === 'mark') return requestMark(tab);
+   if (command === 'toggle-subs') {
+     const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+     if (target) chrome.tabs.sendMessage(target.id, { type: 'asr:toggle-subs' }, { frameId: 0 }).catch(() => {});
+     return;
+   }
+   if (panelPorts.size) {
+     chrome.runtime.sendMessage({ type: 'bg:command', command }).catch(() => {});
+     return;
+   }
+   // Panel closed: basic video control still works.
+   const t = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+   if (!t) return;
+-  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'seek-forward': { cmd: 'seekRel', value: 5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
++  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
+   if (cmd && t.url && t.url.startsWith(PLAYER_URL)) chrome.runtime.sendMessage({ type: 'player:cmd', tabId: t.id, ...cmd }).catch(() => {});
+   else if (cmd) chrome.tabs.sendMessage(t.id, { type: 'cmd', ...cmd }).catch(() => {});
+   if (command === 'pause-listen') chrome.sidePanel.open({ tabId: t.id }).catch(() => {});
+ });
+ 
+ // ---------------- side panel lifetime ----------------
+ chrome.runtime.onConnect.addListener((port) => {
+   if (port.name !== 'panel') return;
+@@ -189,16 +201,27 @@ async function stopCapture() {
+   if (captureTabId == null) return;
+   captureTabId = null;
+   await chrome.runtime.sendMessage({ type: 'off:stop', target: 'offscreen' }).catch(() => {});
+   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+   if (contexts.length) await chrome.offscreen.closeDocument().catch(() => {});
+ }
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
++  if (msg.type === 'bg:mark') {
++    const key = msg.key === 'm' ? 'm' : 'right';
++    requestMark(sender.tab, key).then(sendResponse, () => sendResponse(null));
++    return true;
++  }
++  if (sender.tab && (msg.type === 'cs:mark' || msg.type === 'cs:dictionary')) {
++    const route = msg.type === 'cs:mark' ? '/marks' : '/dictionary';
++    postLocalJson(route, msg.body, route === '/marks' ? 10_000 : 28_000)
++      .then(sendResponse, () => sendResponse(null));
++    return true;
++  }
+   if (msg.type === 'cs:watch') {
+     if (sender.tab?.id == null || !msg.item) return;
+     enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+     startCapture(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+     return true;
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index 2cd6106..5cad039 100644
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -172,16 +172,17 @@
+   function stop() {
+     flushWatch();
+     watchSession = null;
+     if (!pendingWatch.size) clearInterval(reportTimer);
+     domObserver && domObserver.disconnect();
+     adObserver?.disconnect();
+     closeSubtitlePort();
+     subVideo = null;
++    hideMarkDot();
+     if (overlayFrame) cancelAnimationFrame(overlayFrame);
+     overlayFrame = 0;
+     overlay?.resize.disconnect();
+     overlay?.host.remove();
+     overlay = null;
+   }
+ 
+   // ---------------- video discovery ----------------
+@@ -294,17 +295,18 @@
+     for (const ev of watchFlushEvents) v.removeEventListener(ev, sampleAndFlushWatch);
+     v.textTracks && v.textTracks.removeEventListener('addtrack', scanTracks);
+   }
+ 
+   function report(score) {
+     if (!panelActive() || !alive()) return;
+     const s = score ?? pickMain();
+     if (main) {
+-      send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state() });
++      const { channelId, channel } = markMetadata();
++      send({ type: 'cs:video', isTop, frameUrl: location.href, score: s, state: state(), channelId, channel });
+       scanTracks();
+     } else if (isTop) {
+       send({ type: 'cs:video', isTop, frameUrl: location.href, score: 0, state: null });
+     }
+   }
+ 
+   // ---------------- subtitles: textTracks ----------------
+   function scanTracks() {
+@@ -411,16 +413,30 @@
+         } else if (!text) lastDomText = '';
+       }, 150);
+     });
+     domObserver.observe(root, { childList: true, subtree: true, characterData: true });
+   }
+ 
+   // ---------------- commands from the side panel ----------------
+   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
++    if (msg.type === 'mark:make') {
++      if (!ownsSubtitleVideo() || editableFocus()) return;
++      if (!main) pickMain();
++      if (!main && (!isTop || !window.getSelection()?.toString().trim())) return;
++      makeMark(msg.key).then(sendResponse, () => sendResponse(null));
++      return true;
++    }
++    if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
++      if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
++      if (!subVideo) return;
++      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines));
++      subVideo.captureLag = msg.lag;
++      return;
++    }
+     if (msg.type === 'panel:hello') {
+       const wasActive = panelActive();
+       panelSeenAt = Date.now();
+       if (!wasActive) report();
+       return;
+     }
+     if (msg.type === 'panel:bye') {
+       panelSeenAt = 0;
+@@ -491,30 +507,32 @@
+   });
+ 
+   function unduck() {
+     if (duckedFrom != null && main) main.volume = duckedFrom;
+     duckedFrom = null;
+   }
+ 
+   // ---------------- subtitles over the video ----------------
+-  const { createCueTrack, cueIndex, neighbours, mergeCueLines } = globalThis.ST_Cues;
++  const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = globalThis.ST_Cues;
+   const emptyTrack = createCueTrack([]);
+   let subVideo = null;
+   let subChoices = {};
+   let preferencesReady = false;
+   let asrPort = null;
+   let bgAsrOn = false;
+   let panelConnecting = false;
+   let overlay = null;
+   let translationRequest = 0;
+   let translation = null;
+   let overlayFrame = 0;
+   let overlayStrings = null;
+   let overlayLang = 'ru';
++  let markDotTimer = 0;
++  const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
+   let observedPlayer = null;
+   let adWasShowing = false;
+   const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
+ 
+   chrome.storage.local.get(['subsByChannel', 'settings']).then(({ subsByChannel, settings }) => {
+     subChoices = subsByChannel || {};
+     overlayLang = settings?.uiLang || 'ru';
+     preferencesReady = true;
+@@ -595,16 +613,18 @@
+     observedPlayer = player;
+     if (player) adObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+     updateYouTubeAd();
+   }
+ 
+   function followSubtitleVideo() {
+     if (subVideo.video === main) return;
+     subVideo.video = main;
++    subVideo.capture = null;
++    hideMarkDot();
+     clearOverlayForSeek();
+     if (overlay) {
+       overlay.resize.disconnect();
+       if (main) overlay.resize.observe(main);
+     }
+   }
+ 
+   function updateSubtitleSource(url, key) {
+@@ -692,16 +712,17 @@
+         panelConnecting = false;
+         setMseForwarding(false);
+         subVideo.wantsStream = undefined;
+         subVideo.stream = emptyTrack;
+         if ((msg.reason === 'tab-navigation' || msg.reason === 'document-navigation') &&
+             subVideo.key === webVideoId(location.href)) syncSubtitles();
+       } else if (msg.type === 'asr:lines' && msg.lines.length) {
+         subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
++        subVideo.streamLang = msg.lang;
+       }
+       renderOverlay();
+     });
+     port.onDisconnect.addListener(() => {
+       void chrome.runtime.lastError;
+       if (asrPort !== port) return;
+       const retry = bgAsrOn || subVideo?.wantsStream || panelConnecting;
+       asrPort = null;
+@@ -758,37 +779,46 @@
+         display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+       }
+       .with-translation, .translation { -webkit-line-clamp: 1; }
+       .word {
+         all: unset; display: inline; cursor: pointer; pointer-events: auto;
+       }
+       .word:hover, .word:focus-visible { text-decoration: underline; }
+       .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
++      .mark-dot {
++        position: absolute; right: 12px; bottom: var(--st-mark-bottom); width: 9px; height: 9px;
++        border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111;
++      }
+     `;
+     const line = document.createElement('div');
+     line.className = 'line';
+     line.hidden = true;
+     line.addEventListener('click', (event) => {
+       const word = event.target.closest('.word');
+       if (!word) return;
+       event.stopPropagation();
+       word.blur();
++      void lookupOverlayWord(word.dataset.word);
+     });
+     const translated = document.createElement('div');
+     translated.className = 'translation';
+     translated.hidden = true;
+     const status = document.createElement('div');
+     status.className = 'status';
+     status.setAttribute('role', 'status');
+     status.hidden = true;
+-    root.append(style, line, translated, status);
++    const markDot = document.createElement('span');
++    markDot.className = 'mark-dot';
++    markDot.setAttribute('aria-hidden', 'true');
++    markDot.hidden = true;
++    root.append(style, line, translated, status, markDot);
+     const resize = new ResizeObserver(positionOverlay);
+     resize.observe(main);
+-    overlay = { host, line, translated, status, resize };
++    overlay = { host, line, translated, status, markDot, resize };
+     import(chrome.runtime.getURL('i18n.js')).then((strings) => {
+       overlayStrings = strings;
+       strings.setLang(overlayLang);
+       labelOverlay();
+     }).catch(() => {});
+     positionOverlay();
+   }
+ 
+@@ -807,16 +837,17 @@
+       host.showPopover();
+     } else if (parent !== main) {
+       host.removeAttribute('popover');
+     }
+     const rect = main.getBoundingClientRect();
+     host.style.setProperty('--st-left', rect.left + 'px');
+     host.style.setProperty('--st-top', rect.bottom - rect.height * 0.1 + 'px');
+     host.style.setProperty('--st-width', rect.width + 'px');
++    host.style.setProperty('--st-mark-bottom', rect.height * 0.9 - 21 + 'px');
+     host.style.setProperty('--st-font-size', Math.max(14, Math.min(42, rect.height * 0.049)) + 'px');
+   }
+ 
+   function paintCue(text) {
+     const { line } = overlay;
+     if (overlay.text === text) return;
+     overlay.text = text;
+     line.hidden = !text;
+@@ -837,17 +868,17 @@
+   }
+ 
+   function renderOverlay() {
+     const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
+     const track = enabled ? overlayTrack() : emptyTrack;
+     const cue = track.lines[cueIndex(track, main?.currentTime)];
+     const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
+     const translated = enabled && translation?.text;
+-    if (!cue && !waiting && !translated) {
++    if (!cue && !waiting && !translated && (!main || !overlay || overlay.markDot.hidden)) {
+       if (overlay) overlay.host.hidden = true;
+     } else {
+       if (!overlay) createOverlay();
+       const wasHidden = overlay.host.hidden;
+       paintCue(cue?.text);
+       overlay.status.hidden = !waiting || !!translated;
+       if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
+       overlay.translated.hidden = !translated;
+@@ -863,17 +894,17 @@
+     }
+   }
+ 
+   function clearOverlayForSeek() {
+     translationRequest++;
+     translation = null;
+     if (!overlay) return;
+     paintCue(undefined);
+-    overlay.host.hidden = true;
++    overlay.host.hidden = overlay.markDot.hidden;
+   }
+ 
+   async function translateCurrentCue() {
+     const track = overlayTrack();
+     const { lines, index } = neighbours(track.lines, cueIndex(track, main.currentTime));
+     if (index < 0 || main.seeking || isYouTubeAd()) return;
+     const id = ++translationRequest;
+     const result = await chrome.runtime.sendMessage({
+@@ -891,23 +922,109 @@
+       renderOverlay();
+     }, 5000);
+   }
+ 
+   window.addEventListener('scroll', positionOverlay, true);
+   window.addEventListener('resize', positionOverlay);
+   document.addEventListener('fullscreenchange', positionOverlay);
+ 
++  // ---------------- marks ----------------
++  function markMetadata() {
++    const url = location.href;
++    const videoId = webVideoId(url);
++    const id = isYouTube ? youtubeId(new URL(url)) : null;
++    const meta = isYouTube && ytMetaPage === videoId && (!id || id === ytMeta?.videoId) ? ytMeta : null;
++    return { videoId, url, title: meta?.title || document.title, channelId: meta?.channelId || '',
++      channel: meta?.channel || '', lang: meta?.audioLang || document.documentElement.lang };
++  }
++
++  function videoMark() {
++    const metadata = markMetadata();
++    let t = main.currentTime;
++    let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
++    let source = track === subVideo?.author ? 'youtube' : 'asr';
++    let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
++    if (!track.lines.length && !isYouTubeAd()) {
++      const nativeTracks = [...main.textTracks].filter((item) => item.mode !== 'disabled' && item.cues?.length &&
++        (item.kind === 'captions' || item.kind === 'subtitles'));
++      const nativeTrack = nativeTracks.find((item) => item.mode === 'showing') || nativeTracks[0];
++      if (nativeTrack) {
++        track = makeTrack([...nativeTrack.cues].map((cue) => ({
++          start: cue.startTime, end: cue.endTime, text: cleanCue(cue.text || ''),
++        })));
++        source = 'track';
++        lang = nativeTrack.language;
++      }
++    }
++    if (!track.lines.length && !isYouTubeAd()) {
++      const text = domSubtitleText();
++      if (text) return { ...metadata, kind: 'video', t, text, prev: '', next: '', source: 'dom' };
++      if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
++        track = subVideo.capture;
++        source = 'asr';
++        t = Math.max(0, t - subVideo.captureLag);
++      }
++    }
++    const { cue, prev, next } = markNeighbours(track, t);
++    return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
++      source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
++  }
++
++  function hideMarkDot() {
++    clearTimeout(markDotTimer);
++    if (overlay) overlay.markDot.hidden = true;
++  }
++
++  function showMarkDot(video, url) {
++    if (!video || video !== main || url !== location.href) return;
++    if (!overlay) createOverlay();
++    hideMarkDot();
++    overlay.markDot.hidden = false;
++    renderOverlay();
++    markDotTimer = setTimeout(() => {
++      hideMarkDot();
++      renderOverlay();
++    }, 1000);
++  }
++
++  async function makeMark(key) {
++    if (!acceptMarkKey(key, performance.now())) return;
++    const video = main;
++    const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
++      title: document.title, lang: document.documentElement.lang, text: window.getSelection().toString() };
++    const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
++    if (response?.ok) showMarkDot(video, mark.url);
++    return response;
++  }
++
++  async function lookupOverlayWord(word) {
++    if (!main || !overlay?.text) return;
++    const video = main;
++    const { text, ...mark } = videoMark();
++    const targetLang = /^ru(?:-|$)/i.test(mark.lang) ? 'ru' : 'en';
++    const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
++      ...mark, word, context: overlay.text, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en',
++    } }).catch(() => null);
++    if (result?.word || result?.meaning) showMarkDot(video, mark.url);
++  }
++
+   // ---------------- hotkeys ----------------
+   let pttDown = false;
+-  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
++  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
+   window.addEventListener(
+     'keydown',
+     (e) => {
+       if (!e.altKey || e.ctrlKey || e.metaKey) return;
++      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
++        e.preventDefault();
++        e.stopPropagation();
++        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
++        return;
++      }
+       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+         e.preventDefault();
+         e.stopPropagation();
+         return;
+       }
+       if (!panelActive()) return;
+       if (e.code === 'Space') {
+         e.preventDefault();
+@@ -959,16 +1076,17 @@
+         const { videoId, lang, kind, lines, error } = e.data;
+         send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+       }
+       if (e.data.__subtitleTutor === 'yt-overlay-transcript' && subVideo &&
+           e.data.videoId === subVideo.youtubeId && e.data.requestId === subVideo.captionRequest) {
+         const { lang, kind, lines } = e.data;
+         subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
+           ? makeTrack(lines) : null;
++        subVideo.authorLang = lang;
+         syncSubtitles();
+       }
+     });
+     window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
+   }
+ 
+   // ---------------- buffered audio of the player (mse_tap.js -> background port) ----------------
+   const b64 = (buf) => {
+@@ -993,16 +1111,17 @@
+   window.addEventListener('pagehide', () => {
+     sampleAndFlushWatch();
+     watchSession = null;
+     watchGrantedAt = -Infinity;
+     subtitleGrantedAt = -Infinity;
+     portSend({ type: 'cs:asr-leave' });
+     closeSubtitlePort();
+     subVideo = null;
++    hideMarkDot();
+     clearOverlayForSeek();
+     if (watchAdvertised) {
+       window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
+       watchAdvertised = false;
+     }
+   });
+   let lastUrl = location.href;
+   reportTimer = setInterval(() => {
+diff --git a/subtitle-tutor/extension/lib/cues.js b/subtitle-tutor/extension/lib/cues.js
+index 69cdc88..0d4a0f3 100644
+--- a/subtitle-tutor/extension/lib/cues.js
++++ b/subtitle-tutor/extension/lib/cues.js
+@@ -6,38 +6,57 @@
+   function createCueTrack(lines) {
+     const ends = lines.map((line, i) => Number.isFinite(line.end) && line.end > line.start
+       ? line.end : lines[i + 1]?.start ?? line.start + 4);
+     let furthest = -Infinity;
+     const maxEnds = ends.map((end) => (furthest = Math.max(furthest, end)));
+     return { lines, ends, maxEnds };
+   }
+ 
+-  function cueIndex({ lines, ends, maxEnds }, t) {
+-    if (!Number.isFinite(t)) return -1;
++  function firstAfter(lines, t, early = 0) {
+     let lo = 0;
+     let hi = lines.length;
+     while (lo < hi) {
+       const mid = Math.floor((lo + hi) / 2);
+-      if (lines[mid].start - EARLY <= t) lo = mid + 1;
++      if (lines[mid].start - early <= t) lo = mid + 1;
+       else hi = mid;
+     }
+-    for (let i = lo - 1; i >= 0 && maxEnds[i] + LATE >= t; i--) {
++    return lo;
++  }
++
++  function cueIndex({ lines, ends, maxEnds }, t) {
++    if (!Number.isFinite(t)) return -1;
++    for (let i = firstAfter(lines, t, EARLY) - 1; i >= 0 && maxEnds[i] + LATE >= t; i--) {
+       if (ends[i] + LATE >= t) return i;
+     }
+     return -1;
+   }
+ 
+   function neighbours(lines, index) {
+     if (index < 0 || index >= lines.length) return { lines: [], index: -1 };
+     const start = Math.max(0, index - 1);
+     return { lines: lines.slice(start, index + 2), index: index - start };
+   }
+ 
++  function markNeighbours(track, t) {
++    const { lines, ends, maxEnds } = track;
++    const index = cueIndex(track, t);
++    if (index >= 0) return { cue: lines[index], prev: lines[index - 1], next: lines[index + 1] };
++    if (!Number.isFinite(t)) return {};
++
++    const upcoming = firstAfter(lines, t);
++    let finished = upcoming - 1;
++    // Overlapping cues may finish in a different order than they start.
++    for (let i = finished - 1; i >= 0 && maxEnds[i] > ends[finished]; i--) {
++      if (ends[i] > ends[finished]) finished = i;
++    }
++    return { prev: lines[finished], next: lines[upcoming] };
++  }
++
+   function mergeCueLines(lines, added) {
+     const unique = new Map([...lines, ...added].map((line) => [JSON.stringify([line.start, line.end, line.text]), line]));
+     return [...unique.values()].sort((a, b) => a.start - b.start);
+   }
+ 
+-  const cues = { createCueTrack, cueIndex, neighbours, mergeCueLines };
++  const cues = { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines };
+   globalThis.ST_Cues = cues;
+   if (typeof module !== 'undefined') module.exports = cues;
+ })();
+diff --git a/subtitle-tutor/extension/lib/mark-key.js b/subtitle-tutor/extension/lib/mark-key.js
+new file mode 100644
+index 0000000..0cde7bf
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/mark-key.js
+@@ -0,0 +1,18 @@
++// Pair the Chrome command with its keydown fallback while allowing distinct key presses.
++(() => {
++  function createMarkKeyFilter() {
++    let previous;
++    return (key, at) => {
++      if (key === 'm') return true;
++      if (previous && previous.key !== key && at - previous.at < 300) {
++        previous = null;
++        return false;
++      }
++      previous = { key, at };
++      return true;
++    };
++  }
++
++  globalThis.ST_MarkKey = { createMarkKeyFilter };
++  if (typeof module !== 'undefined') module.exports = globalThis.ST_MarkKey;
++})();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index b579d72..893f15d 100644
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -16,17 +16,17 @@
+     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+   },
+   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+   "content_scripts": [
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+-      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "content.js"],
++      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "content.js"],
+       "run_at": "document_idle"
+     },
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+       "js": ["mse_tap.js"],
+       "world": "MAIN",
+@@ -38,13 +38,13 @@
+       "js": ["yt_main.js"],
+       "world": "MAIN",
+       "run_at": "document_start"
+     }
+   ],
+   "commands": {
+     "pause-listen": { "suggested_key": { "default": "Alt+S" }, "description": "Пауза и слушать / Pause and listen" },
+     "seek-back": { "suggested_key": { "default": "Alt+Left" }, "description": "Назад 5 с / Back 5 s" },
+-    "seek-forward": { "suggested_key": { "default": "Alt+Right" }, "description": "Вперёд 5 с / Forward 5 s" },
++    "mark": { "suggested_key": { "default": "Alt+Right" }, "description": "Метка / Mark" },
+     "replay-line": { "suggested_key": { "default": "Alt+R" }, "description": "Повторить фразу / Replay line" },
+     "toggle-subs": { "description": "__MSG_toggle_subs__" }
+   }
+ }
+diff --git a/subtitle-tutor/extension/player.css b/subtitle-tutor/extension/player.css
+index da7f63a..4fefa14 100644
+--- a/subtitle-tutor/extension/player.css
++++ b/subtitle-tutor/extension/player.css
+@@ -36,16 +36,17 @@ select { font: inherit; color: var(--text); background: var(--bg); border: 1px s
+ .recent .p { height: 3px; background: var(--line); border-radius: 2px; margin-top: 5px; overflow: hidden; }
+ .recent .p > i { display: block; height: 100%; background: var(--accent); }
+ 
+ /* player */
+ .stage { display: flex; flex-direction: column; height: 100%; background: #000; }
+ .video-box { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; }
+ video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+ .subs { position: absolute; left: 5%; right: 5%; bottom: 6%; text-align: center; pointer-events: none; }
++.mark-dot { position: absolute; top: 12px; right: 12px; width: 9px; height: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111; pointer-events: none; }
+ .subs span { display: inline; background: rgba(0,0,0,.72); color: #fff; font-size: clamp(16px, 2.4vw, 34px); line-height: 1.35; padding: 2px 8px; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; white-space: pre-wrap; }
+ .spinner { position: absolute; width: 46px; height: 46px; border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
+ @keyframes spin { to { transform: rotate(360deg); } }
+ .resume { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(20,20,24,.92); color: #fff; border-radius: 10px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; }
+ .resume button:not(.primary) { background: none; border: 1px solid #888; color: #fff; border-radius: 8px; padding: 7px 12px; }
+ .drop-hint { position: absolute; inset: 12px; border: 3px dashed #fff; border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 20px; background: rgba(0,0,0,.5); }
+ .bar { background: var(--panel); padding: 4px 12px 8px; }
+ .bar input[type=range]#seek { width: 100%; accent-color: var(--accent); }
+diff --git a/subtitle-tutor/extension/player.html b/subtitle-tutor/extension/player.html
+index d2ef9f5..0a61306 100644
+--- a/subtitle-tutor/extension/player.html
++++ b/subtitle-tutor/extension/player.html
+@@ -27,16 +27,17 @@
+     </div>
+   </section>
+ 
+   <!-- Player -->
+   <section id="stage" class="stage hidden">
+     <div id="videoBox" class="video-box">
+       <video id="video" playsinline preload="auto"></video>
+       <div id="subs" class="subs"></div>
++      <span id="markDot" class="mark-dot" aria-hidden="true" hidden></span>
+       <div id="spinner" class="spinner hidden"></div>
+       <div id="resume" class="resume hidden">
+         <span id="resumeText"></span>
+         <button id="btnResume" class="primary" data-i18n="pl_resume_yes"></button>
+         <button id="btnRestart" data-i18n="pl_resume_no"></button>
+       </div>
+       <div id="dropHint" class="drop-hint hidden" data-i18n="pl_drop_subs"></div>
+     </div>
+diff --git a/subtitle-tutor/extension/player.js b/subtitle-tutor/extension/player.js
+index bbb4519..6be1036 100644
+--- a/subtitle-tutor/extension/player.js
++++ b/subtitle-tutor/extension/player.js
+@@ -1,18 +1,22 @@
+ // Local video player (extension page). Plays files through the local server: directly with HTTP Range
+ // when Chrome can decode the file, otherwise as an ffmpeg-remuxed fragmented MP4 stream (AC3/DTS → AAC,
+ // MKV/AVI → MP4) that restarts at the nearest keyframe on seek. Talks to the side panel with the same
+ // protocol as content.js (cs:video / cs:event / cs:cues / cs:hotkey; commands arrive as player:cmd),
+ // so the tutor works exactly as on YouTube. videoId = "file:<fingerprint>".
+ import { t, setLang, applyI18n } from './i18n.js';
+ import { fingerprint } from './fingerprint.js';
+ import { PcmCapture, encodeWav, rms } from './audio.js';
++import './lib/cues.js';
++import './lib/mark-key.js';
+ 
+ const $ = (id) => document.getElementById(id);
++const { createCueTrack, markNeighbours } = globalThis.ST_Cues;
++const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
+ const video = $('video');
+ const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
+ const VIDEO_EXT = /\.(mp4|mkv|webm|mov|avi|m4v)$/i;
+ 
+ let S = { server: 'http://127.0.0.1:8765', pair: 'ru-en', uiLang: 'ru' };
+ let myTabId = null;
+ let F = null;              // file info from /local/open, or {hash, name, size, blob: true} for an unlocated drop
+ let mode = 'direct';       // direct | stream | blob
+@@ -699,19 +703,48 @@ async function handleCmd(msg) {
+       if (duckedFrom == null) duckedFrom = video.volume;
+       video.volume = Math.max(0, Math.min(1, duckedFrom * (msg.value ?? 0.2)));
+       break;
+     case 'unduck': unduck(); break;
+   }
+   return { ok: true, state: state() };
+ }
+ 
++let markDotTimer;
++const editable = (el) => el instanceof HTMLElement &&
++  (el.isContentEditable || el.matches('input, textarea, select, [role="textbox"]'));
++
++async function makeMark(key) {
++  if (!F || editable(document.activeElement) || !acceptMarkKey(key, performance.now())) return;
++  const file = F;
++  const t = vt();
++  const lines = subChoice === 'off' ? [] : subChoice === 'whisper' ? trLines : cues;
++  const { cue, prev, next } = markNeighbours(createCueTrack(lines), t);
++  const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: {
++    kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
++    source: lines.length ? (subChoice === 'whisper' ? 'asr' : 'track') : 'none',
++    videoId: 'file:' + file.hash, title: file.name, url: location.href,
++    lang: cue?.lang || prev?.lang || next?.lang || lines.lang || '',
++  } }).catch(() => null);
++  if (response?.ok && file === F) {
++    const dot = $('markDot');
++    clearTimeout(markDotTimer);
++    dot.hidden = false;
++    markDotTimer = setTimeout(() => { dot.hidden = true; }, 1000);
++  }
++  return response;
++}
++
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'panel:bye') return void unduck();
+   if (msg.type === 'panel:hello' && (msg.tabId == null || msg.tabId === myTabId)) return void report();
++  if (msg.type === 'player:mark' && msg.tabId === myTabId) {
++    makeMark(msg.key).then(sendResponse);
++    return true;
++  }
+   if (msg.type === 'player:cmd' && msg.tabId === myTabId) {
+     handleCmd(msg).then(sendResponse);
+     return true;
+   }
+ });
+ 
+ // ============================================================ UI wiring
+ let seekDragging = false;
+@@ -766,21 +799,25 @@ function bindUi() {
+     dragDepth = 0;
+     showDrop(false);
+     const file = e.dataTransfer.files[0];
+     if (file) openDropped(file).catch((err) => setMsg(err.message));
+   });
+ 
+   // keyboard: player keys + the extension hotkeys forwarded to the side panel (like content.js)
+   let pttDown = false;
+-  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
++  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
+   window.addEventListener('keydown', (e) => {
+     if (!F || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey) return;
+     if (e.altKey) {
+-      if (e.code === 'Space') {
++      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !e.composedPath().some(editable)) {
++        e.preventDefault();
++        e.stopPropagation();
++        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
++      } else if (e.code === 'Space') {
+         e.preventDefault();
+         if (!pttDown && !e.repeat) {
+           pttDown = true;
+           send({ type: 'cs:hotkey', key: 'ptt', phase: 'down' });
+         }
+       } else if (HOTKEYS[e.code]) {
+         e.preventDefault();
+         if (!e.repeat) send({ type: 'cs:hotkey', key: HOTKEYS[e.code], phase: 'down' });
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index 622bf42..a147d51 100644
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -27,16 +27,17 @@ const DEFAULTS = {
+   duckLevel: 0.2,
+   server: 'http://127.0.0.1:8765',
+   profile: 'balance',
+   allLocal: false,
+   routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
+ };
+ let S = structuredClone(DEFAULTS);
+ let features = null;
++let tabCaptureLagSec = 0;
+ let claudeEnabled = false;
+ const companion = () => features?.companionMode && S.mode === 'companion';
+ const proactiveEnabled = () => features?.proactive && companion();
+ const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
+ const targetLang = () => (S.pair === 'en-ru' ? 'ru' : 'en');
+ 
+ async function loadSettings() {
+   const { settings } = await chrome.storage.local.get('settings');
+@@ -298,17 +299,18 @@ function onContent(msg, sender) {
+   const fid = sender.frameId;
+   ts.url = sender.tab.url || ts.url;
+   ts.title = sender.tab.title || ts.title;
+   const vid = videoIdFromUrl(ts.url);
+   if (vid !== ts.videoId) onVideoChanged(sender.tab.id, vid);
+ 
+   switch (msg.type) {
+     case 'cs:video': {
+-      ts.frames.set(fid, { score: msg.score, state: msg.state, isTop: msg.isTop, seen: Date.now() });
++      ts.frames.set(fid, { score: msg.score, state: msg.state, isTop: msg.isTop, seen: Date.now(),
++        url: msg.frameUrl, channelId: msg.channelId, channel: msg.channel });
+       if (msg.file) ts.file = msg.file;
+       pickMainFrame(ts);
+       if (fid === ts.mainFrame && msg.state) pushHistory(ts, msg.state);
+       break;
+     }
+     case 'cs:event': {
+       const f = ts.frames.get(fid);
+       if (f) Object.assign(f, { state: msg.state, seen: Date.now() });
+@@ -645,40 +647,45 @@ async function stopAsr() {
+ }
+ 
+ function onAsrChunk({ silent }) {
+   if (!asrStat) return;
+   asrStat.chunkAt = Date.now();
+   if (!silent) asrStat.soundAt = Date.now();
+ }
+ 
+-function onAsrResult({ tabId: tid, startWall, endWall, result }) {
++function onAsrResult({ tabId: tid, videoId, startWall, endWall, result }) {
+   const ts = tabState(tid);
+   if (asrStat && result) {
+     asrStat.replyAt = Date.now();
+     asrStat.error = '';
+     const text = (result.text || '').trim();
+     if (text) {
+       asrStat.phrases++;
+       asrStat.lastText = text;
+       asrStat.phraseAt = Date.now();
+     }
+   }
+-  if (!result || !result.segments || !result.segments.length || !ts.videoId) return;
++  if (!result || !result.segments || !result.segments.length || !ts.videoId || videoId !== ts.videoId) return;
+   // Drop chunks that span a seek: their audio belongs to two different places.
+   if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
+   // ...and chunks during which the video stood still waiting for data: wall time and video time
+   // drift apart there, so the text would land at the wrong moment.
+   if (ts.history.some((h) => h.stalled && h.wall >= startWall - 300 && h.wall <= endWall + 300)) return;
+   const snap = [...ts.history].reverse().find((h) => h.wall <= startWall) || ts.history[0];
+   if (!snap) return;
+   const rate = snap.rate || 1;
+   const t0 = snap.paused || snap.stalled ? snap.t : snap.t + ((startWall - snap.wall) / 1000) * rate;
+   const lines = result.segments.map((s) => ({ start: t0 + s.start * rate, end: t0 + s.end * rate, text: s.text, lang: result.language }));
+   mergeAsrLines(ts.videoId, lines, result.language);
++  const frame = ts.frames.get(ts.mainFrame);
++  if (frame?.url) {
++    chrome.tabs.sendMessage(tid, { type: 'mark:capture-lines', url: frame.url, lines, lag: tabCaptureLagSec },
++      { frameId: ts.mainFrame }).catch(() => {});
++  }
+   const votes = asrLangVotes.get(ts.videoId) || {};
+   votes[result.language] = (votes[result.language] || 0) + result.text.length;
+   asrLangVotes.set(ts.videoId, votes);
+   updateSourceUi();
+ }
+ 
+ function onAsrError({ error }) {
+   if (asrStat) {
+@@ -1198,34 +1205,35 @@ function proactiveTick() {
+   }
+   // 3) every N minutes
+   if (gap > S.questionEveryMin * 60000) askProactive('timer', { pauseFirst: true });
+ }
+ 
+ // ============================================================ hotkeys
+ let lastHotkey = { key: null, at: 0 };
+ function onHotkey(key, phase) {
++  if (key === 'mark' && phase === 'down') {
++    chrome.runtime.sendMessage({ type: 'bg:mark' }).catch(() => {});
++    return;
++  }
+   if (phase === 'down' && key !== 'ptt') {
+     if (lastHotkey.key === key && Date.now() - lastHotkey.at < 350) return; // command + content script
+     lastHotkey = { key, at: Date.now() };
+   }
+   lastInteraction = Date.now();
+   switch (key) {
+     case 'pause-listen':
+       if (rec) return stopRecording();
+       cmd('pause');
+       player.stop();
+       startRecording('auto');
+       break;
+     case 'seek-back':
+       cmd('seekRel', -5);
+       break;
+-    case 'seek-forward':
+-      cmd('seekRel', 5);
+-      break;
+     case 'replay-line':
+       replayLine();
+       break;
+     case 'ptt':
+       if (phase === 'down') startRecording('ptt');
+       else stopRecording();
+       break;
+   }
+@@ -1472,17 +1480,17 @@ function highlightPane(box, lines, time) {
+ 
+ function initPane() {
+   const box = $('subline');
+   const pane = $('subpane');
+   box.addEventListener('click', (e) => {
+     const line = e.target.closest('.ln[data-text]');
+     if (e.altKey && line) return translatePaneLine(line);
+     const w = e.target.closest('.w');
+-    if (w) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), w.parentElement.dataset.text, e);
++    if (w && line) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), line);
+   });
+   box.addEventListener('scroll', () => {
+     paneFollow = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+     $('subJump').classList.toggle('hidden', paneFollow);
+   });
+   $('subJump').onclick = () => {
+     paneFollow = true;
+     box.scrollTop = box.scrollHeight;
+@@ -1534,24 +1542,33 @@ function initPane() {
+   });
+ }
+ 
+ // The pane gets most of the free space until the conversation starts.
+ function updateChatBusy() {
+   document.body.classList.toggle('chat-busy', chat.some((m) => m.role !== 'system'));
+ }
+ 
+-async function lookup(word, context) {
++async function lookup(word, line) {
+   if (!word) return;
+   const d = $('dict');
+   d.classList.remove('hidden');
+   d.innerHTML = `<div class="head"><span>${escapeHtml(word)}</span></div><div>…</div>`;
+   try {
+     const ts = cur();
+-    const r = await api('/dictionary', { word, context, nativeLang: nativeLang(), targetLang: targetLang(), videoId: ts && ts.videoId, title: ts && ts.title });
++    const [, videoId, src, index, time] = JSON.parse(line.dataset.cue);
++    const transcript = trStore(videoId)[src];
++    const frame = ts?.frames.get(ts.mainFrame);
++    const r = await api('/dictionary', {
++      word, context: line.dataset.text, nativeLang: nativeLang(), targetLang: targetLang(),
++      videoId, title: ts?.title, url: ts?.url, channelId: frame?.channelId, channel: frame?.channel,
++      t: time, lang: transcript?.lines[index]?.lang || transcript?.lang,
++      prev: transcript?.lines[index - 1]?.text, next: transcript?.lines[index + 1]?.text,
++      source: src === 'file' ? 'asr' : src,
++    });
+     const lang = detectLang(r.word || word) || targetLang();
+     d.innerHTML =
+       `<div class="head"><span>${escapeHtml(r.word || word)}<span class="ipa">${escapeHtml(r.ipa || '')} · ${escapeHtml(r.pos || '')}</span></span>` +
+       `<span><button id="dSay" class="icon">🔊</button><button id="dClose" class="icon">✕</button></span></div>` +
+       `<div>${escapeHtml(r.meaning || '')}</div>` +
+       (r.example ? `<div class="ex">${escapeHtml(r.example)}</div><div>${escapeHtml(r.example_translation || '')}</div>` : '') +
+       `<div class="meta" style="font-size:10.5px;color:var(--muted);margin-top:4px">${r.provider === 'gemma' ? 'Gemma' : 'Claude'}</div>`;
+     $('dSay').onclick = () => speak([{ lang, text: r.word || word }]);
+@@ -1600,18 +1617,19 @@ async function pollStatus() {
+   if (server !== S.server) return;
+   const enabled = st.claudeEnabled === true;
+   if (enabled !== claudeEnabled) {
+     claudeEnabled = enabled;
+     renderSettings();
+   }
+   if (!serverOk || !features) {
+     try {
+-      const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
++      const { features: next, marks } = await api('/settings', undefined, { timeoutMs: 4000 });
+       if (server !== S.server) return;
++      tabCaptureLagSec = Number.isFinite(marks?.tabCaptureLagSec) ? Math.max(0, marks.tabCaptureLagSec) : 0;
+       applyFeatures(next || {});
+       learning.refresh();
+     } catch {}
+   }
+   if (server !== S.server) return;
+   if (serverOk === false || serverOk === null) pushServerSettings();
+   serverOk = true;
+   $('srvDot').className = 'dot ok';
+@@ -1945,17 +1963,23 @@ function bindUi() {
+     if (e.code === 'Space') {
+       e.preventDefault();
+       if (!pttDown && !e.repeat) {
+         pttDown = true;
+         onHotkey('ptt', 'down');
+       }
+     } else if (e.code === 'KeyS') { e.preventDefault(); onHotkey('pause-listen', 'down'); }
+     else if (e.code === 'ArrowLeft') { e.preventDefault(); onHotkey('seek-back', 'down'); }
+-    else if (e.code === 'ArrowRight') { e.preventDefault(); onHotkey('seek-forward', 'down'); }
++    else if (e.code === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
++        !e.composedPath().some((el) => el instanceof HTMLElement &&
++          (el.isContentEditable || el.matches('input, textarea, select, [role="textbox"]')))) {
++      e.preventDefault();
++      e.stopPropagation();
++      if (!e.repeat) onHotkey('mark', 'down');
++    }
+     else if (e.code === 'KeyR') { e.preventDefault(); onHotkey('replay-line', 'down'); }
+   });
+   document.addEventListener('keyup', (e) => {
+     if (pttDown && (e.code === 'Space' || e.key === 'Alt')) {
+       pttDown = false;
+       onHotkey('ptt', 'up');
+     }
+   });
+diff --git a/subtitle-tutor/extension/tabasr.js b/subtitle-tutor/extension/tabasr.js
+index 2ff4e78..d5b86dd 100644
+--- a/subtitle-tutor/extension/tabasr.js
++++ b/subtitle-tutor/extension/tabasr.js
+@@ -81,25 +81,27 @@ export function createTabAsr({ onResult, onError, onChunk }) {
+     chunkStartWall = 0;
+     const avg = lv.reduce((a, b) => a + b, 0) / (lv.length || 1);
+     const silent = avg < 0.003; // paused video / quiet scene
+     onChunk && onChunk({ tabId: cfg.tabId, silent });
+     if (!silent) send(chunk, startWall, endWall);
+   }
+ 
+   async function send(chunk, startWall, endWall) {
++    const { server, tabId, videoId } = cfg;
+     const wav = encodeWav(chunk);
+-    const q = new URLSearchParams({ source: 'tab', videoId: cfg.videoId || '' });
++    const q = new URLSearchParams({ source: 'tab', videoId: videoId || '' });
+     if (prompt) q.set('prompt', prompt.slice(-200));
+     try {
+-      const r = await fetch(`${cfg.server}/transcribe?${q}`, { method: 'POST', body: wav, headers: { 'content-type': 'audio/wav' } });
++      const r = await fetch(`${server}/transcribe?${q}`, { method: 'POST', body: wav, headers: { 'content-type': 'audio/wav' } });
+       const j = await r.json().catch(() => ({}));
+       if (r.status === 429) return;
+       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
++      if (tabId !== cfg.tabId || videoId !== cfg.videoId) return;
+       if (j.text) prompt = j.text;
+-      onResult({ tabId: cfg.tabId, videoId: cfg.videoId, startWall, endWall, result: j });
++      onResult({ tabId, videoId, startWall, endWall, result: j });
+     } catch (e) {
+       onError({ tabId: cfg.tabId, error: e.message });
+     }
+   }
+ 
+   return { start, stop, config, running: () => !!stream };
+ }
+diff --git a/subtitle-tutor/server/config.json b/subtitle-tutor/server/config.json
+index 7e4bc7d..331a39c 100644
+--- a/subtitle-tutor/server/config.json
++++ b/subtitle-tutor/server/config.json
+@@ -5,16 +5,19 @@
+     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+   },
+   "python": "",
+   "claudeEnabled": false,
+   "tutorProvider": "lmstudio",
+   "journal": {
+     "excludeChannels": []
+   },
++  "marks": {
++    "tabCaptureLagSec": 3
++  },
+   "features": {
+     "companionMode": false,
+     "proactive": false,
+     "assessment": false,
+     "recheck": false,
+     "quiz": false,
+     "evalTracking": false,
+     "dualSubtitles": false
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 7fe84b0..7004c87 100644
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -46,16 +46,21 @@ CREATE TABLE IF NOT EXISTS practice (
+ );
+ CREATE TABLE IF NOT EXISTS watch_log (
+   day TEXT, kind TEXT, site TEXT, channel_id TEXT, channel TEXT, video_id TEXT,
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
+ CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
+ CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
++CREATE TABLE IF NOT EXISTS marks (
++  id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
++  prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT,
++  title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
++);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+ const now = () => Date.now();
+ function day(ts = now()) {
+   const d = new Date(ts);
+   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+ }
+diff --git a/subtitle-tutor/server/learning/marks.js b/subtitle-tutor/server/learning/marks.js
+new file mode 100644
+index 0000000..2c25fd7
+--- /dev/null
++++ b/subtitle-tutor/server/learning/marks.js
+@@ -0,0 +1,53 @@
++'use strict';
++
++const express = require('express');
++const { db } = require('./db');
++
++const router = express.Router();
++const kinds = new Set(['video', 'page', 'word']);
++const sources = new Set(['youtube', 'asr', 'track', 'dom', 'none']);
++const textFields = ['text', 'prev', 'next', 'videoId', 'channelId', 'channel', 'title', 'url', 'lang', 'term'];
++const insert = db.prepare(`
++  INSERT INTO marks (created_at, kind, t, text, prev, next, source, video_id, channel_id, channel, title, url, lang, term)
++  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++`);
++const list = db.prepare('SELECT * FROM marks ORDER BY id DESC LIMIT ?');
++const unreviewed = db.prepare('SELECT * FROM marks WHERE reviewed_at IS NULL ORDER BY id DESC LIMIT ?');
++
++const validTime = (value) => Number.isFinite(value) && value >= 0;
++const clean = (value, limit = 500) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
++
++function saveMark(mark) {
++  const { lastInsertRowid } = insert.run(
++    new Date().toISOString(), mark.kind, validTime(mark.t) ? mark.t : null,
++    clean(mark.text), clean(mark.prev), clean(mark.next), sources.has(mark.source) ? mark.source : 'none',
++    clean(mark.videoId), clean(mark.channelId), clean(mark.channel), clean(mark.title),
++    clean(mark.url, 4096), clean(mark.lang, 32), clean(mark.term, 60),
++  );
++  return lastInsertRowid;
++}
++
++router.post('/', (req, res) => {
++  const mark = req.body;
++  if (!mark || !kinds.has(mark.kind) ||
++      ((mark.kind === 'video' || mark.t != null) && !validTime(mark.t)) ||
++      (mark.source != null && !sources.has(mark.source)) ||
++      textFields.some((key) => mark[key] != null && typeof mark[key] !== 'string') ||
++      (mark.kind === 'word' && !clean(mark.term, 60)) ||
++      (mark.kind === 'page' && !clean(mark.text))) {
++    return res.status(400).json({ error: 'Invalid mark' });
++  }
++  res.json({ ok: true, id: saveMark(mark) });
++});
++
++router.get('/', (req, res) => {
++  const { limit, unreviewed: filter } = req.query;
++  if ((limit !== undefined && (typeof limit !== 'string' || !/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit)) || Number(limit) < 1)) ||
++      (filter !== undefined && filter !== '0' && filter !== '1')) {
++    return res.status(400).json({ error: 'Invalid marks filter' });
++  }
++  const query = filter === '1' ? unreviewed : list;
++  res.json({ marks: query.all(limit === undefined ? 50 : Math.min(Number(limit), 200)) });
++});
++
++module.exports = { router, saveMark };
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index b3fd9f4..eb477ec 100644
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -13,16 +13,17 @@ const claude = require('./claude');
+ const lm = require('./lmstudio');
+ const router = require('./router');
+ const resources = require('./resources');
+ const vocab = require('./vocab');
+ const local = require('./local');
+ const media = require('./local/media');
+ const learning = require('./learning/routes');
+ const journal = require('./learning/journal');
++const marks = require('./learning/marks');
+ const adapt = require('./learning/adapt');
+ const passive = require('./learning/passive');
+ const streamAsr = require('./stream-asr');
+ const { detectLang } = require('./lang');
+ const log = require('./log').logger('server');
+ 
+ const VERSION = require('./package.json').version;
+ const startedAt = Date.now();
+@@ -59,16 +60,17 @@ app.use((req, res, next) => {
+ });
+ 
+ app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+ app.use(express.json({ limit: '5mb' }));
+ app.use('/local', local.router);
+ app.use('/assess', learning.assess);
+ app.use('/learning', learning.learning);
+ app.use('/journal', journal);
++app.use('/marks', marks.router);
+ 
+ const wrap = (fn) => (req, res) =>
+   Promise.resolve(fn(req, res)).catch((e) => {
+     if (req.modelSignal.aborted) return;
+     log.error(`${req.method} ${req.path}: ${e.message}`);
+     const detail = e.code === 'local_failed' ? e.detail : undefined;
+     res.status(e.status || 500).json({ error: e.message, detail, errors: e.errors });
+   });
+@@ -325,17 +327,20 @@ app.post('/translate/lines', wrap(async (req, res) => {
+   res.json({ lines: out, provider, fallback });
+ }));
+ 
+ app.post('/dictionary', wrap(async (req, res) => {
+   const b = req.body || {};
+   if (!b.word) throw bad('Нет слова');
+   const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
+   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+-  if (b.save !== false && r.result) vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
++  if (b.save !== false && r.result) {
++    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
++    marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++  }
+   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+   if (b.save !== false) {
+     try {
+       passive.recordLookup(langPair(b).targetLang, { word: String(b.word), lang: detectLang(String(b.word)) });
+     } catch (e) {
+       log.warn('passive lookup: ' + e.message);
+     }
+   }
+diff --git a/subtitle-tutor/server/test/cues-lib.test.js b/subtitle-tutor/server/test/cues-lib.test.js
+index de5cd49..2b19f78 100644
+--- a/subtitle-tutor/server/test/cues-lib.test.js
++++ b/subtitle-tutor/server/test/cues-lib.test.js
+@@ -1,11 +1,11 @@
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+-const { createCueTrack, cueIndex, neighbours, mergeCueLines } = require('../../extension/lib/cues.js');
++const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = require('../../extension/lib/cues.js');
+ 
+ const lines = [
+   { start: 1, end: 3.5, text: 'First' },
+   { start: 4, end: 6, text: 'Second' },
+   { start: 8, end: 10, text: 'Third' },
+ ];
+ const track = createCueTrack(lines);
+ 
+@@ -34,8 +34,22 @@ test('includes available neighbours and preserves the current cue index in the b
+   assert.deepEqual(neighbours(lines, 1), { lines, index: 1 });
+   assert.deepEqual(neighbours(lines, 2), { lines: lines.slice(1), index: 1 });
+   assert.deepEqual(neighbours(lines, -1), { lines: [], index: -1 });
+ });
+ 
+ test('merges replayed ASR lines once and keeps timelines sorted', () => {
+   assert.deepEqual(mergeCueLines([lines[2], lines[0]], [lines[1], { ...lines[0] }]), lines);
+ });
++
++test('marks use the displayed cue or the finished and upcoming cues between lines', () => {
++  assert.deepEqual(markNeighbours(track, 5), { cue: lines[1], prev: lines[0], next: lines[2] });
++  assert.deepEqual(markNeighbours(track, 3.8), { prev: lines[0], next: lines[1] });
++  assert.deepEqual(markNeighbours(track, 0), { prev: undefined, next: lines[0] });
++  assert.deepEqual(markNeighbours(track, 11), { prev: lines[2], next: undefined });
++  assert.deepEqual(markNeighbours(createCueTrack([]), 2), { prev: undefined, next: undefined });
++  assert.deepEqual(markNeighbours(track, NaN), {});
++});
++
++test('a mark in a gap uses the cue that actually finished last', () => {
++  const overlap = [{ start: 1, end: 6 }, { start: 3, end: 4 }, { start: 7, end: 8 }];
++  assert.deepEqual(markNeighbours(createCueTrack(overlap), 6.5), { prev: overlap[0], next: overlap[2] });
++});
+diff --git a/subtitle-tutor/server/test/marks.test.js b/subtitle-tutor/server/test/marks.test.js
+new file mode 100644
+index 0000000..6288a81
+--- /dev/null
++++ b/subtitle-tutor/server/test/marks.test.js
+@@ -0,0 +1,150 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const { once } = require('node:events');
++const fs = require('node:fs/promises');
++const os = require('node:os');
++const path = require('node:path');
++const { before, beforeEach, after, test } = require('node:test');
++const { setTimeout: delay } = require('node:timers/promises');
++const { createMarkKeyFilter } = require('../../extension/lib/mark-key');
++
++let tmp, app, db, lm, server, url;
++
++before(async () => {
++  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-marks-'));
++  process.env.ST_DATA_DIR = tmp;
++  process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
++  process.env.ST_LOG_DIR = path.join(tmp, 'logs');
++  ({ app } = require('../server'));
++  ({ db } = require('../learning/db'));
++  lm = require('../lmstudio');
++  server = app.listen(0, '127.0.0.1');
++  await once(server, 'listening');
++  url = 'http://127.0.0.1:' + server.address().port;
++});
++
++beforeEach(() => db.exec('DELETE FROM marks'));
++
++after(async () => {
++  if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
++  db?.close();
++  if (tmp) await fs.rm(tmp, { recursive: true, force: true });
++});
++
++async function request(route, body, status = 200) {
++  const options = { signal: AbortSignal.timeout(5000) };
++  if (body !== undefined) Object.assign(options, {
++    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
++  });
++  const response = await fetch(url + route, options);
++  const json = await response.json();
++  assert.equal(response.status, status, JSON.stringify(json));
++  return json;
++}
++
++const video = {
++  kind: 'video', t: 12.5, text: 'Current line', prev: 'Previous line', next: 'Next line', source: 'youtube',
++  videoId: 'yt:example', channelId: 'UCexample', channel: 'Example channel', title: 'Title',
++  url: 'https://www.youtube.com/watch?v=example', lang: 'en',
++};
++
++test('only paired command and fallback events within 300 ms are deduplicated', () => {
++  const accept = createMarkKeyFilter();
++  assert.equal(accept(undefined, 0), true);
++  assert.equal(accept('right', 299), false);
++  assert.equal(accept('right', 310), true);
++  assert.equal(accept('m', 320), true);
++  assert.equal(accept(undefined, 325), false);
++  assert.equal(accept(undefined, 330), true);
++  assert.equal(accept('right', 630), true);
++  assert.equal(accept('right', 640), true);
++});
++
++test('validates marks and list filters without storing invalid rows', async () => {
++  for (const body of [
++    {}, { ...video, kind: 'unknown' }, { ...video, t: -1 }, { ...video, t: '2' }, { ...video, t: null },
++    { ...video, source: 'unknown' }, { ...video, text: [] }, { ...video, videoId: {} },
++    { kind: 'word' }, { kind: 'page', text: '   ' },
++  ]) {
++    assert.equal((await request('/marks', body, 400)).error, 'Invalid mark');
++  }
++  for (const query of ['limit=0', 'limit=1.5', 'limit=2&limit=3', 'unreviewed=true']) {
++    assert.equal((await request('/marks?' + query, undefined, 400)).error, 'Invalid marks filter');
++  }
++  assert.deepEqual(await request('/marks'), { marks: [] });
++});
++
++test('stores the mark metadata and caps cue text at 500 characters', async () => {
++  const { ok, id } = await request('/marks', { ...video, text: 'a'.repeat(501), reviewed_at: 'ignored', review_id: 7 });
++  assert.equal(ok, true);
++  const { marks: [row] } = await request('/marks');
++  assert.equal(new Date(row.created_at).toISOString(), row.created_at);
++  assert.deepEqual(row, {
++    id, created_at: row.created_at, kind: video.kind, t: video.t, text: 'a'.repeat(500),
++    prev: video.prev, next: video.next, source: video.source, video_id: video.videoId,
++    channel_id: video.channelId, channel: video.channel, title: video.title, url: video.url,
++    lang: video.lang, term: '', reviewed_at: null, review_id: null,
++  });
++});
++
++test('saves video marks without captions and page selections without playback time', async () => {
++  await request('/marks', { kind: 'video', t: 0, text: '', source: 'none' });
++  await request('/marks', { kind: 'page', text: 'Selected sentence', source: 'dom', url: video.url });
++  const { marks } = await request('/marks');
++  assert.deepEqual(marks.map(({ kind, t, text, source }) => ({ kind, t, text, source })), [
++    { kind: 'page', t: null, text: 'Selected sentence', source: 'dom' },
++    { kind: 'video', t: 0, text: '', source: 'none' },
++  ]);
++});
++
++test('applies the newest-first limit after filtering out reviewed marks', async () => {
++  const { id: first } = await request('/marks', video);
++  const { id: second } = await request('/marks', video);
++  const { id: reviewed } = await request('/marks', video);
++  db.prepare('UPDATE marks SET reviewed_at = ?, review_id = ? WHERE id = ?').run(new Date().toISOString(), 1, reviewed);
++  assert.deepEqual((await request('/marks?limit=1')).marks.map((row) => row.id), [reviewed]);
++  assert.deepEqual((await request('/marks?unreviewed=1&limit=1')).marks.map((row) => row.id), [second]);
++  assert.deepEqual((await request('/marks?unreviewed=1')).marks.map((row) => row.id), [second, first]);
++});
++
++test('a successful dictionary lookup saves the word and its context in both places', async (t) => {
++  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"current","meaning":"present"}' }));
++  const body = { ...video, word: 'current', context: 'The current line' };
++  assert.equal((await request('/dictionary', body)).meaning, 'present');
++  const { marks: [row] } = await request('/marks');
++  assert.equal(row.kind, 'word');
++  assert.equal(row.term, body.word);
++  assert.equal(row.text, body.context);
++  assert.equal(row.video_id, body.videoId);
++  assert.equal(row.channel_id, body.channelId);
++  assert.equal(row.t, body.t);
++  assert.equal(row.prev, body.prev);
++  assert.equal(row.next, body.next);
++  assert.equal(row.source, body.source);
++  assert.equal((await request('/vocab')).items[0].context, body.context);
++  const vocabFile = path.join(tmp, 'vocab.json');
++  let saved;
++  for (let attempt = 0; attempt < 20 && !saved; attempt++) {
++    try { saved = JSON.parse(await fs.readFile(vocabFile, 'utf8')); } catch (error) {
++      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
++      await delay(20);
++    }
++  }
++  assert.equal(saved?.[0]?.word, body.word);
++
++  await request('/dictionary', { ...body, save: false });
++  assert.equal((await request('/marks')).marks.length, 1);
++  assert.equal((await request('/vocab')).items[0].count, 1);
++});
++
++test('a failed dictionary lookup creates no mark', async (t) => {
++  t.mock.method(lm, 'chat', async () => { throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' }); });
++  const response = await fetch(url + '/dictionary', {
++    method: 'POST', headers: { 'Content-Type': 'application/json' },
++    body: JSON.stringify({ word: 'failed' }), signal: AbortSignal.timeout(5000),
++  });
++  assert.equal(response.ok, false);
++  await response.json();
++  assert.deepEqual(await request('/marks'), { marks: [] });
++});

@@ -1,0 +1,9 @@
+- Task 3 ALREADY added in server/router.js a `LOCAL_ONLY_TASKS` set (translate, cleanup, segment, dictionary) forcing them local-only without Claude fallback, and a matching `LOCAL_ONLY_TASKS` in extension/sidepanel.js. Build on it (extend to the brief's full list via the claudeEnabled flag) instead of duplicating it.
+- Task 3 added `config.features.*` flags and gated old features; `/chat` replies may carry actions; evalTracking is off. Do not undo any of that.
+- server.js now exports `{app}` and only starts listening when `require.main === module`; in-process route tests can require it (see server/test/quiet.test.js for the pattern with temp ST_DATA_DIR and module mocks).
+- LM Studio model keys on this machine: `gemma-4-e4b-it-qat` (text tasks) and `gemma-4-12b-it-qat` (tutor). `lms` CLI at C:\Users\adm\.lmstudio\bin\lms.exe. LM Studio server is at http://localhost:1234.
+- Server path helper `server/paths.js`: dataDir(), settingsFile(), logsDir(), tunedFile(), tmpDir() — use it for any new data file; never hardcode `__dirname/data`.
+- Test helpers: `server/test/helpers/server.js` startServer({env}) → {url, stop(), dataDir} (spawns a full server with temp ST_DATA_DIR, free port; env ST_SKIP_AUTOTUNE=1 supported). Prefer in-process unit tests: set process.env.ST_DATA_DIR / ST_LEARNING_DB to a fresh temp dir BEFORE requiring server modules (learning/db.js opens the DB at require time).
+- Unit tests: `cd subtitle-tutor\server; npm test` (= node --test "test/*.test.js"). Integration: `npm run test:integration` (test/integration/*.test.js). New unit test files must be named test/<name>.test.js.
+- Your sandbox cannot run the base Python / ffmpeg and .git is read-only; that is expected — the controller re-runs integration tests and commits. Do NOT modify .venv or install runtimes.
+- Extension id (stable, manifest "key"): kpamggeaafblehkjokfphbglobgbgbgm; CORS check in server/cors.js.

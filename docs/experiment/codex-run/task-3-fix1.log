@@ -1,0 +1,460 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d5a-9ce3-72c3-8644-d184aad6296e
+--------
+user
+Task review found these issues in your Task 3 changes. Fix them (working tree only, no git commit), re-run the covering tests, then APPEND a "Fix round 1" section to your report file (what changed, file:line, test commands + output). Final message: short status contract.
+
+1. [Important] sidepanel.js (~line 1066, action handling): in quiet mode ALL `pause` actions from chat replies are dropped. A chat reply is always a response to the user's own message, so an explicit user request like "поставь на паузу"/"pause the video" must still work. Rule: actions coming back from a `/chat` reply (user-initiated) are executed in any mode, including `pause`; only proactive/automatic triggers (proactive ticks, user-speech auto-pause, LM-initiated behaviour without a user message) are companion-only. Keep the user-speech auto-pause companion-only as you did.
+2. [Minor] learning-panel.js changeLevel: `features()` returns {} before /settings has loaded, so `force` is false and a test/recheck profile answers kept:true and the select silently does nothing. Make the level select wait for (or fetch) settings before posting, or always send force when the user changes the level by hand (a manual choice must always apply).
+3. [Minor] quiet.test.js: add one test showing the disabled features still work when their flags are true (e.g. features.proactive=true → /proactive calls the router mock; features.assessment=true → /assess/status is not 404). This proves "disable, don't delete".
+Unit suite: cd subtitle-tutor\server; npm test
+
+codex
+Запись снова доступна. Восстановлю явную паузу из `/chat`, сделаю ручной выбор уровня независимым от загрузки настроек и добавлю HTTP-тест с включёнными флагами.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$side = Get-Content subtitle-tutor/extension/sidepanel.js; $side[922..939]; $side[965..1003]; $assess = Get-Content subtitle-tutor/server/learning/assess.js; $assess[448..453]; $router = Get-Content subtitle-tutor/server/router.js; $router[399..409]' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 220ms:
+// User started talking: Claude stops (interruption), the video pauses or gets quieter.
+let pausedForUser = false;
+async function onUserSpeechStart() {
+  player.stop();
+  pendingAfterSpeech = [];
+  setActivity('listening');
+  const n = now();
+  if (n && !n.paused) {
+    if (companion() && S.userSpeech === 'pause') {
+      await cmd('pause');
+      pausedForUser = true;
+      resumeAfterReply = true;
+    } else cmd('duck', S.duckLevel);
+  }
+}
+
+async function startRecording(mode) {
+  if (rec && rec.mode === 'ptt') return;
+  if (r.mode === 'ptt') finishUtterance(r.frames, 'ptt');
+}
+
+async function finishUtterance(frames, mode) {
+  $('btnMic').classList.remove('rec');
+  if (S.userSpeech === 'duck') cmd('unduck');
+  releaseMicLater();
+  const dur = frames.length * 0.02;
+  if (dur < 0.35) {
+    setActivity('idle');
+    return maybeResume();
+  }
+  setActivity('recognizing');
+  try {
+    const wav = encodeWav(frames);
+    const r = await api('/transcribe?source=mic', null, { raw: wav, timeoutMs: 60000 });
+    const text = (r.text || '').trim();
+    if (!text || text.replace(/[\s.,!?вЂ¦-]/g, '').length < 2) {
+      setActivity('idle');
+      return maybeResume();
+    }
+    await sendChat(text, { voice: { language: r.language, uncertainWords: r.uncertain_words || [] } });
+  } catch (e) {
+    setActivity('idle');
+    addMsg('system', t('error') + e.message);
+  }
+}
+
+function maybeResume() {
+  if (S.autoResume && resumeAfterReply) {
+    resumeAfterReply = false;
+    pausedForUser = false;
+    cmd('play');
+  }
+}
+
+// ============================================================ conversation
+function buildContext() {
+  const ts = cur();
+function status(target) {
+  const st = store.loadTest(target);
+  return st ? { inProgress: true, ...publicState(st), message: resumeText(st) } : { inProgress: false };
+}
+
+module.exports = { start, current, answer, pause, cancel, status, track, _internals: { GRID, stats, normalPrior, observe, chooseNext, estimates, newState } };
+        return res.reply;
+      },
+    });
+    const out = await finalizeReply(r.result, req.nativeLang);
+    out.actions = []; // a question never moves the video by itself
+    pushHistory(v, 'assistant', out.show);
+    if (r.provider !== 'claude') addNote(v, `Local assistant asked the user: "${out.show.slice(0, 300)}"`);
+    return { ...out, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0 };
+  });
+}
+
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\learning-panel.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\sidepanel.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\quiet.test.js
+diff --git a/subtitle-tutor/extension/learning-panel.js b/subtitle-tutor/extension/learning-panel.js
+index ff02b3f9b5bdaf912c95e8fb2577adcb5491f4d9..43d53d9d3b8920859aec915d5eb6e2c09cef8d49
+--- a/subtitle-tutor/extension/learning-panel.js
++++ b/subtitle-tutor/extension/learning-panel.js
+@@ -42,7 +42,7 @@
+   }
+ 
+   async function changeLevel() {
+-    const body = langs({ choice: $('sLevel').value, force: ctx.features().assessment === false });
++    const body = langs({ choice: $('sLevel').value, force: true });
+     const server = ctx.server();
+     changingLevel = true;
+     $('sLevel').disabled = true;
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a12d4bd5076f41992abb2735323929dcdb4810fc..a751ffa00e7cb203feb89f0c5d35e87cbaa8bc2b
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -932,7 +932,7 @@
+       await cmd('pause');
+       pausedForUser = true;
+       resumeAfterReply = true;
+-    } else cmd('duck', S.duckLevel);
++    } else if (S.userSpeech === 'duck') cmd('duck', S.duckLevel);
+   }
+ }
+ 
+@@ -1061,7 +1061,7 @@
+     if (a.type === 'seek_relative') cmd('seekRel', a.seconds);
+     else if (a.type === 'seek_to') cmd('seekTo', a.time);
+     else if (a.type === 'set_rate') cmd('rate', a.rate);
+-    else if (a.type === 'pause' && companion()) {
++    else if (a.type === 'pause') {
+       explicitPause = true;
+       cmd('pause');
+     } else if (a.type === 'play') later.push(() => cmd('play'));
+diff --git a/subtitle-tutor/server/test/quiet.test.js b/subtitle-tutor/server/test/quiet.test.js
+index 215ea777a20f57b18a3afd43d71806e6c2b0a9e1..99f7adb0a416b698509d2e7b356c70d8c0c4bbd7
+--- a/subtitle-tutor/server/test/quiet.test.js
++++ b/subtitle-tutor/server/test/quiet.test.js
+@@ -13,6 +13,7 @@
+ process.env.ST_LOG_DIR = path.join(tmp, 'logs');
+ 
+ const { app } = require('../server');
++const settings = require('../settings');
+ const store = require('../learning/db');
+ const passive = require('../learning/passive');
+ const recheck = require('../learning/recheck');
+@@ -80,6 +81,11 @@
+   assert.equal(current.recheck, null);
+   assert.equal(current.lastChange, null);
+   assert.equal(store.getProfile('en').offers.lastChange.seen, false);
++
++  store.updateProfile('en', { source: 'test' });
++  const override = await request('/learning/self', { choice: 'simple', force: true });
++  assert.equal(override.profile.source, 'self');
++  assert.equal(override.profile.overallValue, 2);
+ });
+ 
+ test('quiet chat prompt and schema omit learner evaluation', () => {
+@@ -101,6 +107,21 @@
+   assert.equal(proactive.mock.callCount(), 0);
+ });
+ 
++test('enabled proactive and assessment flags restore their routes', async (t) => {
++  const config = settings.get();
++  t.mock.method(settings, 'get', () => ({
++    ...config,
++    features: { ...config.features, proactive: true, assessment: true },
++  }));
++  const expected = { provider: 'gemma', ms: 1, show: 'A question about the video' };
++  const proactive = t.mock.method(router, 'proactive', async () => expected);
++  const reply = await request('/proactive', { trigger: 'timer', videoId: 'enabled-proactive' });
++  assert.equal(proactive.mock.callCount(), 1);
++  assert.equal(proactive.mock.calls[0].arguments[0].videoId, 'enabled-proactive');
++  assert.deepEqual(reply, { ...expected, localStatus: router.localStatus() });
++  assert.deepEqual(await request('/assess/status'), { inProgress: false });
++});
++
+ test('quiet chat does not log evaluations or open a level check', async (t) => {
+   const recordEval = t.mock.method(passive, 'recordEval', () => {});
+   const noteUtterance = t.mock.method(passive, 'noteUtterance', () => {});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "@'
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+
+function define(context, file, start, end) {
+  const code = fs.readFileSync(file, 'utf8');
+  const from = code.indexOf(start);
+  const to = code.indexOf(end, from);
+  assert.ok(from >= 0 && to > from);
+  vm.runInContext(code.slice(from, to), context);
+}
+
+(async () => {
+  const calls = [];
+  let companion = false;
+  const panel = vm.createContext({
+    addMsg() {}, setProvider() {}, clearBanner() {}, setActivity() {}, afterSpeech() {},
+    resumeAfterReply: true, pendingAfterSpeech: [],
+    companion: () => companion, cmd: (...args) => calls.push(args),
+    player: { stop() {} }, now: () => ({ paused: false }), S: { userSpeech: 'pause', duckLevel: 0.2 },
+  });
+  const reply = { actions: [{ type: 'pause' }] };
+  define(panel, 'extension/sidepanel.js', 'function handleReply(', 'function setProvider(');
+  panel.handleReply(reply, { resume: true });
+  assert.deepEqual(calls.splice(0), [['pause']]);
+  assert.equal(panel.resumeAfterReply, false);
+  assert.equal(panel.pendingAfterSpeech.length, 0);
+  console.log('PASS quiet chat pause suppresses auto-resume');
+
+  define(panel, 'extension/sidepanel.js', 'async function onUserSpeechStart(', 'async function startRecording(');
+  panel.pausedForUser = false;
+  await panel.onUserSpeechStart();
+  assert.deepEqual(calls.splice(0), []);
+  companion = true;
+  await panel.onUserSpeechStart();
+  assert.deepEqual(calls.splice(0), [['pause']]);
+  console.log('PASS speech-triggered pause is companion-only');
+
+  const level = { value: 'simple', disabled: false };
+  const learning = vm.createContext({
+    ctx: {
+      server: () => 'local', features: () => ({}),
+      api: (route, body) => calls.push([route, body.choice, body.force]),
+    },
+    "'$: () => level, langs: (body) => body, changingLevel: false,
+    refresh() {}, renderLevel() {},
+  });
+  define(learning, '"'extension/learning-panel.js', 'async function changeLevel(', 'async function refresh(');
+  await learning.changeLevel();
+  assert.deepEqual(calls, [['/learning/self', 'simple', true]]);
+  console.log('PASS manual level change forces the selection before settings load');
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+'@ | node -" in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm test' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'node --check server/test/quiet.test.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Output '"'OK server/test/quiet.test.js'
+"'$syntaxDir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $syntaxDir | Out-Null
+try {
+  foreach ($name in @('"'sidepanel','learning-panel')) {
+    "'$copy = Join-Path $syntaxDir ($name + '"'.mjs')
+    Copy-Item -LiteralPath ('extension/' + "'$name + '"'.js') -Destination "'$copy
+    node --check $copy
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Remove-Item -LiteralPath $copy
+    Write-Output "OK extension/$name.js (.mjs)"
+  }
+} finally { Remove-Item -LiteralPath $syntaxDir }
+git diff --check -- extension/sidepanel.js extension/learning-panel.js server/test/quiet.test.js' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor
+ succeeded in 252ms:
+PASS quiet chat pause suppresses auto-resume
+PASS speech-triggered pause is companion-only
+PASS manual level change forces the selection before settings load
+
+ succeeded in 399ms:
+OK server/test/quiet.test.js
+OK extension/sidepanel.js (.mjs)
+OK extension/learning-panel.js (.mjs)
+
+ succeeded in 1993ms:
+
+> subtitle-tutor-server@1.0.0 test
+> node --test "test/*.test.js"
+
+✔ allows requests without an Origin header (0.539ms)
+✔ allows the configured extension origin (0.1225ms)
+✔ rejects another Chrome extension origin (0.1217ms)
+✔ rejects an HTTPS origin (0.0723ms)
+✔ rejects extension origins when the allowlist is empty or missing (0.0821ms)
+✔ default paths preserve the server profile locations (45.5244ms)
+✔ settings overrides are read and written in a fresh test profile (90.2496ms)
+✔ GET /settings exposes the seven quiet defaults (28.9135ms)
+✔ quiet profile initializes once, skips rechecks and keeps manual choices (81.4873ms)
+✔ quiet chat prompt and schema omit learner evaluation (0.5661ms)
+✔ POST /proactive skips model work while disabled (2.2202ms)
+23:06:47.551 INFO  [server] proactive [gemma] 1 ms: A question about the video
+✔ enabled proactive and assessment flags restore their routes (27.9393ms)
+23:06:47.588 INFO  [server] chat [claude] 3 ms: Let’s keep chatting.
+✔ quiet chat does not log evaluations or open a level check (20.8379ms)
+23:06:47.591 WARN  [router] translate via local failed: test LM Studio unavailable
+✔ single-line translation uses the local model and has no Claude fallback (2.2582ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1371.3068
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Content -Encoding utf8 .superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md -Tail 4; rg -n 'function onUserSpeechStart|else if \\(S.userSpeech|a.type === .pause.|force: true|const override|enabled proactive and assessment' subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/learning-panel.js subtitle-tutor/server/test/quiet.test.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 203ms:
+- На видео с репликами проверить Alt+клик при выключенном пакетном переводе. В Network должен быть запрос с одной строкой. Перевод должен пережить перерисовку списка реплик и исчезнуть через пять секунд. Обычный клик по слову должен открывать словарь. Проверить включение и сохранение пакетного перевода.
+- Проверить совместимость старых функций в отдельном тестовом профиле после включения флагов. При включённом `assessment` новый профиль проходит прежний сценарий первого запуска. Тихий профиль создаётся автоматически при выключенном `assessment`.
+- Повторить `npm run test:integration` в среде с рабочим Whisper/CUDA и ffmpeg, чтобы проверить оба пути распознавания.
+- В этой сборке конфигурация чата по умолчанию выбирает Claude. Переход чата на роль LM Studio с `gemma-4-12b-it-qat` относится к отдельной работе с маршрутизацией моделей. В Task 3 проверены тихий промпт, схема Claude CLI и локальные операции над текстом.
+subtitle-tutor/server/test/quiet.test.js:36:  fs.rmSync(tmp, { recursive: true, force: true });
+subtitle-tutor/server/test/quiet.test.js:86:  const override = await request('/learning/self', { choice: 'simple', force: true });
+subtitle-tutor/server/test/quiet.test.js:110:test('enabled proactive and assessment flags restore their routes', async (t) => {
+subtitle-tutor/extension/learning-panel.js:45:    const body = langs({ choice: $('sLevel').value, force: true });
+subtitle-tutor/extension/sidepanel.js:925:async function onUserSpeechStart() {
+subtitle-tutor/extension/sidepanel.js:935:    } else if (S.userSpeech === 'duck') cmd('duck', S.duckLevel);
+subtitle-tutor/extension/sidepanel.js:1064:    else if (a.type === 'pause') {
+subtitle-tutor/extension/sidepanel.js:1770:    api('/autotune', { force: true, profile: S.profile }).then(() => banner('autotune', t('autotune_running'), 'info')).catch((e) => addMsg('system', t('error') + e.message));
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-3-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md
+index 806901a99a0e627a9490e4630b36ad8e171b079e..5cee90f9c144e50f938a781049edaee8f3b76ed5
+--- a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md
+@@ -68,3 +68,25 @@
+ - Проверить совместимость старых функций в отдельном тестовом профиле после включения флагов. При включённом `assessment` новый профиль проходит прежний сценарий первого запуска. Тихий профиль создаётся автоматически при выключенном `assessment`.
+ - Повторить `npm run test:integration` в среде с рабочим Whisper/CUDA и ffmpeg, чтобы проверить оба пути распознавания.
+ - В этой сборке конфигурация чата по умолчанию выбирает Claude. Переход чата на роль LM Studio с `gemma-4-12b-it-qat` относится к отдельной работе с маршрутизацией моделей. В Task 3 проверены тихий промпт, схема Claude CLI и локальные операции над текстом.
++
++## Fix round 1
++
++- Явная команда `pause` из ответа `/chat` выполняется в обоих режимах и отменяет автоматическое возобновление после ответа. Пауза при начале речи по-прежнему требует companion. При выборе «пауза» тихий режим также пропускает приглушение звука, поскольку в этом случае завершение записи не восстанавливает громкость. `subtitle-tutor/extension/sidepanel.js:925`, `subtitle-tutor/extension/sidepanel.js:1064`.
++- Ручной выбор «Мой уровень» отправляет `force: true`, в том числе до загрузки `/settings`. HTTP-тест проверяет, что ручной выбор применяется к профилю с источником `test`. `subtitle-tutor/extension/learning-panel.js:44`, `subtitle-tutor/server/test/quiet.test.js:85`.
++- Новый HTTP-тест временно включает `proactive` и `assessment` подстановкой конфигурации. Он подтверждает один вызов роутера при `POST /proactive` и ответ 200 с `{inProgress:false}` для `GET /assess/status`. `subtitle-tutor/server/test/quiet.test.js:110`.
++
++Проверки после восстановления записи:
++
++- `npm test` из `subtitle-tutor/server` — `tests 14`, `pass 14`, `fail 0`, `skipped 0`. Первый запуск в режиме чтения завершился с `EPERM` при создании временных каталогов, итоговый запуск прошёл.
++- `node --check server/test/quiet.test.js`, `node --check <temp>/sidepanel.mjs`, `node --check <temp>/learning-panel.mjs` из `subtitle-tutor` — все три проверки прошли с кодом 0. Для двух модулей использовались временные копии.
++- `node -` из `subtitle-tutor` с проверками функций панели через `node:vm` и подставными зависимостями — код 0. Вывод:
++
++  ```text
++  PASS quiet chat pause suppresses auto-resume
++  PASS speech-triggered pause is companion-only
++  PASS manual level change forces the selection before settings load
++  ```
++
++- `git diff --check -- extension/sidepanel.js extension/learning-panel.js server/test/quiet.test.js` из `subtitle-tutor` — код 0.
++
++В Chrome проверить явную паузу в текстовом и голосовом чате и ручную смену уровня в профиле с результатом теста.
+diff --git a/subtitle-tutor/extension/learning-panel.js b/subtitle-tutor/extension/learning-panel.js
+index ff02b3f9b5bdaf912c95e8fb2577adcb5491f4d9..43d53d9d3b8920859aec915d5eb6e2c09cef8d49
+--- a/subtitle-tutor/extension/learning-panel.js
++++ b/subtitle-tutor/extension/learning-panel.js
+@@ -42,7 +42,7 @@
+   }
+ 
+   async function changeLevel() {
+-    const body = langs({ choice: $('sLevel').value, force: ctx.features().assessment === false });
++    const body = langs({ choice: $('sLevel').value, force: true });
+     const server = ctx.server();
+     changingLevel = true;
+     $('sLevel').disabled = true;
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a12d4bd5076f41992abb2735323929dcdb4810fc..a751ffa00e7cb203feb89f0c5d35e87cbaa8bc2b
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -932,7 +932,7 @@
+       await cmd('pause');
+       pausedForUser = true;
+       resumeAfterReply = true;
+-    } else cmd('duck', S.duckLevel);
++    } else if (S.userSpeech === 'duck') cmd('duck', S.duckLevel);
+   }
+ }
+ 
+@@ -1061,7 +1061,7 @@
+     if (a.type === 'seek_relative') cmd('seekRel', a.seconds);
+     else if (a.type === 'seek_to') cmd('seekTo', a.time);
+     else if (a.type === 'set_rate') cmd('rate', a.rate);
+-    else if (a.type === 'pause' && companion()) {
++    else if (a.type === 'pause') {
+       explicitPause = true;
+       cmd('pause');
+     } else if (a.type === 'play') later.push(() => cmd('play'));
+diff --git a/subtitle-tutor/server/test/quiet.test.js b/subtitle-tutor/server/test/quiet.test.js
+index 215ea777a20f57b18a3afd43d71806e6c2b0a9e1..99f7adb0a416b698509d2e7b356c70d8c0c4bbd7
+--- a/subtitle-tutor/server/test/quiet.test.js
++++ b/subtitle-tutor/server/test/quiet.test.js
+@@ -13,6 +13,7 @@
+ process.env.ST_LOG_DIR = path.join(tmp, 'logs');
+ 
+ const { app } = require('../server');
++const settings = require('../settings');
+ const store = require('../learning/db');
+ const passive = require('../learning/passive');
+ const recheck = require('../learning/recheck');
+@@ -80,6 +81,11 @@
+   assert.equal(current.recheck, null);
+   assert.equal(current.lastChange, null);
+   assert.equal(store.getProfile('en').offers.lastChange.seen, false);
++
++  store.updateProfile('en', { source: 'test' });
++  const override = await request('/learning/self', { choice: 'simple', force: true });
++  assert.equal(override.profile.source, 'self');
++  assert.equal(override.profile.overallValue, 2);
+ });
+ 
+ test('quiet chat prompt and schema omit learner evaluation', () => {
+@@ -101,6 +107,21 @@
+   assert.equal(proactive.mock.callCount(), 0);
+ });
+ 
++test('enabled proactive and assessment flags restore their routes', async (t) => {
++  const config = settings.get();
++  t.mock.method(settings, 'get', () => ({
++    ...config,
++    features: { ...config.features, proactive: true, assessment: true },
++  }));
++  const expected = { provider: 'gemma', ms: 1, show: 'A question about the video' };
++  const proactive = t.mock.method(router, 'proactive', async () => expected);
++  const reply = await request('/proactive', { trigger: 'timer', videoId: 'enabled-proactive' });
++  assert.equal(proactive.mock.callCount(), 1);
++  assert.equal(proactive.mock.calls[0].arguments[0].videoId, 'enabled-proactive');
++  assert.deepEqual(reply, { ...expected, localStatus: router.localStatus() });
++  assert.deepEqual(await request('/assess/status'), { inProgress: false });
++});
++
+ test('quiet chat does not log evaluations or open a level check', async (t) => {
+   const recordEval = t.mock.method(passive, 'recordEval', () => {});
+   const noteUtterance = t.mock.method(passive, 'noteUtterance', () => {});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n '"'^## Fix round 1$|tests 14|PASS quiet chat pause'"' .superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 37ms:
+72:## Fix round 1
+80:- `npm test` из `subtitle-tutor/server` — `tests 14`, `pass 14`, `fail 0`, `skipped 0`. Первый запуск в режиме чтения завершился с `EPERM` при создании временных каталогов, итоговый запуск прошёл.
+85:  PASS quiet chat pause suppresses auto-resume
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "git diff --check -- subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/learning-panel.js subtitle-tutor/server/test/quiet.test.js; git diff --unified=2 -- subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/learning-panel.js subtitle-tutor/server/test/quiet.test.js | Select-String -Pattern 'else if \\(S.userSpeech|a.type === .pause.|force: true|enabled proactive and assessment'" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 273ms:
+
++    const body = langs({ choice: $('sLevel').value, force: true });
++    } else if (S.userSpeech === 'duck') cmd('duck', S.duckLevel);
++  fs.rmSync(tmp, { recursive: true, force: true });
++  const override = await request('/learning/self', { choice: 'simple', force: true });
++test('enabled proactive and assessment flags restore their routes', async (t) => {
+
+
+
+codex
+**DONE** — исправлены все три замечания. Изменены 3 файла проекта, в [отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md:72) добавлен раздел `Fix round 1`.
+
+`npm test` — 14 прошли. Три проверки поведения панели и проверки синтаксиса тоже прошли. Проверка в Chrome остаётся за контроллером.
+tokens used
+156 651
+**DONE** — исправлены все три замечания. Изменены 3 файла проекта, в [отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-3-report.md:72) добавлен раздел `Fix round 1`.
+
+`npm test` — 14 прошли. Три проверки поведения панели и проверки синтаксиса тоже прошли. Проверка в Chrome остаётся за контроллером.

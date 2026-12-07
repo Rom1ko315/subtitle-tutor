@@ -1,0 +1,2199 @@
+# Review package: e305864616c34987761b4369a2bd64fabe93f930..HEAD
+
+## Commits
+458291c Исправления по финальному ревью волн A+B
+
+## Files changed
+ subtitle-tutor/e2e/tests/fake-server.js          |  19 +-
+ subtitle-tutor/e2e/tests/helpers.js              |  47 ++++-
+ subtitle-tutor/e2e/tests/marks.spec.js           |  88 ++++++++-
+ subtitle-tutor/e2e/tests/overlay.spec.js         |  26 ++-
+ subtitle-tutor/extension/background.js           | 107 +++++++++-
+ subtitle-tutor/extension/content.js              | 240 ++++++++++++++++-------
+ subtitle-tutor/extension/i18n.js                 |   8 +-
+ subtitle-tutor/extension/lib/frame-owners.js     |  27 +++
+ subtitle-tutor/extension/lib/script-injection.js |  12 ++
+ subtitle-tutor/extension/lib/yt-lang.js          |  33 ++++
+ subtitle-tutor/extension/manifest.json           |   4 +-
+ subtitle-tutor/extension/sidepanel.js            |   9 +-
+ subtitle-tutor/extension/yt_main.js              |  11 +-
+ subtitle-tutor/server/cors.js                    |   7 +-
+ subtitle-tutor/server/learning/db.js             |  12 ++
+ subtitle-tutor/server/learning/marks.js          |  18 +-
+ subtitle-tutor/server/server.js                  |  20 +-
+ subtitle-tutor/server/test/cors.test.js          |  13 +-
+ subtitle-tutor/server/test/frame-owners.test.js  |  20 ++
+ subtitle-tutor/server/test/injection.test.js     |  20 ++
+ subtitle-tutor/server/test/marks.test.js         |  80 +++++++-
+ subtitle-tutor/server/test/yt-lang.test.js       |  42 ++++
+ subtitle-tutor/server/test/yt-overlay.test.js    |  13 +-
+ 23 files changed, 735 insertions(+), 141 deletions(-)
+
+## Diff
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+index 714354a..766929b 100644
+--- a/subtitle-tutor/e2e/tests/fake-server.js
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -1,11 +1,12 @@
+ const http = require('node:http');
++const { isAllowedHost } = require('../../server/cors');
+ 
+ const streamLines = [
+   { start: 1, end: 3.5, text: 'The quick brown fox jumps over the lazy dog.', lang: 'en', seq: 1 },
+   { start: 4, end: 6, text: 'We are testing the speech recognizer today.', lang: 'en', seq: 2 },
+ ];
+ 
+ async function startLoopbackServer(server) {
+   await new Promise((resolve, reject) => {
+     server.once('error', reject);
+     server.listen(0, '127.0.0.1', resolve);
+@@ -15,35 +16,45 @@ async function startLoopbackServer(server) {
+     close: () => new Promise((resolve, reject) => {
+       server.close((error) => error ? reject(error) : resolve());
+       server.closeAllConnections();
+     }),
+   };
+ }
+ 
+ async function startFakeServer() {
+   const requests = [];
+   const streamJobs = new Map();
++  const unavailable = new Set();
+   let nextMarkId = 1;
+   const server = http.createServer(async (req, res) => {
++    if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
++      res.writeHead(403).end();
++      return;
++    }
+     const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+     const record = { method: req.method, path, body: null };
+     requests.push(record);
+     res.setHeader('Content-Type', 'application/json');
+     try {
+       const chunks = [];
+       for await (const chunk of req) chunks.push(chunk);
+       if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+     } catch {
+       res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
+       return;
+     }
+ 
++    if (unavailable.has(path)) {
++      res.writeHead(503).end(JSON.stringify({ error: 'Temporarily unavailable' }));
++      return;
++    }
++
+     let response;
+     switch (path) {
+       case '/health':
+         response = { ok: true, version: 'e2e' };
+         break;
+       case '/journal/watch':
+         response = { ok: true };
+         break;
+       case '/marks':
+         if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
+@@ -69,14 +80,20 @@ async function startFakeServer() {
+       case '/translate/lines':
+         response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
+         break;
+     }
+     if (!response) {
+       res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
+       return;
+     }
+     res.end(JSON.stringify(response));
+   });
+-  return { ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id) };
++  return {
++    ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
++    setUnavailable(path, down) {
++      if (down) unavailable.add(path);
++      else unavailable.delete(path);
++    },
++  };
+ }
+ 
+ module.exports = { startFakeServer, startLoopbackServer, streamLines };
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+index 421b5cf..8288de0 100644
+--- a/subtitle-tutor/e2e/tests/helpers.js
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -1,52 +1,87 @@
+ const http = require('node:http');
+ const os = require('node:os');
+ const path = require('node:path');
+-const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { cp, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+ const { chromium, expect, test: base } = require('@playwright/test');
+ const { startFakeServer, startLoopbackServer } = require('./fake-server');
+ 
+ const extensionDir = path.resolve(__dirname, '../../extension');
+ const pagesDir = path.resolve(__dirname, '../pages');
+ const contentTypes = {
+   '.html': 'text/html; charset=utf-8',
+   '.webm': 'audio/webm',
+ };
+ 
+-async function launchWithExtension() {
++async function launchWithExtension({ skipDeclarativeContentAt } = {}) {
+   const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
+   let context;
+   async function close() {
+     try {
+       await context?.close();
+     } finally {
+       await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+     }
+   }
+   try {
++    let loadedExtension = extensionDir;
++    if (skipDeclarativeContentAt) {
++      loadedExtension = path.join(profile, 'extension');
++      await cp(extensionDir, loadedExtension, { recursive: true });
++      const file = path.join(loadedExtension, 'manifest.json');
++      const manifest = JSON.parse(await readFile(file, 'utf8'));
++      const entry = manifest.content_scripts.find(({ js }) => js.includes('content.js'));
++      entry.exclude_globs = [skipDeclarativeContentAt];
++      await writeFile(file, JSON.stringify(manifest));
++    }
+     context = await chromium.launchPersistentContext(profile, {
+       channel: 'chromium',
+       headless: true,
+       args: [
+-        '--disable-extensions-except=' + extensionDir,
+-        '--load-extension=' + extensionDir,
++        '--disable-extensions-except=' + loadedExtension,
++        '--load-extension=' + loadedExtension,
+       ],
+     });
+     const sw = context.serviceWorkers()[0] ||
+       await context.waitForEvent('serviceworker', { timeout: 15_000 });
+     return { context, sw, extId: new URL(sw.url()).hostname, close };
+   } catch (error) {
+     await close();
+     throw error;
+   }
+ }
+ 
++async function waitForIframeOwner(extension, page, frameUrl) {
++  await extension.sw.evaluate(async ({ url, frameUrl }) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
++    const frame = frames.find((entry) => entry.frameId > 0 && entry.url === frameUrl);
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id, frameIds: [frame.frameId] },
++      func: () => new Promise((resolve, reject) => {
++        const timer = setTimeout(() => {
++          chrome.runtime.onMessage.removeListener(onMessage);
++          reject(new Error('Timed out waiting for iframe ownership'));
++        }, 8000);
++        function onMessage(message) {
++          if (message.type !== 'frame:owners' || !message.subtitles) return;
++          clearTimeout(timer);
++          chrome.runtime.onMessage.removeListener(onMessage);
++          resolve(true);
++        }
++        chrome.runtime.onMessage.addListener(onMessage);
++      }),
++    });
++    if (!result) throw new Error('Iframe ownership was not granted');
++  }, { url: page.url(), frameUrl });
++}
++
+ async function startStaticServer() {
+   const server = http.createServer(async (req, res) => {
+     try {
+       const { pathname } = new URL(req.url, 'http://127.0.0.1');
+       const file = path.resolve(pagesDir, '.' + pathname);
+       const contentType = contentTypes[path.extname(file)];
+       if (!contentType || !file.startsWith(pagesDir + path.sep)) {
+         res.writeHead(404).end();
+         return;
+       }
+@@ -95,24 +130,26 @@ function find(node, predicate) {
+ 
+ async function readOverlay(cdp) {
+   const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+   const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
+   if (!host) return { cue: '', translation: '', markDot: false };
+   const shadow = host.shadowRoots[0];
+   const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
+   const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
+   const cue = part('line') || part('line with-translation');
+   const translation = part('translation');
++  const status = part('status');
+   return {
+     cue: visible(cue) ? text(cue) : '',
+     translation: visible(translation) ? text(translation) : '',
+     markDot: visible(part('mark-dot')),
++    status: visible(status) ? status.attributes[status.attributes.indexOf('data-state') + 1] : '',
+     mode: shadow.shadowRootType,
+     hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
+   };
+ }
+ 
+ const test = base.extend({
+   staticServer: async ({}, use) => {
+     const server = await startStaticServer();
+     try {
+       await use(server);
+@@ -135,11 +172,11 @@ const test = base.extend({
+         const { settings } = await chrome.storage.local.get('settings');
+         await chrome.storage.local.set({ settings: { ...settings, server } });
+       }, fakeServer.url);
+       await use(extension);
+     } finally {
+       await extension.close();
+     }
+   },
+ });
+ 
+-module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test };
++module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test, waitForIframeOwner };
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index 18ca02c..b7eaed0 100644
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -1,17 +1,103 @@
+ const { expect } = require('@playwright/test');
+ const { streamLines } = require('./fake-server');
+-const { openVideo, readOverlay, seek, test } = require('./helpers');
++const { launchWithExtension, openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
+ 
+ const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
+   r.path === '/marks' && r.method === 'POST' && r.body);
+ 
++test('panel recovery injects mark dependencies into an already open video tab', async ({ staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const extension = await launchWithExtension({ skipDeclarativeContentAt: url });
++  try {
++    const tabPage = await extension.context.newPage();
++    await tabPage.goto(url);
++    await tabPage.evaluate(() => window.videoReady);
++    const tabId = await extension.sw.evaluate(async (url) => {
++      const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++      return tab.id;
++    }, url);
++    const scriptIsPresent = () => extension.sw.evaluate(async (id) => {
++      const [{ result }] = await chrome.scripting.executeScript({
++        target: { tabId: id }, func: () => window.__subtitleTutorCS === true,
++      });
++      return result;
++    }, tabId);
++    expect(await scriptIsPresent()).toBe(false);
++
++    await extension.sw.evaluate((server) => chrome.storage.local.set({ settings: { server } }), fakeServer.url);
++    const panel = await extension.context.newPage();
++    await panel.goto('chrome-extension://' + extension.extId + '/sidepanel.html');
++    const injected = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'bg:inject-content', tabId: id }), tabId);
++    expect(injected).toEqual({ ok: true });
++    expect(await scriptIsPresent()).toBe(true);
++
++    await tabPage.bringToFront();
++    await tabPage.keyboard.press('Alt+m');
++    await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
++      kind: 'video', url, clientId: expect.any(String),
++    });
++  } finally {
++    await extension.close();
++  }
++});
++
++test('Alt+M and Alt+Right pressed outside the iframe mark the elected video', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/wrapper.html';
++  const frameUrl = staticServer.url + '/video.html';
++  const page = await extension.context.newPage();
++  await page.route(url, (route) => route.fulfill({
++    contentType: 'text/html',
++    body: '<button id="outside">Outside player</button><iframe width="680" height="400" src="/video.html"></iframe>',
++  }));
++  await page.goto(url);
++  const video = page.frameLocator('iframe').locator('video');
++  await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
++  await waitForIframeOwner(extension, page, frameUrl);
++  await page.locator('#outside').focus();
++
++  await seek(video, 2);
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({ kind: 'video', url: frameUrl, t: 2 });
++  await seek(video, 4);
++  await page.keyboard.press('Alt+ArrowRight');
++  await expect.poll(() => savedMarks(fakeServer).map(({ body }) => body.t)).toEqual([2, 4]);
++  await expect(page).toHaveURL(url);
++});
++
++test('the mark dot confirms queueing while the server is unavailable and retry keeps the client ID', async ({
++  extension, staticServer, fakeServer,
++}) => {
++  fakeServer.setUnavailable('/marks', true);
++  const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
++  const cdp = await extension.context.newCDPSession(page);
++  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
++
++  await expect.poll(() => savedMarks(fakeServer).length).toBe(1);
++  const first = savedMarks(fakeServer)[0].body;
++  expect(first.clientId).toBeTruthy();
++  const queued = () => extension.sw.evaluate(async () => (await chrome.storage.session.get('markQueue')).markQueue);
++  expect(await queued()).toEqual([first]);
++  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
++
++  fakeServer.setUnavailable('/marks', false);
++  await seek(video, 2);
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => savedMarks(fakeServer).length).toBe(3);
++  expect(savedMarks(fakeServer)[1].body).toEqual(first);
++  expect(savedMarks(fakeServer)[2].body).toMatchObject({ t: 2, clientId: expect.any(String) });
++  expect(savedMarks(fakeServer)[2].body.clientId).not.toBe(first.clientId);
++  await expect.poll(queued).toEqual([]);
++});
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+   const cdp = await extension.context.newCDPSession(page);
+   await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+   const marks = () => savedMarks(fakeServer);
+ 
+   // Give Alt+Right an actual forward history entry to navigate to.
+   await page.evaluate(() => new Promise((resolve) => {
+     history.pushState({}, '', '?forward=1');
+diff --git a/subtitle-tutor/e2e/tests/overlay.spec.js b/subtitle-tutor/e2e/tests/overlay.spec.js
+index ae5f10c..5dcdba8 100644
+--- a/subtitle-tutor/e2e/tests/overlay.spec.js
++++ b/subtitle-tutor/e2e/tests/overlay.spec.js
+@@ -1,13 +1,13 @@
+ const { expect } = require('@playwright/test');
+ const { streamLines } = require('./fake-server');
+-const { openVideo, readOverlay, seek, test } = require('./helpers');
++const { openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
+ 
+ test('Alt+C streams without the panel and selects the cue at the video clock', async ({ extension, staticServer, fakeServer }) => {
+   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+   const cdp = await extension.context.newCDPSession(page);
+   await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+   const byPath = (path) => fakeServer.requests.filter((r) => r.path === path && r.body);
+   const push = () => byPath('/stream/push');
+ 
+   await page.evaluate(() => document.body.append(document.createElement('input')));
+   await page.locator('input').focus();
+@@ -110,43 +110,49 @@ test('replacing MediaSource keeps the ASR job and forwards audio from the new bu
+   await expect.poll(() => pushes().find((push) => push.sb !== first.sb)?.videoId).toBe(first.videoId);
+   expect(new Set(pushes().map((push) => push.videoId))).toEqual(new Set([first.videoId]));
+   expect(fakeServer.requests.filter((r) => r.path === '/stream/stop')).toHaveLength(0);
+ });
+ 
+ test('an unchanged iframe resumes ASR after its tab changes URL', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/wrapper.html';
+   const page = await extension.context.newPage();
+   await page.route(url, (route) => route.fulfill({
+     contentType: 'text/html',
+-    body: '<iframe width="680" height="400" src="/video.html"></iframe>',
++    body: '<button id="outside">Outside player</button><iframe width="680" height="400" src="/video.html"></iframe>',
+   }));
+   await page.goto(url);
+   const video = page.frameLocator('iframe').locator('video');
+   await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
+-  await video.evaluate(() => new Promise((resolve) => {
+-    window.addEventListener('message', function selected(event) {
+-      if (event.source !== window.top || event.data?.__subtitleTutor !== 'subs-owner' || !event.data.selected) return;
+-      window.removeEventListener('message', selected);
+-      resolve();
+-    });
+-  }));
+-  await video.focus();
++  await waitForIframeOwner(extension, page, staticServer.url + '/video.html');
++  await page.locator('#outside').focus();
+   await page.keyboard.press('Alt+c');
+   const idsFor = (path) => fakeServer.requests.filter((r) => r.path === path && r.body).map((r) => r.body.videoId);
+   await expect.poll(() => idsFor('/stream/push').length).toBeGreaterThan(0);
+   const first = idsFor('/stream/push')[0];
+ 
+   await page.evaluate(() => history.pushState({}, '', '?next=1'));
+   await expect.poll(() => idsFor('/stream/stop')).toContain(first);
+   await expect.poll(() => idsFor('/stream/push').some((id) => id !== first)).toBe(true);
+ });
+ 
++test('Alt+C shows an offline indicator without an error message over the video', async ({ extension, staticServer, fakeServer }) => {
++  fakeServer.setUnavailable('/stream/tick', true);
++  const { page } = await openVideo(extension, staticServer.url + '/video.html');
++  const cdp = await extension.context.newCDPSession(page);
++  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
++  await page.keyboard.press('Alt+c');
++  await expect.poll(() => readOverlay(cdp)).toMatchObject({ status: 'offline', cue: '', translation: '' });
++  fakeServer.setUnavailable('/stream/tick', false);
++  await seek(page.locator('video'), 2);
++  await expect.poll(() => readOverlay(cdp)).toMatchObject({ status: '', cue: streamLines[0].text });
++});
++
+ test('opening the panel consumes lines from the existing overlay session', async ({ extension, staticServer, fakeServer }) => {
+   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+   await page.keyboard.press('Alt+c');
+   await seek(video, 2);
+   const ticks = () => fakeServer.requests.filter((r) => r.path === '/stream/tick' && r.body);
+   await expect.poll(() => ticks().at(-1)?.body.since).toBe(streamLines.length);
+   const panel = await extension.context.newPage();
+   await page.bringToFront();
+   await panel.goto('chrome-extension://' + extension.extId + '/sidepanel.html');
+   await expect(panel.locator('#subline')).toContainText(streamLines[0].text);
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 716a5dc..24f5945 100644
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,13 +1,13 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+-importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js');
++importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+   // Right click on the extension icon → open a local video file in our player.
+   chrome.contextMenus.create({ id: 'open-player', title: 'Открыть видеофайл… / Open video file…', contexts: ['action'] }, () => void chrome.runtime.lastError);
+ });
+ 
+ const PLAYER_URL = chrome.runtime.getURL('player.html');
+ function openPlayer(hash) {
+   return chrome.tabs.create({ url: PLAYER_URL + (hash ? '?h=' + hash : '') });
+@@ -93,49 +93,132 @@ async function postWatchBatches() {
+   }
+ }
+ 
+ function flushWatchQueue() {
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
+ globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+-  if (name === WATCH_ALARM) void flushWatchQueue();
++  if (name === WATCH_ALARM) {
++    void flushWatchQueue();
++    void flushMarkQueue();
++  }
+ });
+ chrome.alarms.get(WATCH_ALARM).then((alarm) => {
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
+ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+   if (!changeInfo.mutedInfo) return;
+   const muted = changeInfo.mutedInfo.muted;
+   const lastMuteChangeAt = Date.now();
+   const key = muteKey(tabId);
+   serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(key);
+     if (stored[key]?.muted !== muted) {
+       await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
+     }
+   }).catch(() => {});
+ });
+ 
++// ---------------- marks ----------------
++const MARK_QUEUE = 'markQueue';
++let markStorage = Promise.resolve();
++let markFlush = null;
++
++function withMarkQueue(operation) {
++  const result = markStorage.then(async () => {
++    const stored = await chrome.storage.session.get(MARK_QUEUE);
++    return operation(stored[MARK_QUEUE] || []);
++  });
++  markStorage = result.catch(() => {});
++  return result;
++}
++
++async function enqueueMark(body) {
++  const clientId = crypto.randomUUID();
++  await withMarkQueue((items) => chrome.storage.session.set({
++    [MARK_QUEUE]: [...items, { ...body, clientId }],
++  }));
++  void flushMarkQueue();
++  return { ok: true, clientId };
++}
++
++async function postQueuedMarks() {
++  while (true) {
++    const mark = await withMarkQueue((items) => items[0]);
++    if (!mark) return;
++    const response = await postLocalJson('/marks', mark, 10_000);
++    if (!response.ok) return;
++    await withMarkQueue((items) => chrome.storage.session.set({ [MARK_QUEUE]: items.slice(1) }));
++  }
++}
++
++function flushMarkQueue() {
++  markFlush ??= postQueuedMarks().catch(() => {}).finally(() => { markFlush = null; });
++  return markFlush;
++}
++
++// ---------------- content script recovery ----------------
++async function injectContent(tabId) {
++  const manifest = chrome.runtime.getManifest();
++  const { scriptInjection } = globalThis.ST_ScriptInjection;
++  const { isYouTubeHost } = globalThis.ST_VideoId;
++  await chrome.scripting.executeScript(scriptInjection(manifest, 'mse_tap.js', tabId));
++  const frames = await chrome.webNavigation.getAllFrames({ tabId });
++  const frameIds = (frames || []).filter(({ url }) => isYouTubeHost(new URL(url).hostname)).map(({ frameId }) => frameId);
++  if (frameIds.length) {
++    const youtube = scriptInjection(manifest, 'yt_main.js', tabId);
++    await chrome.scripting.executeScript({ ...youtube, target: { tabId, frameIds } }).catch(() => {});
++  }
++  await chrome.scripting.executeScript(scriptInjection(manifest, 'content.js', tabId));
++  return { ok: true };
++}
++
++// ---------------- video frame routing ----------------
++const OWNER_KEYS = new Set(['KeyC', 'KeyT', 'KeyM', 'ArrowRight', 'Mark']);
++
++function relayFrameMessage(msg, sender) {
++  const { tab, frameId, documentId } = sender;
++  if (sender.id !== chrome.runtime.id || tab?.id == null) return;
++  if (msg.type === 'cs:frame-candidate' && frameId > 0 && documentId &&
++      Number.isFinite(msg.score) && msg.score >= 0 && Number.isFinite(msg.subtitleScore) && msg.subtitleScore >= 0) {
++    return chrome.tabs.sendMessage(tab.id, {
++      type: 'frame:candidate', frame: { frameId, documentId }, score: msg.score, subtitleScore: msg.subtitleScore,
++    }, { frameId: 0 });
++  }
++  if (frameId !== 0 || !Number.isInteger(msg.frame?.frameId) || msg.frame.frameId < 1 ||
++      typeof msg.frame.documentId !== 'string' || !msg.frame.documentId) return;
++  // Both IDs must match, so a navigation cannot redirect a pending key to a new document.
++  const target = { frameId: msg.frame.frameId, documentId: msg.frame.documentId };
++  if (msg.type === 'cs:frame-owners') {
++    return chrome.tabs.sendMessage(tab.id, {
++      type: 'frame:owners', watch: msg.watch === true, subtitles: msg.subtitles === true,
++    }, target);
++  }
++  if (msg.type === 'cs:owner-key' && OWNER_KEYS.has(msg.key)) {
++    return chrome.tabs.sendMessage(tab.id, { type: 'frame:key', key: msg.key }, target);
++  }
++}
++
+ // ---------------- hotkeys ----------------
+ async function requestMark(tab, key) {
+   const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+   if (!target) return;
+   if (target.url?.startsWith(PLAYER_URL)) {
+     await chrome.runtime.sendMessage({ type: 'player:mark', tabId: target.id, key }).catch(() => {});
+     return;
+   }
+   const message = key ? { type: 'mark:make', key } : { type: 'mark:make' };
+-  await chrome.tabs.sendMessage(target.id, message).catch(() => {});
++  await chrome.tabs.sendMessage(target.id, message, { frameId: 0 }).catch(() => {});
+ }
+ 
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (command === 'mark') return requestMark(tab);
+   if (command === 'toggle-subs') {
+     const target = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+     if (target) chrome.tabs.sendMessage(target.id, { type: 'asr:toggle-subs' }, { frameId: 0 }).catch(() => {});
+     return;
+   }
+   if (panelPorts.size) {
+@@ -199,29 +282,39 @@ async function startCapture({ tabId, streamId, server, videoId }) {
+ 
+ async function stopCapture() {
+   if (captureTabId == null) return;
+   captureTabId = null;
+   await chrome.runtime.sendMessage({ type: 'off:stop', target: 'offscreen' }).catch(() => {});
+   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+   if (contexts.length) await chrome.offscreen.closeDocument().catch(() => {});
+ }
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
++  if (msg.type === 'bg:inject-content' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
++    injectContent(msg.tabId).then(sendResponse, () => sendResponse({ ok: false }));
++    return true;
++  }
++  if (msg.type === 'cs:frame-candidate' || msg.type === 'cs:frame-owners' || msg.type === 'cs:owner-key') {
++    relayFrameMessage(msg, sender)?.catch(() => {});
++    return;
++  }
+   if (msg.type === 'bg:mark') {
+     const key = msg.key === 'm' ? 'm' : 'right';
+     requestMark(sender.tab, key).then(sendResponse, () => sendResponse(null));
+     return true;
+   }
+-  if (sender.tab && (msg.type === 'cs:mark' || msg.type === 'cs:dictionary')) {
+-    const route = msg.type === 'cs:mark' ? '/marks' : '/dictionary';
+-    postLocalJson(route, msg.body, route === '/marks' ? 10_000 : 28_000)
+-      .then(sendResponse, () => sendResponse(null));
++  if (sender.tab && msg.type === 'cs:mark' && msg.body) {
++    enqueueMark(msg.body).then(sendResponse, () => sendResponse({ ok: false }));
++    return true;
++  }
++  if (sender.tab && msg.type === 'cs:dictionary') {
++    postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));
+     return true;
+   }
+   if (msg.type === 'cs:watch') {
+     if (sender.tab?.id == null || !msg.item) return;
+     enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+     startCapture(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+     return true;
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index 07a5434..f975878 100644
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -1,107 +1,83 @@
+ // Content script (all frames): finds the main <video>, controls it, reports its state and subtitles
+ // (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
+ // Panel features use its heartbeat. The watch journal runs independently.
+ (() => {
+   if (window.__subtitleTutorCS) return;
+   window.__subtitleTutorCS = true;
+ 
+   const isTop = window === window.top;
+   let panelSeenAt = 0;          // last heartbeat from the side panel
+   let main = null;              // main video of this frame
++  let mainScore = 0;
+   let lastTime = 0;             // currentTime before a seek
+   let ourSeekUntil = 0;         // seeks we initiated (not the user's)
+   let ourPauseUntil = 0;
+   let duckedFrom = null;        // original volume while ducked
+   let reportTimer = null;
+   let lastDomText = '';
+   let domObserver = null;
+   const sentTracks = new Map(); // track -> cue count sent
+ 
+   const panelActive = () => Date.now() - panelSeenAt < 20000;
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+   const { isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
+   const isYouTube = isYouTubeHost(location.hostname);
+   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  const { FRAME_LEASE_MS, selectFrameOwners } = globalThis.ST_FrameOwners;
+   const WATCH_PERIOD_MS = 15_000;
+   const pendingWatch = new Map();
+   let ytMeta = null;
+   let ytMetaPage = '';
+   let watchSession = null;
+   const watchFrames = new Map();
+-  let watchOwner = isTop ? window : null;
++  let watchOwner = null;        // null means the top frame
+   let watchGrantedAt = -Infinity;
+   let watchAdvertised = false;
+-  let subtitleOwner = isTop ? window : null;
++  let subtitleOwner = null;
+   let subtitleGrantedAt = -Infinity;
+ 
+   function watchPlaying() {
+     return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
+   }
+ 
+-  function updateWatchOwner(score, nowMs) {
++  function updateFrameOwners(score, nowMs, candidateFrame) {
+     const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
+     if (!isTop) {
+       if (score || watchAdvertised) {
+-        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore, subtitleScore: score }, '*');
++        send({ type: 'cs:frame-candidate', score: audibleScore, subtitleScore: score });
+         watchAdvertised = score > 0;
+       }
+       return;
+     }
+ 
+-    let bestScore = audibleScore;
+-    let owner = window;
+-    let bestSubtitleScore = score;
+-    let nextSubtitleOwner = window;
+-    for (const [frame, candidate] of watchFrames) {
+-      if (nowMs - candidate.seen > 5000) {
+-        watchFrames.delete(frame);
+-        continue;
+-      }
+-      if (candidate.score > bestScore) {
+-        bestScore = candidate.score;
+-        owner = frame;
+-      }
+-      if (candidate.subtitleScore > bestSubtitleScore) {
+-        bestSubtitleScore = candidate.subtitleScore;
+-        nextSubtitleOwner = frame;
+-      }
++    const { watch, subtitles, expired } = selectFrameOwners(watchFrames, audibleScore, score, nowMs);
++    const changed = watch !== watchOwner || subtitles !== subtitleOwner;
++    for (const id of expired) watchFrames.delete(id);
++    const notify = new Set();
++    if (watch !== watchOwner) {
++      notify.add(watchOwner);
++      notify.add(watch);
+     }
+-    if (owner !== watchOwner && watchOwner !== window) {
+-      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
++    if (subtitles !== subtitleOwner) {
++      notify.add(subtitleOwner);
++      notify.add(subtitles);
+     }
+-    watchOwner = owner;
+-    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+-    if (nextSubtitleOwner !== subtitleOwner && subtitleOwner !== window) {
+-      subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: false }, '*');
++    watchOwner = watch;
++    subtitleOwner = subtitles;
++    if (candidateFrame === watch || candidateFrame === subtitles) notify.add(candidateFrame);
++    for (const frame of notify) {
++      if (frame) send({ type: 'cs:frame-owners', frame, watch: frame === watch, subtitles: frame === subtitles });
+     }
+-    subtitleOwner = nextSubtitleOwner;
+-    if (subtitleOwner !== window) subtitleOwner.postMessage({ __subtitleTutor: 'subs-owner', selected: true }, '*');
++    return changed;
+   }
+ 
+-  window.addEventListener('message', ({ source, data }) => {
+-    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
+-        Number.isFinite(data.score) && data.score >= 0) {
+-      const subtitleScore = Number.isFinite(data.subtitleScore) ? data.subtitleScore : 0;
+-      if (data.score || subtitleScore) watchFrames.set(source, { score: data.score, subtitleScore, seen: performance.now() });
+-      else watchFrames.delete(source);
+-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
+-      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
+-      watchTick();
+-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-owner') {
+-      subtitleGrantedAt = data.selected === true ? performance.now() : -Infinity;
+-      syncSubtitles();
+-    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'subs-key') {
+-      if (!editableFocus()) handleSubtitleKey(data.key);
+-    }
+-  });
+-
+   async function deliverWatch(pending, nowMs) {
+     pending.retryAt = nowMs + WATCH_PERIOD_MS;
+     try {
+       const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
+       if (ack?.ok === true) pendingWatch.delete(pending.item.id);
+     } catch {}
+   }
+ 
+   function flushWatch() {
+     if (!watchSession) return;
+@@ -112,21 +88,21 @@
+     watchSession.lastFlush = nowMs;
+     if (!seconds) return;
+     // getRandomValues is also available on HTTP pages.
+     const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+     const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
+     pendingWatch.set(id, pending);
+     void deliverWatch(pending, nowMs);
+   }
+ 
+   function watchTick(nowMs = performance.now()) {
+-    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
++    const ownsVideo = isTop ? watchOwner === null : nowMs - watchGrantedAt <= FRAME_LEASE_MS;
+     if (!main || !ownsVideo) {
+       flushWatch();
+       watchSession = null;
+       return;
+     }
+ 
+     const url = new URL(location.href);
+     const urlVideoId = isYouTube && (url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/)?.[1]);
+     const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
+     const videoId = urlVideoId || meta?.videoId || '';
+@@ -165,34 +141,51 @@
+     try {
+       chrome.runtime.sendMessage(msg).catch(() => {});
+     } catch {
+       stop();
+     }
+   }
+ 
+   function stop() {
+     flushWatch();
+     watchSession = null;
+-    if (!pendingWatch.size) clearInterval(reportTimer);
++    clearTimeout(reportTimer);
++    clearTimeout(videoScanTimer);
++    videoObserver.disconnect();
+     domObserver && domObserver.disconnect();
+     adObserver?.disconnect();
+     closeSubtitlePort();
+     subVideo = null;
+     hideMarkDot();
+     if (overlayFrame) cancelAnimationFrame(overlayFrame);
+     overlayFrame = 0;
+     overlay?.resize.disconnect();
+     overlay?.host.remove();
+     overlay = null;
+   }
+ 
+   // ---------------- video discovery ----------------
++  const VIDEO_SCAN_MS = 5000;
++  let lastVideoScan = -Infinity;
++  let videos = [];
++  let videoScanTimer;
++  const videoObserver = new MutationObserver((changes) => {
++    const addedVideo = changes.some(({ addedNodes }) => Array.from(addedNodes).some((node) =>
++      node.nodeType === Node.ELEMENT_NODE && (node.matches('video') || node.querySelector('video'))));
++    if (!addedVideo) return;
++    clearTimeout(videoScanTimer);
++    videoScanTimer = setTimeout(() => {
++      lastVideoScan = -Infinity;
++      reportTick();
++    }, 150);
++  });
++
+   function allVideos(root = document, out = []) {
+     root.querySelectorAll('video').forEach((v) => out.push(v));
+     // Some players keep the video inside open shadow roots.
+     if (out.length === 0) {
+       root.querySelectorAll('*').forEach((el) => el.shadowRoot && allVideos(el.shadowRoot, out));
+     }
+     return out;
+   }
+ 
+   function score(v) {
+@@ -213,34 +206,47 @@
+       stalled: !v.paused && !v.ended && (v.readyState < 3 || v.seeking),
+       rate: v.playbackRate,
+       vol: duckedFrom != null ? duckedFrom : v.volume,
+       muted: v.muted,
+       ducked: duckedFrom != null,
+       wall: Date.now(),
+     };
+   }
+ 
+   function pickMain() {
++    const now = performance.now();
++    if (now - lastVideoScan >= VIDEO_SCAN_MS) {
++      videos = allVideos();
++      lastVideoScan = now;
++    }
+     let best = null;
+     let bestScore = 0;
+-    for (const v of allVideos()) {
++    for (const v of videos) {
++      if (!v.isConnected) continue;
+       const s = score(v);
+       if (s > bestScore) {
+         best = v;
+         bestScore = s;
+       }
+     }
+     if (best !== main) {
++      const hadMain = !!main;
+       if (main) detach(main);
+       main = best;
+       if (main) attach(main);
++      else domObserver?.disconnect();
++      if (main && !hadMain && reportTimer) {
++        clearTimeout(reportTimer);
++        reportTimer = setTimeout(reportTick, 1000);
++      }
+     }
++    mainScore = bestScore;
+     return bestScore;
+   }
+ 
+   const handlers = {
+     timeupdate: () => {
+       if (!main.seeking) lastTime = main.currentTime;
+       renderOverlay();
+     },
+     seeking: () => {
+       clearOverlayForSeek();
+@@ -411,22 +417,56 @@
+           lastDomText = text;
+           send({ type: 'cs:domsub', isTop, text, time: main ? main.currentTime : 0 });
+         } else if (!text) lastDomText = '';
+       }, 150);
+     });
+     domObserver.observe(root, { childList: true, subtree: true, characterData: true });
+   }
+ 
+   // ---------------- commands from the side panel ----------------
+   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
++    if (sender.id !== chrome.runtime.id) return;
++    if (msg.type === 'frame:candidate' && isTop) {
++      const { frameId, documentId } = msg.frame;
++      const previous = watchFrames.get(frameId);
++      const frame = previous?.frame.documentId === documentId ? previous.frame : msg.frame;
++      const now = performance.now();
++      if (msg.score || msg.subtitleScore) {
++        watchFrames.set(frameId, { frame, score: msg.score, subtitleScore: msg.subtitleScore, seen: now });
++      } else if (previous?.frame === frame) {
++        watchFrames.delete(frameId);
++      }
++      if (updateFrameOwners(mainScore, now, frame)) {
++        watchTick(now);
++        syncSubtitles();
++      }
++      return;
++    }
++    if (msg.type === 'frame:owners' && !isTop) {
++      const ownedSubtitles = ownsSubtitleVideo();
++      const now = performance.now();
++      watchGrantedAt = msg.watch ? now : -Infinity;
++      subtitleGrantedAt = msg.subtitles ? now : -Infinity;
++      watchTick(now);
++      if (ownedSubtitles !== ownsSubtitleVideo()) syncSubtitles();
++      return;
++    }
++    if (msg.type === 'frame:key' && !isTop) {
++      if (!main || !ownsSubtitleVideo() || editableFocus()) return;
++      if (MARK_KEYS.has(msg.key)) void makeMark(MARK_KEYS.get(msg.key), main).catch(() => {});
++      else handleSubtitleKey(msg.key);
++      return;
++    }
+     if (msg.type === 'mark:make') {
+-      if (!ownsSubtitleVideo() || editableFocus()) return;
++      if (editableFocus()) return;
++      const key = msg.key === 'm' ? 'KeyM' : msg.key === 'right' ? 'ArrowRight' : 'Mark';
++      if (forwardOwnerKey(key) || !ownsSubtitleVideo()) return;
+       if (!main) pickMain();
+       const selection = !main && isTop ? markSelection() : '';
+       if (!main && !selection) return;
+       makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+       return true;
+     }
+     if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+       if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+       if (!subVideo) return;
+       subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines).slice(-400));
+@@ -546,34 +586,43 @@
+       overlayStrings?.setLang(overlayLang);
+       if (overlay) labelOverlay();
+     }
+     if (changes.subsByChannel) {
+       subChoices = changes.subsByChannel.newValue || {};
+       syncSubtitles();
+     }
+   });
+ 
+   function ownsSubtitleVideo() {
+-    return isTop ? subtitleOwner === window : performance.now() - subtitleGrantedAt <= 5000;
++    return isTop ? subtitleOwner === null : performance.now() - subtitleGrantedAt <= FRAME_LEASE_MS;
+   }
+ 
+   function editableFocus(event) {
+     const editable = (el) => el instanceof HTMLElement &&
+       (el.matches('input, textarea, select, [role="textbox"]') || el.isContentEditable);
+     return document.designMode === 'on' || editable(document.activeElement) || event?.composedPath().some(editable);
+   }
+ 
+-  function routeSubtitleKey(key, repeat = false) {
+-    if (isTop && subtitleOwner !== window) {
+-      if (!repeat) subtitleOwner.postMessage({ __subtitleTutor: 'subs-key', key }, '*');
+-      return true;
++  function forwardOwnerKey(key, repeat) {
++    if (!isTop || !subtitleOwner) return false;
++    const now = performance.now();
++    const candidate = watchFrames.get(subtitleOwner.frameId);
++    if (candidate?.frame !== subtitleOwner || now - candidate.seen > FRAME_LEASE_MS) {
++      updateFrameOwners(mainScore, now);
++      if (!subtitleOwner) return false;
+     }
++    if (!repeat) send({ type: 'cs:owner-key', frame: subtitleOwner, key });
++    return true;
++  }
++
++  function routeSubtitleKey(key, repeat = false) {
++    if (forwardOwnerKey(key, repeat)) return true;
+     if (!main && !repeat) pickMain();
+     if (!main || !ownsSubtitleVideo()) return false;
+     if (!repeat) handleSubtitleKey(key);
+     return true;
+   }
+ 
+   function handleSubtitleKey(key) {
+     if (!main || !ownsSubtitleVideo()) return;
+     syncSubtitles();
+     if (key === 'KeyC') {
+@@ -654,22 +703,21 @@
+     observeYouTubeAd();
+     const s = subVideo;
+     if (!s || !alive()) return;
+     const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
+     if (s.choice !== undefined && channel && preferencesReady) {
+       const enabled = s.choice;
+       subChoices = { ...subChoices, [channel]: enabled };
+       s.choice = undefined;
+       send({ type: 'cs:subs-preference', channel, enabled });
+     }
+-    if (!main) return;
+-    if (!ownsSubtitleVideo()) {
++    if (!main || !ownsSubtitleVideo()) {
+       s.enabled = false;
+       selectSubtitleStream(false);
+       renderOverlay();
+       return;
+     }
+     const enabled = s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true);
+     if (s.enabled && !enabled) clearOverlayForSeek();
+     s.enabled = !!enabled;
+     if (s.enabled && s.youtubeId && !s.captionRequest) {
+       s.captionRequest = s.source;
+@@ -688,44 +736,49 @@
+   }
+ 
+   function setMseForwarding(on, replay = false) {
+     if (on !== bgAsrOn || replay) window.postMessage({ __stMse: on ? 'on' : 'off' }, '*');
+     bgAsrOn = on;
+   }
+ 
+   function selectSubtitleStream(wanted) {
+     if (!subVideo || subVideo.wantsStream === wanted) return;
+     subVideo.wantsStream = wanted;
++    if (!wanted) subVideo.streamStatus = null;
+     if (asrPort) portSend({ type: 'cs:asr-select', overlay: wanted });
+     else if (wanted) ensureSubtitlePort();
+   }
+ 
+   function ensureSubtitlePort() {
+     if (asrPort || !subVideo || !alive()) return;
+     const port = chrome.runtime.connect({ name: 'asr' });
+     asrPort = port;
+     port.onMessage.addListener((msg) => {
+       if (asrPort !== port || msg.source !== subVideo?.source) return;
+       if (msg.type === 'asr:state') {
+         panelConnecting = false;
+         setMseForwarding(msg.active, msg.replay);
+         if (msg.active) reportSubtitleTime();
+       } else if (msg.type === 'asr:stopped') {
+         panelConnecting = false;
+         setMseForwarding(false);
+         subVideo.wantsStream = undefined;
+         subVideo.stream = emptyTrack;
++        subVideo.streamStatus = null;
+         if ((msg.reason === 'tab-navigation' || msg.reason === 'document-navigation') &&
+             subVideo.key === webVideoId(location.href)) syncSubtitles();
+-      } else if (msg.type === 'asr:lines' && msg.lines.length) {
+-        subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+-        subVideo.streamLang = msg.lang;
++      } else if (msg.type === 'asr:lines') {
++        subVideo.streamStatus = msg.status;
++        if (msg.lines.length) {
++          subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
++          subVideo.streamLang = msg.lang;
++        }
+       }
+       renderOverlay();
+     });
+     port.onDisconnect.addListener(() => {
+       void chrome.runtime.lastError;
+       if (asrPort !== port) return;
+       const retry = bgAsrOn || subVideo?.wantsStream || panelConnecting;
+       asrPort = null;
+       panelConnecting = !!retry;
+       setMseForwarding(false);
+@@ -744,22 +797,23 @@
+ 
+   function reportSubtitleTime() {
+     if (!bgAsrOn || !main || isYouTubeAd()) return;
+     portSend({
+       type: 'cs:time', t: main.currentTime, paused: main.paused || main.ended || main.seeking || main.readyState < 3,
+       rate: main.playbackRate,
+     });
+   }
+ 
+   function labelOverlay() {
+-    overlay.status.setAttribute('aria-label', overlayStrings?.t('overlay_asr_waiting') || '');
+-    overlay.status.title = overlayStrings?.t('overlay_asr_waiting') || '';
++    const status = overlay?.status;
++    const state = status?.dataset.state;
++    if (state && overlayStrings) status.setAttribute('aria-label', overlayStrings.t('overlay_asr_' + state));
+   }
+ 
+   function createOverlay() {
+     const host = document.createElement('div');
+     host.dataset.stSubsOverlay = '';
+     host.hidden = true;
+     const root = host.attachShadow({ mode: 'closed' });
+     const style = document.createElement('style');
+     style.textContent = `
+       :host {
+@@ -778,20 +832,22 @@
+         box-sizing: border-box; max-width: 90%; padding: .18em .48em; border-radius: .24em;
+         overflow: hidden; overflow-wrap: anywhere; text-align: center; background: rgb(0 0 0 / 78%);
+         display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+       }
+       .with-translation, .translation { -webkit-line-clamp: 1; }
+       .word {
+         all: unset; display: inline; cursor: pointer; pointer-events: auto;
+       }
+       .word:hover, .word:focus-visible { text-decoration: underline; }
+       .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
++      .status[data-state="offline"] { background: #a4a4a4; }
++      .status[data-state="error"] { background: #e56b6b; }
+       .mark-dot {
+         position: absolute; right: 12px; bottom: var(--st-mark-bottom); width: 9px; height: 9px;
+         border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111;
+       }
+     `;
+     const line = document.createElement('div');
+     line.className = 'line';
+     line.hidden = true;
+     line.addEventListener('click', (event) => {
+       const word = event.target.closest('.word');
+@@ -865,29 +921,38 @@
+ 
+   function overlayTrack() {
+     if (!subVideo?.enabled) return emptyTrack;
+     return subVideo.author?.lines.length ? subVideo.author : subVideo.wantsStream ? subVideo.stream : emptyTrack;
+   }
+ 
+   function renderOverlay() {
+     const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
+     const track = enabled ? overlayTrack() : emptyTrack;
+     const cue = track.lines[cueIndex(track, main?.currentTime)];
+-    const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
++    let status = '';
++    if (enabled && subVideo.wantsStream && bgAsrOn) {
++      const state = subVideo.streamStatus;
++      if (state === 'offline' || state === 'error') status = state;
++      else if (!track.lines.length) status = 'waiting';
++    }
+     const translated = enabled && translation?.text;
+-    if (!cue && !waiting && !translated && (!main || !overlay || overlay.markDot.hidden)) {
++    if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
+       if (overlay) overlay.host.hidden = true;
+     } else {
+       if (!overlay) createOverlay();
+       const wasHidden = overlay.host.hidden;
+       paintCue(cue?.text);
+-      overlay.status.hidden = !waiting || !!translated;
++      overlay.status.hidden = !status || (status === 'waiting' && !!translated);
++      if (overlay.status.dataset.state !== status) {
++        overlay.status.dataset.state = status;
++        labelOverlay();
++      }
+       if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
+       overlay.translated.hidden = !translated;
+       overlay.line.classList.toggle('with-translation', !!translated);
+       overlay.host.hidden = false;
+       if (wasHidden) positionOverlay();
+     }
+     if (enabled && !main.paused && !main.ended && !overlayFrame) {
+       overlayFrame = requestAnimationFrame(() => {
+         overlayFrame = 0;
+         renderOverlay();
+@@ -1003,42 +1068,53 @@
+     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+     if (response?.ok) showMarkDot(video, mark.url);
+     return response;
+   }
+ 
+   async function lookupOverlayWord(word) {
+     if (!main || !overlay?.text) return;
+     const video = main;
+     const { text, ...mark } = videoMark();
+     const targetLang = /^ru(?:-|$)/i.test(mark.lang) ? 'ru' : 'en';
++    const context = overlay.text;
++    const queued = await chrome.runtime.sendMessage({
++      type: 'cs:mark', body: { ...mark, kind: 'word', term: word, text: context, lang: mark.lang || targetLang },
++    }).catch(() => null);
++    if (queued?.ok) showMarkDot(video, mark.url);
+     const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
+-      ...mark, word, context: overlay.text, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en',
++      ...mark, word, context, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en', clientId: queued?.clientId,
+     } }).catch(() => null);
+-    if (result?.word || result?.meaning) showMarkDot(video, mark.url);
++    if (!queued?.ok && (result?.word || result?.meaning)) showMarkDot(video, mark.url);
+   }
+ 
+   // ---------------- hotkeys ----------------
+   let pttDown = false;
++  const MARK_KEYS = new Map([['ArrowRight', 'right'], ['KeyM', 'm'], ['Mark', undefined]]);
+   const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
+   window.addEventListener(
+     'keydown',
+     (e) => {
+-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
++      if (!e.isTrusted || !e.altKey || e.ctrlKey || e.metaKey) return;
+       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
++        if (forwardOwnerKey(e.code, e.repeat)) {
++          e.preventDefault();
++          e.stopPropagation();
++          return;
++        }
+         const owner = ownsSubtitleVideo();
+         if (owner && !main && !e.repeat) pickMain();
+         const video = owner ? main : null;
+         const selection = video ? '' : markSelection();
+         if (!video && !selection) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
++        if (!e.repeat) void makeMark(MARK_KEYS.get(e.code), video, selection).catch(() => {});
+         return;
+       }
+       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+         e.preventDefault();
+         e.stopPropagation();
+         return;
+       }
+       if (!panelActive()) return;
+       if (e.code === 'Space') {
+         e.preventDefault();
+@@ -1116,47 +1192,63 @@
+     if (!main || isYouTubeAd() || (f.src && main.currentSrc !== f.src)) return;
+     if (!(f.data instanceof ArrayBuffer) || (f.init && !(f.init instanceof ArrayBuffer))) return;
+     portSend({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
+   });
+ 
+   // ---------------- SPA navigation (top frame) ----------------
+   document.addEventListener('visibilitychange', () => {
+     if (document.hidden) sampleAndFlushWatch();
+   });
+   window.addEventListener('pagehide', () => {
++    clearTimeout(reportTimer);
++    clearTimeout(videoScanTimer);
++    videoObserver.disconnect();
+     sampleAndFlushWatch();
+     watchSession = null;
+     watchGrantedAt = -Infinity;
+     subtitleGrantedAt = -Infinity;
+     portSend({ type: 'cs:asr-leave' });
+     closeSubtitlePort();
+     subVideo = null;
+     hideMarkDot();
+     clearOverlayForSeek();
+     if (watchAdvertised) {
+-      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
++      send({ type: 'cs:frame-candidate', score: 0, subtitleScore: 0 });
+       watchAdvertised = false;
+     }
+   });
+   let lastUrl = location.href;
+-  reportTimer = setInterval(() => {
++  function reportTick() {
++    clearTimeout(reportTimer);
++    reportTimer = null;
++    if (!alive()) return stop();
+     const nowMs = performance.now();
+     for (const pending of pendingWatch.values()) {
+       if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+     }
+-    if (!alive()) return stop();
+     if (isTop && location.href !== lastUrl) {
+       lastUrl = location.href;
+       sentTracks.clear();
+       lastDomText = '';
+       if (panelActive()) send({ type: 'cs:nav', url: location.href });
+     }
+     const score = pickMain();
+-    updateWatchOwner(score, nowMs);
++    updateFrameOwners(score, nowMs);
+     watchTick(nowMs);
+     syncSubtitles();
+     reportSubtitleTime();
+     report(score);
+     // Safety: never leave the video ducked if the panel disappeared.
+     if (!panelActive() && duckedFrom != null) unduck();
+-  }, 1000);
++    reportTimer = setTimeout(reportTick, main ? 1000 : VIDEO_SCAN_MS);
++  }
++
++  function startReporting() {
++    lastVideoScan = -Infinity;
++    videoObserver.observe(document, { childList: true, subtree: true });
++    reportTick();
++  }
++  window.addEventListener('pageshow', (event) => {
++    if (event.persisted) startReporting();
++  });
++  startReporting();
+ })();
+diff --git a/subtitle-tutor/extension/i18n.js b/subtitle-tutor/extension/i18n.js
+index 3a057bd..f728dc1 100644
+--- a/subtitle-tutor/extension/i18n.js
++++ b/subtitle-tutor/extension/i18n.js
+@@ -5,33 +5,35 @@ const STR = {
+     video_lang: 'Язык видео', source: 'Текст', answered_by: 'Ответил',
+     src_youtube: 'YouTube-субтитры', src_track: 'дорожка субтитров', src_dom: 'субтитры страницы', src_asr: 'распознавание звука', src_none: 'нет',
+     btn_play: 'Пауза / play', btn_back: '−5 с', btn_fwd: '+5 с', btn_replay: 'Повтори фразу', btn_explain: 'Объясни фразу', btn_translate: 'Переведи',
+     btn_mic: 'Микрофон (удерживайте или Alt+Space)', btn_send: 'Отправить', btn_reset: 'Новая беседа', btn_settings: 'Настройки',
+     btn_hush: 'Поставить Claude на паузу: замолчит и не будет сам задавать вопросы и останавливать видео (на ваши вопросы отвечает)',
+     hush_on: '🔕 Claude на паузе', hush_resume: 'Снять паузу: Claude снова сам задаёт вопросы',
+     placeholder: 'Напишите или удерживайте Alt+Space…',
+     no_video: 'На этой вкладке видео не найдено. Откройте страницу с видео.',
+     server_offline: 'Сервер не отвечает. Запустите start.bat в папке subtitle-tutor.',
+     local_down: 'Локальная модель недоступна: перевод и словарь выключены',
+-    local_busy: 'Локальная модель занята (переключение модели)…',
++    local_busy: 'Локальная модель занята, попробуйте ещё раз',
+     claude_unavailable: 'Claude недоступен — разговор временно ведёт Gemma',
+     degraded: 'Мало памяти: Whisper переключён на small',
+     autotune_running: 'Идёт автонастройка ресурсов…',
+     whisper_loading: 'Загружается модель распознавания речи…',
+     whisper_error: 'Whisper: ',
+     mismatch: 'Gemma загружена с другими параметрами ({cur}). Перезагрузить с рассчитанными ({want})?',
+     yes: 'Да', no: 'Нет',
+     asr_start: 'Распознавать звук вкладки', asr_stop: 'Остановить распознавание', asr_on: 'распознаю звук вкладки',
+     asr_failed: 'Не удалось захватить звук вкладки: ',
+     asr_need_click: 'Chrome не даёт слушать вкладку без вашего разрешения. Нажмите «Распознавать звук вкладки» — откроется окно выбора вкладки.',
+     asr_st_starting: 'Распознавание: запускаю…',
+     overlay_asr_waiting: 'Распознавание речи запущено, субтитры готовятся',
++    overlay_asr_offline: 'Сервер распознавания недоступен',
++    overlay_asr_error: 'Ошибка распознавания речи',
+     asr_st_paused: 'Распознавание ждёт: видео на паузе',
+     asr_st_silent: 'Распознавание включено, но звука вкладки не слышно — видео идёт, звук не выключен?',
+     asr_st_hearing: 'Слышу звук вкладки, распознаю…',
+     asr_st_nospeech: 'Звук идёт, но речи пока нет (музыка, заставка?)',
+     asr_st_ok: 'Распознавание работает · фраз: {n} · текст внизу',
+     pane_live: '↓ к текущей фразе',
+     pane_trans: 'Перевод под каждой репликой: вкл/выкл',
+     pane_trans_line: 'Перевести строку: Alt + клик',
+     s_level: 'Мой уровень', s_level_simple: 'простое', s_level_subs: 'с субтитрами', s_level_nosubs: 'без субтитров',
+     pane_resize: 'Потяните, чтобы изменить высоту; двойной щелчок — автоматически',
+@@ -123,33 +125,35 @@ const STR = {
+     video_lang: 'Video language', source: 'Text', answered_by: 'Answered by',
+     src_youtube: 'YouTube captions', src_track: 'subtitle track', src_dom: 'page subtitles', src_asr: 'speech recognition', src_none: 'none',
+     btn_play: 'Pause / play', btn_back: '−5 s', btn_fwd: '+5 s', btn_replay: 'Replay line', btn_explain: 'Explain line', btn_translate: 'Translate',
+     btn_mic: 'Microphone (hold, or Alt+Space)', btn_send: 'Send', btn_reset: 'New conversation', btn_settings: 'Settings',
+     btn_hush: 'Pause Claude: it stops talking and does not ask questions or pause the video by itself (still answers you)',
+     hush_on: '🔕 Claude paused', hush_resume: 'Resume: Claude asks questions by itself again',
+     placeholder: 'Type, or hold Alt+Space…',
+     no_video: 'No video found on this tab. Open a page with a video.',
+     server_offline: 'Server is not responding. Run start.bat in the subtitle-tutor folder.',
+     local_down: 'Local model unavailable: translation and dictionary are disabled',
+-    local_busy: 'Local model is busy (switching models)…',
++    local_busy: 'Local model is busy, try again',
+     claude_unavailable: 'Claude unavailable — Gemma leads the conversation for now',
+     degraded: 'Low memory: Whisper switched to small',
+     autotune_running: 'Resource auto-tuning in progress…',
+     whisper_loading: 'Loading the speech recognition model…',
+     whisper_error: 'Whisper: ',
+     mismatch: 'Gemma is loaded with other parameters ({cur}). Reload with the tuned ones ({want})?',
+     yes: 'Yes', no: 'No',
+     asr_start: 'Recognize tab audio', asr_stop: 'Stop recognition', asr_on: 'recognizing tab audio',
+     asr_failed: 'Could not capture tab audio: ',
+     asr_need_click: 'Chrome does not let the extension listen to a tab without your permission. Click "Recognize tab audio" to pick the tab.',
+     asr_st_starting: 'Recognition: starting…',
+     overlay_asr_waiting: 'Speech recognition is on, waiting for subtitles',
++    overlay_asr_offline: 'Speech recognition server is offline',
++    overlay_asr_error: 'Speech recognition error',
+     asr_st_paused: 'Recognition is waiting: the video is paused',
+     asr_st_silent: 'Recognition is on, but no tab sound is coming — is the video playing and not muted?',
+     asr_st_hearing: 'Hearing the tab sound, recognizing…',
+     asr_st_nospeech: 'Sound is coming, but no speech yet (music, intro?)',
+     asr_st_ok: 'Recognition works · lines: {n} · text below',
+     pane_live: '↓ to the current line',
+     pane_trans: 'Translation under each line: on/off',
+     pane_trans_line: 'Translate line: Alt + click',
+     s_level: 'My level', s_level_simple: 'simple material', s_level_subs: 'with subtitles', s_level_nosubs: 'without subtitles',
+     pane_resize: 'Drag to change the height; double click for automatic',
+diff --git a/subtitle-tutor/extension/lib/frame-owners.js b/subtitle-tutor/extension/lib/frame-owners.js
+new file mode 100644
+index 0000000..09f1378
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/frame-owners.js
+@@ -0,0 +1,27 @@
++(() => {
++  const FRAME_LEASE_MS = 5000;
++
++  function selectFrameOwners(candidates, audibleScore, subtitleScore, now) {
++    let watch = null;
++    let subtitles = null;
++    const expired = [];
++    for (const [id, candidate] of candidates) {
++      if (now - candidate.seen > FRAME_LEASE_MS) {
++        expired.push(id);
++        continue;
++      }
++      if (candidate.score > audibleScore) {
++        audibleScore = candidate.score;
++        watch = candidate.frame;
++      }
++      if (candidate.subtitleScore > subtitleScore) {
++        subtitleScore = candidate.subtitleScore;
++        subtitles = candidate.frame;
++      }
++    }
++    return { watch, subtitles, expired };
++  }
++
++  globalThis.ST_FrameOwners = { FRAME_LEASE_MS, selectFrameOwners };
++  if (typeof module !== 'undefined') module.exports = { FRAME_LEASE_MS, selectFrameOwners };
++})();
+diff --git a/subtitle-tutor/extension/lib/script-injection.js b/subtitle-tutor/extension/lib/script-injection.js
+new file mode 100644
+index 0000000..661795d
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/script-injection.js
+@@ -0,0 +1,12 @@
++// Use the declarative bundle, including its world and frame scope, for late injection.
++(() => {
++  function scriptInjection(manifest, script, tabId) {
++    const entry = manifest.content_scripts.find(({ js }) => js.includes(script));
++    const injection = { target: { tabId, allFrames: entry.all_frames === true }, files: entry.js };
++    if (entry.world) injection.world = entry.world;
++    return injection;
++  }
++
++  globalThis.ST_ScriptInjection = { scriptInjection };
++  if (typeof module !== 'undefined') module.exports = { scriptInjection };
++})();
+diff --git a/subtitle-tutor/extension/lib/yt-lang.js b/subtitle-tutor/extension/lib/yt-lang.js
+new file mode 100644
+index 0000000..895864e
+--- /dev/null
++++ b/subtitle-tutor/extension/lib/yt-lang.js
+@@ -0,0 +1,33 @@
++(() => {
++  function normalize(value) {
++    if (typeof value !== 'string') return null;
++    const match = /^([a-z]{2})(?:[-_][a-z0-9]+)*$/i.exec(value.trim());
++    return match ? match[1].toLowerCase() : null;
++  }
++
++  function audioTrackLanguage(track) {
++    try {
++      const match = /"id":"([a-z]{2}(?:-[a-z0-9]+)*)\.\d+"/i.exec(JSON.stringify(track));
++      return normalize(match?.[1]);
++    } catch {
++      return null;
++    }
++  }
++
++  function audioLanguage(response, activeTrack) {
++    const captions = response?.captions?.playerCaptionsTracklistRenderer;
++    const track = captions?.audioTracks?.[captions.defaultAudioTrackIndex || 0];
++    const trackId = typeof track?.audioTrackId === 'string' ? track.audioTrackId.split('.')[0] : null;
++    const trackLang = audioTrackLanguage(activeTrack) || normalize(trackId);
++    if (trackLang) return trackLang;
++    for (const caption of captions?.captionTracks || []) {
++      const language = caption?.kind === 'asr' && normalize(caption.languageCode);
++      if (language) return language;
++    }
++    const microformat = response?.microformat?.playerMicroformatRenderer;
++    return normalize(microformat?.defaultAudioLanguage) || normalize(response?.videoDetails?.defaultAudioLanguage);
++  }
++
++  globalThis.ST_YtLang = { audioLanguage };
++  if (typeof module !== 'undefined') module.exports = { audioLanguage };
++})();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 893f15d..6d89572 100644
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -14,35 +14,35 @@
+   "action": {
+     "default_title": "Subtitle Tutor",
+     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+   },
+   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+   "content_scripts": [
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+-      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "content.js"],
++      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "lib/frame-owners.js", "content.js"],
+       "run_at": "document_idle"
+     },
+     {
+       "matches": ["<all_urls>"],
+       "all_frames": true,
+       "match_about_blank": true,
+       "js": ["mse_tap.js"],
+       "world": "MAIN",
+       "run_at": "document_start"
+     },
+     {
+       "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"],
+       "all_frames": true,
+-      "js": ["yt_main.js"],
++      "js": ["lib/yt-lang.js", "yt_main.js"],
+       "world": "MAIN",
+       "run_at": "document_start"
+     }
+   ],
+   "commands": {
+     "pause-listen": { "suggested_key": { "default": "Alt+S" }, "description": "Пауза и слушать / Pause and listen" },
+     "seek-back": { "suggested_key": { "default": "Alt+Left" }, "description": "Назад 5 с / Back 5 s" },
+     "mark": { "suggested_key": { "default": "Alt+Right" }, "description": "Метка / Mark" },
+     "replay-line": { "suggested_key": { "default": "Alt+R" }, "description": "Повторить фразу / Replay line" },
+     "toggle-subs": { "description": "__MSG_toggle_subs__" }
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index 7f25ae5..095bad9 100644
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -1996,23 +1996,24 @@ async function setActiveTab(id) {
+   tabId = id;
+   const tab = await chrome.tabs.get(id).catch(() => null);
+   if (!tab) return;
+   const ts = tabState(id);
+   ts.url = tab.url || '';
+   ts.title = tab.title || '';
+   const vid = videoIdFromUrl(ts.url);
+   if (vid !== ts.videoId) await onVideoChanged(id, vid);
+   else await loadChat(vid);
+   hello();
+-  const { state } = await chrome.runtime.sendMessage({ type: 'bg:asr-state', tabId: id }).catch(() => ({}));
++  const response = await chrome.runtime.sendMessage({ type: 'bg:asr-state', tabId: id }).catch(() => null);
+   if (id !== tabId) return;
+-  if (state?.videoId === ts.videoId) {
++  const state = response?.state;
++  if (state && state.videoId === ts.videoId) {
+     if (state.panel && !asrStarting && !asrRunning) {
+       streamAsr = { videoId: state.videoId, tabId: id, fragments: 0, ahead: 0 };
+       markAsrRunning(id, state.videoId);
+     }
+     onBackgroundAsr(state);
+   }
+   updateSourceUi();
+   lastSubText = null;
+   setTimeout(() => ensureInjected(id), 1500);
+ }
+@@ -2022,22 +2023,22 @@ function hello() {
+   if (tabId == null) return;
+   if (isPlayerUrl(tabState(tabId).url)) chrome.runtime.sendMessage({ type: 'panel:hello', tabId }).catch(() => {});
+   else chrome.tabs.sendMessage(tabId, { type: 'panel:hello' }).catch(() => {});
+ }
+ 
+ // Tabs opened before the extension was installed have no content script yet.
+ async function ensureInjected(id) {
+   const ts = tabState(id);
+   if (ts.frames.size || id !== tabId || isPlayerUrl(ts.url)) return;
+   try {
+-    await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, files: ['lib/watch.js', 'lib/cues.js', 'lib/video-id.js', 'content.js'] });
+-    if (/youtube\.com/.test(ts.url)) await chrome.scripting.executeScript({ target: { tabId: id }, files: ['yt_main.js'], world: 'MAIN' });
++    const response = await chrome.runtime.sendMessage({ type: 'bg:inject-content', tabId: id });
++    if (!response?.ok) return;
+     hello();
+     requestYoutube(id);
+   } catch {}
+ }
+ 
+ // The YouTube transcript request can be lost (page still loading, SPA navigation, an ad): ask again.
+ function ytRetryTick() {
+   const ts = cur();
+   if (!ts || !ts.videoId || !ts.videoId.startsWith('yt:') || ts.ytError) return;
+   const st = trStore(ts.videoId);
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index 77d226f..57a40e7 100644
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -1,19 +1,20 @@
+ // YouTube, MAIN world: full transcript with timestamps.
+ // 1) captionTracks from the player response -> fetch baseUrl&fmt=json3;
+ // 2) if YouTube demands a PO token (empty response), make the player load captions itself and
+ //    capture its own /api/timedtext response (fetch/XHR hook).
+ // Results are posted to the isolated content script with window.postMessage.
+ (() => {
+   if (window.__subtitleTutorYT) return;
+   window.__subtitleTutorYT = true;
+ 
++  const { audioLanguage } = globalThis.ST_YtLang;
+   let active = false;      // the side panel asked at least once -> follow navigation
+   let lastVideo = null;
+   let waiting = null;
+   let playerRequests = Promise.resolve();
+   const origFetch = window.fetch;
+ 
+   function post(payload) {
+     window.postMessage({ __subtitleTutor: 'yt-transcript', ...payload }, '*');
+   }
+ 
+@@ -132,29 +133,25 @@
+     const urlVid = currentVideoId();
+     const pr = activePlayerResponse();
+     if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
+     const init = window.ytInitialPlayerResponse;
+     return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+   }
+ 
+   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+   // YouTube may show the captions of the interface language by default.
+   function audioLang(pr) {
++    let activeTrack;
+     try {
+-      const a = player().getAudioTrack && player().getAudioTrack();
+-      const m = JSON.stringify(a || {}).match(/"id":"([a-z]{2,3})(?:-[A-Za-z]+)?\.\d+"/);
+-      if (m) return m[1];
++      activeTrack = player()?.getAudioTrack?.();
+     } catch {}
+-    const r = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+-    const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
+-    const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
+-    return m ? m[1] : null;
++    return audioLanguage(pr, activeTrack);
+   }
+ 
+   let metaTimer;
+   function publishMeta(attempt = 0) {
+     clearTimeout(metaTimer);
+     const urlVid = currentVideoId();
+     const activeResponse = activePlayerResponse();
+     const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+     const details = pr?.videoDetails;
+     const micro = pr?.microformat?.playerMicroformatRenderer;
+diff --git a/subtitle-tutor/server/cors.js b/subtitle-tutor/server/cors.js
+index e038647..bc9ac7d 100644
+--- a/subtitle-tutor/server/cors.js
++++ b/subtitle-tutor/server/cors.js
+@@ -1,10 +1,15 @@
+ 'use strict';
+ 
++function isAllowedHost(host, port) {
++  return Number.isInteger(port) && port > 0 && port <= 65535 &&
++    (host === `127.0.0.1:${port}` || host === `localhost:${port}`);
++}
++
+ function isAllowedOrigin(origin, cfg) {
+   if (!origin) return true;
+   const match = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin);
+   const ids = cfg.server.allowedExtensionIds;
+   return Boolean(match && Array.isArray(ids) && ids.includes(match[1]));
+ }
+ 
+-module.exports = { isAllowedOrigin };
++module.exports = { isAllowedHost, isAllowedOrigin };
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 7004c87..98ee66c 100644
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -52,20 +52,32 @@ CREATE TABLE IF NOT EXISTS watch_log (
+ CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
+ CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS marks (
+   id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
+   prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT,
+   title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
+ );
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
++db.exec('BEGIN IMMEDIATE');
++try {
++  if (!db.prepare('PRAGMA table_info(marks)').all().some(({ name }) => name === 'client_id')) {
++    db.exec('ALTER TABLE marks ADD COLUMN client_id TEXT');
++  }
++  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS marks_client_id ON marks(client_id)');
++  db.exec('COMMIT');
++} catch (error) {
++  db.exec('ROLLBACK');
++  throw error;
++}
++
+ const now = () => Date.now();
+ function day(ts = now()) {
+   const d = new Date(ts);
+   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+ }
+ const json = (s, def) => {
+   try {
+     return s ? JSON.parse(s) : def;
+   } catch {
+     return def;
+diff --git a/subtitle-tutor/server/learning/marks.js b/subtitle-tutor/server/learning/marks.js
+index 2c25fd7..ae1c594 100644
+--- a/subtitle-tutor/server/learning/marks.js
++++ b/subtitle-tutor/server/learning/marks.js
+@@ -1,53 +1,59 @@
+ 'use strict';
+ 
+ const express = require('express');
+ const { db } = require('./db');
+ 
+ const router = express.Router();
+ const kinds = new Set(['video', 'page', 'word']);
+ const sources = new Set(['youtube', 'asr', 'track', 'dom', 'none']);
+ const textFields = ['text', 'prev', 'next', 'videoId', 'channelId', 'channel', 'title', 'url', 'lang', 'term'];
+ const insert = db.prepare(`
+-  INSERT INTO marks (created_at, kind, t, text, prev, next, source, video_id, channel_id, channel, title, url, lang, term)
+-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++  INSERT INTO marks (created_at, kind, t, text, prev, next, source, video_id, channel_id, channel, title, url, lang, term, client_id)
++  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++  ON CONFLICT(client_id) DO NOTHING RETURNING id
+ `);
++const byClientId = db.prepare('SELECT id FROM marks WHERE client_id = ?');
+ const list = db.prepare('SELECT * FROM marks ORDER BY id DESC LIMIT ?');
+ const unreviewed = db.prepare('SELECT * FROM marks WHERE reviewed_at IS NULL ORDER BY id DESC LIMIT ?');
+ 
+ const validTime = (value) => Number.isFinite(value) && value >= 0;
+ const clean = (value, limit = 500) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
++const validClientId = (value) => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
+ 
+ function saveMark(mark) {
+-  const { lastInsertRowid } = insert.run(
++  const clientId = validClientId(mark.clientId) ? mark.clientId : null;
++  const row = insert.get(
+     new Date().toISOString(), mark.kind, validTime(mark.t) ? mark.t : null,
+     clean(mark.text), clean(mark.prev), clean(mark.next), sources.has(mark.source) ? mark.source : 'none',
+     clean(mark.videoId), clean(mark.channelId), clean(mark.channel), clean(mark.title),
+-    clean(mark.url, 4096), clean(mark.lang, 32), clean(mark.term, 60),
++    clean(mark.url, 4096), clean(mark.lang, 32), clean(mark.term, 60), clientId,
+   );
+-  return lastInsertRowid;
++  return (row || byClientId.get(clientId)).id;
+ }
+ 
+ router.post('/', (req, res) => {
+   const mark = req.body;
+   if (!mark || !kinds.has(mark.kind) ||
+       ((mark.kind === 'video' || mark.t != null) && !validTime(mark.t)) ||
+       (mark.source != null && !sources.has(mark.source)) ||
++      (mark.clientId != null && !validClientId(mark.clientId)) ||
+       textFields.some((key) => mark[key] != null && typeof mark[key] !== 'string') ||
+       (mark.kind === 'word' && !clean(mark.term, 60)) ||
+       (mark.kind === 'page' && !clean(mark.text))) {
+     return res.status(400).json({ error: 'Invalid mark' });
+   }
+   res.json({ ok: true, id: saveMark(mark) });
+ });
+ 
+ router.get('/', (req, res) => {
+   const { limit, unreviewed: filter } = req.query;
+   if ((limit !== undefined && (typeof limit !== 'string' || !/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit)) || Number(limit) < 1)) ||
+       (filter !== undefined && filter !== '0' && filter !== '1')) {
+     return res.status(400).json({ error: 'Invalid marks filter' });
+   }
+   const query = filter === '1' ? unreviewed : list;
+-  res.json({ marks: query.all(limit === undefined ? 50 : Math.min(Number(limit), 200)) });
++  const rows = query.all(limit === undefined ? 50 : Math.min(Number(limit), 200));
++  res.json({ marks: rows.map(({ client_id, ...row }) => row) });
+ });
+ 
+ module.exports = { router, saveMark };
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index f00288d..19a8ff1 100644
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -1,19 +1,19 @@
+ 'use strict';
+ // Subtitle Tutor local server: http://127.0.0.1:8765
+ const express = require('express');
+ const os = require('os');
+ const path = require('path');
+ const { spawn } = require('child_process');
+ const settings = require('./settings');
+ const { dataDir, settingsFile, tunedFile } = require('./paths');
+-const { isAllowedOrigin } = require('./cors');
++const { isAllowedHost, isAllowedOrigin } = require('./cors');
+ const whisper = require('./whisper');
+ const tts = require('./tts');
+ const claude = require('./claude');
+ const lm = require('./lmstudio');
+ const router = require('./router');
+ const resources = require('./resources');
+ const vocab = require('./vocab');
+ const local = require('./local');
+ const media = require('./local/media');
+ const learning = require('./learning/routes');
+@@ -24,20 +24,23 @@ const passive = require('./learning/passive');
+ const streamAsr = require('./stream-asr');
+ const { detectLang } = require('./lang');
+ const log = require('./log').logger('server');
+ 
+ const VERSION = require('./package.json').version;
+ const startedAt = Date.now();
+ const app = express();
+ 
+ // ---------- CORS: only our Chrome extension (and local tools without Origin, e.g. tests/curl) ----------
+ app.use((req, res, next) => {
++  if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
++    return res.status(403).json({ error: 'Invalid Host header' });
++  }
+   const origin = req.headers.origin;
+   if (!isAllowedOrigin(origin, settings.get())) {
+     log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+     return res.status(403).json({ error: 'Доступ разрешён только расширению Subtitle Tutor' });
+   }
+   if (origin) {
+     res.setHeader('Access-Control-Allow-Origin', origin);
+     res.setHeader('Vary', 'Origin');
+     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+     res.setHeader('Access-Control-Allow-Headers', 'content-type');
+@@ -323,34 +326,37 @@ app.post('/translate/lines', wrap(async (req, res) => {
+     missing.forEach((l, i) => r.result[i] && lineCache.set(key(l), r.result[i]));
+     lines.forEach((l, i) => (out[i] = out[i] || lineCache.get(key(l)) || ''));
+     while (lineCache.size > 5000) lineCache.delete(lineCache.keys().next().value);
+   }
+   res.json({ lines: out, provider, fallback });
+ }));
+ 
+ app.post('/dictionary', wrap(async (req, res) => {
+   const b = req.body || {};
+   if (!b.word) throw bad('Нет слова');
+-  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
+-  // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+-  if (b.save !== false && r.result) {
+-    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
++  const word = String(b.word);
++  const pair = langPair(b);
++  if (b.save !== false) {
+     try {
+-      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++      marks.saveMark({ ...b, kind: 'word', term: word, text: b.context, lang: b.lang || pair.targetLang });
+     } catch (e) {
+       log.warn('dictionary mark: ' + e.message);
+     }
+   }
++  const r = await router.dictionary({ word: word.slice(0, 60), context: b.context, ...pair, signal: req.modelSignal });
++  if (b.save !== false && r.result) {
++    vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
++  }
+   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+   if (b.save !== false) {
+     try {
+-      passive.recordLookup(langPair(b).targetLang, { word: String(b.word), lang: detectLang(String(b.word)) });
++      passive.recordLookup(pair.targetLang, { word, lang: detectLang(word) });
+     } catch (e) {
+       log.warn('passive lookup: ' + e.message);
+     }
+   }
+ }));
+ 
+ app.get('/vocab', (req, res) => {
+   res.json({ items: vocab.list({ limit: Math.min(200, Number(req.query.limit) || 50), videoId: req.query.videoId || undefined }) });
+ });
+ 
+diff --git a/subtitle-tutor/server/test/cors.test.js b/subtitle-tutor/server/test/cors.test.js
+index 7f3134d..7ebdf23 100644
+--- a/subtitle-tutor/server/test/cors.test.js
++++ b/subtitle-tutor/server/test/cors.test.js
+@@ -1,20 +1,31 @@
+ 'use strict';
+ 
+ const assert = require('node:assert/strict');
+ const test = require('node:test');
+ const config = require('../config.json');
+-const { isAllowedOrigin } = require('../cors');
++const { isAllowedHost, isAllowedOrigin } = require('../cors');
+ 
+ const [allowedId] = config.server.allowedExtensionIds;
+ const allowedOrigin = `chrome-extension://${allowedId}`;
+ 
++test('allows only the two loopback hosts with the listener port', () => {
++  for (const host of ['127.0.0.1:49152', 'localhost:49152']) {
++    assert.equal(isAllowedHost(host, 49152), true);
++  }
++  for (const host of [undefined, 'localhost', '127.0.0.1:8765', 'localhost:0', 'localhost:049152',
++    'localhost.example.test:49152', 'example.test:49152', '[::1]:49152']) {
++    assert.equal(isAllowedHost(host, 49152), false, String(host));
++  }
++  assert.equal(isAllowedHost('localhost:0', 0), false);
++});
++
+ test('allows requests without an Origin header', () => {
+   assert.equal(isAllowedOrigin(undefined, config), true);
+ });
+ 
+ test('allows the configured extension origin', () => {
+   assert.equal(isAllowedOrigin(allowedOrigin, config), true);
+ });
+ 
+ test('rejects another Chrome extension origin', () => {
+   const otherId = (allowedId[0] === 'a' ? 'b' : 'a') + allowedId.slice(1);
+diff --git a/subtitle-tutor/server/test/frame-owners.test.js b/subtitle-tutor/server/test/frame-owners.test.js
+new file mode 100644
+index 0000000..6e395f8
+--- /dev/null
++++ b/subtitle-tutor/server/test/frame-owners.test.js
+@@ -0,0 +1,20 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { FRAME_LEASE_MS, selectFrameOwners } = require('../../extension/lib/frame-owners');
++
++test('elects separate watch and subtitle owners and expires old candidates', () => {
++  const candidates = new Map([
++    [1, { frame: { frameId: 1 }, score: 100, subtitleScore: 100, seen: 999 }],
++    [2, { frame: { frameId: 2 }, score: 7, subtitleScore: 7, seen: 1000 }],
++    [3, { frame: { frameId: 3 }, score: 0, subtitleScore: 9, seen: 1000 }],
++  ]);
++  const now = 1000 + FRAME_LEASE_MS;
++  assert.deepEqual(selectFrameOwners(candidates, 0, 0, now), {
++    watch: { frameId: 2 }, subtitles: { frameId: 3 }, expired: [1],
++  });
++  assert.deepEqual(selectFrameOwners(candidates, 7, 9, now), {
++    watch: null, subtitles: null, expired: [1],
++  });
++});
+diff --git a/subtitle-tutor/server/test/injection.test.js b/subtitle-tutor/server/test/injection.test.js
+new file mode 100644
+index 0000000..d53e31c
+--- /dev/null
++++ b/subtitle-tutor/server/test/injection.test.js
+@@ -0,0 +1,20 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const manifest = require('../../extension/manifest.json');
++const { scriptInjection } = require('../../extension/lib/script-injection');
++
++test('panel recovery uses the manifest content script entry and its dependencies in order', () => {
++  const { js } = manifest.content_scripts.find((entry) => entry.js.includes('content.js'));
++  const injection = scriptInjection(manifest, 'content.js', 42);
++  assert.deepEqual(injection, { target: { tabId: 42, allFrames: true }, files: js });
++  assert.ok(js.includes('lib/mark-key.js'));
++  assert.equal(js.at(-1), 'content.js');
++});
++
++test('late YouTube injection loads the language helper before the MAIN-world script', () => {
++  const injection = scriptInjection(manifest, 'yt_main.js', 42);
++  assert.equal(injection.world, 'MAIN');
++  assert.deepEqual(injection.files, ['lib/yt-lang.js', 'yt_main.js']);
++});
+diff --git a/subtitle-tutor/server/test/marks.test.js b/subtitle-tutor/server/test/marks.test.js
+index 5b4faf0..ea05a34 100644
+--- a/subtitle-tutor/server/test/marks.test.js
++++ b/subtitle-tutor/server/test/marks.test.js
+@@ -1,30 +1,43 @@
+ 'use strict';
+ 
+ const assert = require('node:assert/strict');
+ const { once } = require('node:events');
+ const fs = require('node:fs/promises');
++const http = require('node:http');
+ const os = require('node:os');
+ const path = require('node:path');
++const { DatabaseSync } = require('node:sqlite');
+ const { before, beforeEach, after, test } = require('node:test');
+ const { setTimeout: delay } = require('node:timers/promises');
+ const { createMarkKeyFilter } = require('../../extension/lib/mark-key');
+ 
+-let tmp, app, db, lm, server, url;
++let tmp, app, db, lm, server, url, migratedRow;
+ 
+ before(async () => {
+   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-marks-'));
+   process.env.ST_DATA_DIR = tmp;
+   process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
+   process.env.ST_LOG_DIR = path.join(tmp, 'logs');
++  const legacyDb = new DatabaseSync(process.env.ST_LEARNING_DB);
++  legacyDb.exec(`
++    CREATE TABLE marks (
++      id INTEGER PRIMARY KEY, created_at TEXT, kind TEXT, t REAL, text TEXT,
++      prev TEXT, next TEXT, source TEXT, video_id TEXT, channel_id TEXT, channel TEXT,
++      title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
++    );
++    INSERT INTO marks (id, kind, text) VALUES (9, 'page', 'Existing mark');
++  `);
++  legacyDb.close();
+   ({ app } = require('../server'));
+   ({ db } = require('../learning/db'));
++  migratedRow = db.prepare('SELECT id, kind, text, client_id FROM marks WHERE id = 9').get();
+   lm = require('../lmstudio');
+   server = app.listen(0, '127.0.0.1');
+   await once(server, 'listening');
+   url = 'http://127.0.0.1:' + server.address().port;
+ });
+ 
+ beforeEach(() => db.exec('DELETE FROM marks'));
+ 
+ after(async () => {
+   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+@@ -58,30 +71,65 @@ test('only paired command and fallback events within 300 ms are deduplicated', (
+   assert.equal(accept(undefined, 325), false);
+   assert.equal(accept(undefined, 330), true);
+   assert.equal(accept('right', 630), true);
+   assert.equal(accept('right', 640), true);
+ });
+ 
+ test('validates marks and list filters without storing invalid rows', async () => {
+   for (const body of [
+     {}, { ...video, kind: 'unknown' }, { ...video, t: -1 }, { ...video, t: '2' }, { ...video, t: null },
+     { ...video, source: 'unknown' }, { ...video, text: [] }, { ...video, videoId: {} },
+-    { kind: 'word' }, { kind: 'page', text: '   ' },
++    { kind: 'word' }, { kind: 'page', text: '   ' }, { ...video, clientId: {} }, { ...video, clientId: '' },
+   ]) {
+     assert.equal((await request('/marks', body, 400)).error, 'Invalid mark');
+   }
+   for (const query of ['limit=0', 'limit=1.5', 'limit=2&limit=3', 'unreviewed=true']) {
+     assert.equal((await request('/marks?' + query, undefined, 400)).error, 'Invalid marks filter');
+   }
+   assert.deepEqual(await request('/marks'), { marks: [] });
+ });
+ 
++test('the actual ephemeral listener rejects foreign Host headers even without Origin', async () => {
++  const { port } = server.address();
++  async function get(host, route) {
++    return new Promise((resolve, reject) => {
++      const req = http.get({ hostname: '127.0.0.1', port, path: route, headers: { Host: host }, timeout: 5000 }, (res) => {
++        res.resume();
++        res.on('end', () => resolve(res.statusCode));
++      });
++      req.once('error', reject);
++      req.once('timeout', () => req.destroy(new Error('Timed out waiting for response')));
++    });
++  }
++  for (const route of ['/marks', '/journal/summary', '/learning/export.md']) {
++    assert.equal(await get(`example.test:${port}`, route), 403);
++  }
++  for (const host of [`localhost:${port}`, `127.0.0.1:${port}`]) {
++    assert.equal(await get(host, '/marks'), 200);
++  }
++});
++
++test('migrates existing marks and deduplicates concurrent retries by client ID', async () => {
++  assert.deepEqual({ ...migratedRow }, { id: 9, kind: 'page', text: 'Existing mark', client_id: null });
++  const mark = { ...video, clientId: 'video-one' };
++  const [first, retry] = await Promise.all([request('/marks', mark), request('/marks', mark)]);
++  assert.equal(first.ok, true);
++  assert.deepEqual(retry, first);
++  assert.deepEqual(await request('/marks', { ...mark, text: 'changed on retry' }), first);
++  const distinct = await request('/marks', { ...mark, clientId: 'video-two' });
++  assert.notEqual(distinct.id, first.id);
++  const { marks } = await request('/marks');
++  assert.deepEqual(marks.map(({ id, text }) => ({ id, text })), [
++    { id: distinct.id, text: video.text }, { id: first.id, text: video.text },
++  ]);
++});
++
+ test('stores the mark metadata and caps cue text at 500 characters', async () => {
+   const { ok, id } = await request('/marks', { ...video, text: 'a'.repeat(501), reviewed_at: 'ignored', review_id: 7 });
+   assert.equal(ok, true);
+   const { marks: [row] } = await request('/marks');
+   assert.equal(new Date(row.created_at).toISOString(), row.created_at);
+   assert.deepEqual(row, {
+     id, created_at: row.created_at, kind: video.kind, t: video.t, text: 'a'.repeat(500),
+     prev: video.prev, next: video.next, source: video.source, video_id: video.videoId,
+     channel_id: video.channelId, channel: video.channel, title: video.title, url: video.url,
+     lang: video.lang, term: '', reviewed_at: null, review_id: null,
+@@ -131,29 +179,41 @@ test('a successful dictionary lookup saves the word and its context in both plac
+       await delay(20);
+     }
+   }
+   assert.equal(saved?.[0]?.word, body.word);
+ 
+   await request('/dictionary', { ...body, save: false });
+   assert.equal((await request('/marks')).marks.length, 1);
+   assert.equal((await request('/vocab')).items[0].count, 1);
+ });
+ 
+-test('a failed dictionary lookup creates no mark', async (t) => {
+-  t.mock.method(lm, 'chat', async () => { throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' }); });
+-  const response = await fetch(url + '/dictionary', {
+-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+-    body: JSON.stringify({ word: 'failed' }), signal: AbortSignal.timeout(5000),
++test('saves the word before an unavailable lookup and respects save: false', async (t) => {
++  const seen = [];
++  t.mock.method(lm, 'chat', async () => {
++    seen.push(db.prepare('SELECT term, text FROM marks').all().map((row) => ({ ...row })));
++    throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' });
+   });
+-  assert.equal(response.ok, false);
+-  await response.json();
+-  assert.deepEqual(await request('/marks'), { marks: [] });
++  const body = { word: 'failed', context: 'The lookup failed.' };
++  assert.equal((await request('/dictionary', body, 503)).error, 'local_unavailable');
++  assert.equal((await request('/dictionary', { word: 'unsaved', save: false }, 503)).error, 'local_unavailable');
++  assert.deepEqual(seen, [[{ term: body.word, text: body.context }], [{ term: body.word, text: body.context }]]);
++  assert.equal((await request('/marks')).marks.length, 1);
++});
++
++test('dictionary and mark submissions share the word mark client ID', async (t) => {
++  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"shared","meaning":"used in common"}' }));
++  const clientId = 'word-click';
++  const mark = { kind: 'word', term: 'shared', text: 'Shared context', clientId };
++  const { id } = await request('/marks', mark);
++  const result = await request('/dictionary', { word: mark.term, context: mark.text, clientId });
++  assert.equal(result.meaning, 'used in common');
++  assert.deepEqual((await request('/marks')).marks.map((row) => row.id), [id]);
+ });
+ 
+ test('a failed mark insert preserves the successful lookup and vocabulary entry', async (t) => {
+   t.mock.method(lm, 'chat', async () => ({ text: '{"word":"retained","meaning":"kept"}' }));
+   const insert = t.mock.method(require('../learning/marks'), 'saveMark', () => {
+     throw new Error('database busy');
+   });
+   const result = await request('/dictionary', { word: 'retained', context: 'A retained entry' });
+   assert.equal(result.meaning, 'kept');
+   assert.equal(insert.mock.callCount(), 1);
+diff --git a/subtitle-tutor/server/test/yt-lang.test.js b/subtitle-tutor/server/test/yt-lang.test.js
+new file mode 100644
+index 0000000..0a99e1d
+--- /dev/null
++++ b/subtitle-tutor/server/test/yt-lang.test.js
+@@ -0,0 +1,42 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { audioLanguage } = require('../../extension/lib/yt-lang');
++
++const withCaptions = (renderer) => ({ captions: { playerCaptionsTracklistRenderer: renderer } });
++
++test('a single audio track uses auto-caption language ahead of authored captions and metadata', () => {
++  const response = {
++    ...withCaptions({
++      audioTracks: [{ captionTrackIndices: [0, 1] }],
++      captionTracks: [{ languageCode: 'ru' }, { languageCode: 'en-US', kind: 'asr' }],
++    }),
++    videoDetails: { defaultAudioLanguage: 'es' },
++  };
++  assert.equal(audioLanguage(response), 'en');
++});
++
++test('active and default multi-track IDs take precedence over auto-captions', () => {
++  const response = withCaptions({
++    defaultAudioTrackIndex: 1,
++    audioTracks: [{ audioTrackId: 'de.1' }, { audioTrackId: 'Es-419.2' }],
++    captionTracks: [{ languageCode: 'en', kind: 'asr' }],
++  });
++  assert.equal(audioLanguage(response, { audioTrack: { id: 'fr-CA.3' } }), 'fr');
++  assert.equal(audioLanguage(response), 'es');
++});
++
++test('metadata audio language falls back from microformat to video details', () => {
++  const response = {
++    microformat: { playerMicroformatRenderer: { defaultAudioLanguage: 'PT_br' } },
++    videoDetails: { defaultAudioLanguage: 'JA' },
++  };
++  assert.equal(audioLanguage(response), 'pt');
++  assert.equal(audioLanguage({ ...response, microformat: {} }), 'ja');
++});
++
++test('missing audio language and authored captions alone yield null', () => {
++  assert.equal(audioLanguage(withCaptions({ captionTracks: [{ languageCode: 'en' }] })), null);
++  assert.equal(audioLanguage(null), null);
++});
+diff --git a/subtitle-tutor/server/test/yt-overlay.test.js b/subtitle-tutor/server/test/yt-overlay.test.js
+index 770f355..053a590 100644
+--- a/subtitle-tutor/server/test/yt-overlay.test.js
++++ b/subtitle-tutor/server/test/yt-overlay.test.js
+@@ -1,37 +1,44 @@
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+ const { readFileSync } = require('node:fs');
+ const { setImmediate: settle } = require('node:timers/promises');
+-const { Script } = require('node:vm');
++const { resolve } = require('node:path');
++const { createContext, Script } = require('node:vm');
++const manifest = require('../../extension/manifest.json');
+ 
+-const script = new Script(readFileSync(require.resolve('../../extension/yt_main.js'), 'utf8'));
++const entry = manifest.content_scripts.find(({ js }) => js.includes('yt_main.js'));
++const bundle = entry.js.map((name) => {
++  const filename = resolve(__dirname, '../../extension', name);
++  return new Script(readFileSync(filename, 'utf8'), { filename });
++});
+ const videoId = 'a1b2c3d4e5f';
+ 
+ function runPlayer(tracks, fetch) {
+   const location = new URL('https://www.youtube.com/watch?v=' + videoId);
+   const messages = [];
+   const response = {
+     videoDetails: { videoId, channelId: 'UC-example' },
+     microformat: { playerMicroformatRenderer: { category: 'Education' } },
+     captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
+   };
+   let onMessage;
+   const window = {
+     fetch,
+     postMessage: (message) => messages.push(message),
+     addEventListener: (_, listener) => { onMessage = listener; },
+   };
+-  script.runInNewContext({
++  const context = createContext({
+     window, location, URL, URLSearchParams, XMLHttpRequest: class {}, AbortSignal, clearTimeout, setTimeout,
+     document: { getElementById: () => ({ getPlayerResponse: () => response }), addEventListener() {} },
+   });
++  for (const script of bundle) script.runInContext(context);
+   return {
+     location,
+     request: (id) => onMessage({ source: window, data: { __subtitleTutor: 'yt-overlay-request', videoId: id, requestId: 'test-request' } }),
+     replies: () => messages.filter((msg) => msg.__subtitleTutor === 'yt-overlay-transcript'),
+   };
+ }
+ 
+ test('the overlay request replies for a mismatched video or a missing author track', () => {
+   const player = runPlayer([{ languageCode: 'en', kind: 'asr' }, { languageCode: 'ru' }], assert.fail);
+   player.request('wrong-video');

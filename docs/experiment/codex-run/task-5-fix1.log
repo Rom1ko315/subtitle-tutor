@@ -1,0 +1,2984 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d7b-471e-7313-8fa4-74e78b2dfbf9
+--------
+user
+Task review of your Task 5 changes found these issues. Fix them (working tree only, no git), re-run covering tests (npm test), APPEND "Fix round 1" to your report (changes file:line, commands, output), then the short status contract.
+
+1. [Important] Double count on re-send (background.js flush ~58-72): no idempotency. Give every queued item a client-generated id (e.g. crypto.randomUUID() at enqueue time). Server: new table `watch_items_seen(id TEXT PRIMARY KEY, at TEXT)` (CREATE TABLE IF NOT EXISTS); /journal/watch skips items whose id is already recorded (same transaction as the upsert), items without id still accepted (backward compatible). Prune ids older than 30 days opportunistically. Test: the same batch posted twice adds seconds once.
+2. [Important] yt_main.js publishMeta at yt-navigate-finish may read the OLD player response and stop retrying because the old response is "complete". Also retry (bounded, e.g. every 500 ms up to 10 s) while `videoDetails.videoId` differs from the current URL's `v` param (or /shorts/ id); publish only meta whose videoId matches the URL. Unit-test the decision logic if you extract it as a pure function (lib/), otherwise explain in the report.
+3. [Important] Tab-mute check is a snapshot at message time (background.js ~108). Track mute transitions: in background, `chrome.tabs.onUpdated` with `changeInfo.mutedInfo` → store per-tab `lastMuteChangeAt` and current muted state in chrome.storage.session. Content items carry `startedAt`/`endedAt` (ms) of the chunk. Drop the chunk if the tab is muted now OR a mute transition happened inside [startedAt, endedAt] while... keep it simple: if any mute change happened inside the chunk window, keep only the part after the last change when the tab is currently unmuted (prorate by time), drop all when currently muted. Also reduce the content send period from 30 s to 15 s. Unit-test the prorating as a pure function in extension/lib/watch.js.
+4. [Minor] content.js ~203: if `send` fails (no ack / context invalidated), the drained seconds are lost. Re-add undelivered seconds to the accumulator (or keep the pending item) and retry on the next period; don't double-send (use the item id from #1 generated in content.js instead, so a retried item keeps its id).
+5. [Minor] learning/journal.js: an item with seconds <= 0 after clamping must not create a row.
+
+codex
+Исправлю повторную запись, учёт смены звука вкладки и получение метаданных после перехода на YouTube. Затем прогоню `npm test` и дополню отчёт разделом «Fix round 1».
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content subtitle-tutor/extension/background.js | Select-Object -First 80; Get-Content subtitle-tutor/extension/content.js | Select-Object -First 145; Get-Content subtitle-tutor/extension/yt_main.js | Select-Object -Skip 121 -First 60; Get-Content subtitle-tutor/server/learning/journal.js; Get-Content -Encoding UTF8 .superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md | Select-Object -Last 12' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 239ms:
+// Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+// captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  // Right click on the extension icon в†’ open a local video file in our player.
+  chrome.contextMenus.create({ id: 'open-player', title: 'РћС‚РєСЂС‹С‚СЊ РІРёРґРµРѕС„Р°Р№Р»вЂ¦ / Open video fileвЂ¦', contexts: ['action'] }, () => void chrome.runtime.lastError);
+});
+
+const PLAYER_URL = chrome.runtime.getURL('player.html');
+function openPlayer(hash) {
+  return chrome.tabs.create({ url: PLAYER_URL + (hash ? '?h=' + hash : '') });
+}
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === 'open-player') openPlayer();
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+});
+
+let panelPorts = new Set();
+let captureTabId = null;
+
+// ---------------- watch journal ----------------
+const WATCH_QUEUE = 'journalWatchQueue';
+const WATCH_ALARM = 'journalWatchFlush';
+let watchStorage = Promise.resolve();
+let watchFlush = null;
+
+function withWatchQueue(operation) {
+  const result = watchStorage.then(async () => {
+    const stored = await chrome.storage.session.get(WATCH_QUEUE);
+    return operation(stored[WATCH_QUEUE] || []);
+  });
+  watchStorage = result.catch(() => {});
+  return result;
+}
+
+async function enqueueWatch(item) {
+  const count = await withWatchQueue(async (items) => {
+    items.push(item);
+    await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+    return items.length;
+  });
+  if (count >= 10) void flushWatchQueue();
+}
+
+async function postWatchBatches() {
+  while (true) {
+    const batch = await withWatchQueue((items) => items.slice(0, 100));
+    if (!batch.length) return;
+    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: batch }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return;
+    // Appends can run during the request. Remove only the prefix the server accepted.
+    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+  }
+}
+
+function flushWatchQueue() {
+  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+  return watchFlush;
+}
+
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === WATCH_ALARM) void flushWatchQueue();
+});
+chrome.alarms.get(WATCH_ALARM).then((alarm) => {
+  if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+}).catch(() => {});
+
+// ---------------- hotkeys ----------------
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (panelPorts.size) {
+    chrome.runtime.sendMessage({ type: 'bg:command', command }).catch(() => {});
+    return;
+// Content script (all frames): finds the main <video>, controls it, reports its state and subtitles
+// (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
+// Panel features use its heartbeat. The watch journal runs independently.
+(() => {
+  if (window.__subtitleTutorCS) return;
+  window.__subtitleTutorCS = true;
+
+  const isTop = window === window.top;
+  let panelSeenAt = 0;          // last heartbeat from the side panel
+  let main = null;              // main video of this frame
+  let lastTime = 0;             // currentTime before a seek
+  let ourSeekUntil = 0;         // seeks we initiated (not the user's)
+  let ourPauseUntil = 0;
+  let duckedFrom = null;        // original volume while ducked
+  let reportTimer = null;
+  let lastDomText = '';
+  let domObserver = null;
+  const sentTracks = new Map(); // track -> cue count sent
+
+  const panelActive = () => Date.now() - panelSeenAt < 20000;
+  const alive = () => !!(chrome.runtime && chrome.runtime.id);
+  const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+  const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
+  let ytMeta = null;
+  let watchSession = null;
+  const watchFrames = new Map();
+  let watchOwner = isTop ? window : null;
+  let watchGrantedAt = -Infinity;
+  let watchAdvertised = false;
+
+  function watchPlaying() {
+    return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
+  }
+
+  function updateWatchOwner(score, nowMs) {
+    const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
+    if (!isTop) {
+      if (audibleScore || watchAdvertised) {
+        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
+        watchAdvertised = audibleScore > 0;
+      }
+      return;
+    }
+
+    let bestScore = audibleScore;
+    let owner = window;
+    for (const [frame, candidate] of watchFrames) {
+      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
+      else if (candidate.score > bestScore) {
+        bestScore = candidate.score;
+        owner = frame;
+      }
+    }
+    if (owner !== watchOwner && watchOwner !== window) {
+      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
+    }
+    watchOwner = owner;
+    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+  }
+
+  window.addEventListener('message', ({ source, data }) => {
+    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
+        Number.isFinite(data.score) && data.score >= 0) {
+      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
+      else watchFrames.delete(source);
+    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
+      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
+      watchTick();
+    }
+  });
+
+  function flushWatch() {
+    if (!watchSession) return;
+    const seconds = watchSession.accumulator.drain();
+    watchSession.lastFlush = performance.now();
+    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
+  }
+
+  function watchTick(nowMs = performance.now()) {
+    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
+    if (!main || !ownsVideo) {
+      flushWatch();
+      watchSession = null;
+      return;
+    }
+
+    const url = new URL(location.href);
+    const urlVideoId = isYouTube && (url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/)?.[1]);
+    const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
+    const videoId = urlVideoId || meta?.videoId || '';
+    const key = videoId || url.pathname + url.search;
+    const site = url.hostname;
+    const date = new Date();
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const lang = classifyLang(isYouTube ? meta || {} : { audioLang: document.documentElement.lang });
+    const item = {
+      kind: 'video', site, channelId: meta?.channelId || site, channel: meta?.channel || site,
+      videoId: lang === 'en' ? videoId : '', title: lang === 'en' ? meta?.title || '' : '', lang, day,
+    };
+
+    if (watchSession && (watchSession.video !== main || watchSession.src !== main.currentSrc ||
+        watchSession.key !== key || watchSession.item.day !== day ||
+        (watchSession.item.lang !== 'unknown' && watchSession.item.lang !== lang))) {
+      flushWatch();
+      watchSession = null;
+    }
+    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
+    watchSession.item = item;
+    watchSession.accumulator.tick({
+      nowMs, playing: watchPlaying(),
+      muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+    });
+    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
+  }
+
+  function send(msg) {
+    if (!alive()) return stop();
+    if (msg.type === 'cs:event' && !panelActive()) return;
+    try {
+      chrome.runtime.sendMessage(msg).catch(() => {});
+    } catch {
+      stop();
+    }
+  }
+
+  function stop() {
+    clearInterval(reportTimer);
+    domObserver && domObserver.disconnect();
+  }
+
+  // ---------------- video discovery ----------------
+  function allVideos(root = document, out = []) {
+    root.querySelectorAll('video').forEach((v) => out.push(v));
+    // Some players keep the video inside open shadow roots.
+    if (out.length === 0) {
+      root.querySelectorAll('*').forEach((el) => el.shadowRoot && allVideos(el.shadowRoot, out));
+    }
+    return out;
+  }
+
+  function score(v) {
+    const r = v.getBoundingClientRect();
+    const area = Math.max(0, r.width) * Math.max(0, r.height);
+    if (area < 160 * 90) return 0;
+    const playing = !v.paused && !v.ended && v.readyState > 2;
+
+  function player() {
+    return document.getElementById('movie_player');
+  }
+
+  function playerResponse() {
+    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+    let pr = null;
+    try {
+      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
+    } catch {}
+    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+      const init = window.ytInitialPlayerResponse;
+      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+    }
+    return pr;
+  }
+
+  // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+  // YouTube may show the captions of the interface language by default.
+  function audioLang(pr) {
+    try {
+      const a = player().getAudioTrack && player().getAudioTrack();
+      const m = JSON.stringify(a || {}).match(/"id":"([a-z]{2,3})(?:-[A-Za-z]+)?\.\d+"/);
+      if (m) return m[1];
+    } catch {}
+    const r = pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+    const at = r && r.audioTracks && r.audioTracks[r.defaultAudioTrackIndex || 0];
+    const m = at && /^([a-z]{2,3})/.exec(at.audioTrackId || '');
+    return m ? m[1] : null;
+  }
+
+  let metaTimer;
+  function publishMeta(attempt = 0) {
+    clearTimeout(metaTimer);
+    const pr = playerResponse();
+    const details = pr?.videoDetails;
+    const micro = pr?.microformat?.playerMicroformatRenderer;
+    if (details?.videoId) {
+      window.postMessage({
+        __subtitleTutor: 'yt-meta',
+        videoId: details.videoId,
+        audioLang: audioLang(pr),
+        channelId: details.channelId || micro?.externalChannelId || '',
+        channel: details.author || micro?.ownerChannelName || '',
+        title: details.title || micro?.title?.simpleText || '',
+        category: micro?.category || details.category || '',
+      }, '*');
+    }
+    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
+      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
+    }
+  }
+
+  function chooseTrack(tracks, audio) {
+    const lang = (t) => (t.languageCode || '').slice(0, 2);
+    if (audio) {
+      const same = tracks.filter((t) => lang(t) === audio);
+      const pick = same.find((t) => t.kind !== 'asr') || same.find((t) => t.kind === 'asr');
+      if (pick) return pick;
+'use strict';
+
+const express = require('express');
+const settings = require('../settings');
+const { db, day } = require('./db');
+
+const router = express.Router();
+const watch = db.prepare(`
+  INSERT INTO watch_log (day, kind, site, channel_id, channel, video_id, title, lang, seconds)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(day, kind, site, channel_id, video_id, lang) DO UPDATE SET
+    channel = COALESCE(NULLIF(excluded.channel, ''), watch_log.channel),
+    title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+    seconds = watch_log.seconds + excluded.seconds
+`);
+const totals = db.prepare(`
+  SELECT
+    COALESCE(SUM(seconds), 0) AS total,
+    COALESCE(SUM(seconds) FILTER (WHERE lang = 'en'), 0) AS en,
+    COALESCE(SUM(seconds) FILTER (WHERE day >= ?), 0) AS week,
+    COALESCE(SUM(seconds) FILTER (WHERE day >= ? AND lang = 'en'), 0) AS weekEn
+  FROM watch_log
+  WHERE day <= ? AND lang != 'excluded'
+`);
+const channels = db.prepare(`
+  SELECT channel, lang, SUM(seconds) / 3600.0 AS hours
+  FROM watch_log
+  WHERE day BETWEEN ? AND ?
+  GROUP BY channel, lang
+  ORDER BY hours DESC, channel, lang LIMIT 20
+`);
+
+const cleanText = (value) => typeof value === 'string' ? value.trim() : '';
+
+function daysAgo(today, count) {
+  const date = new Date(today);
+  date.setDate(date.getDate() - count);
+  return day(date);
+}
+
+router.post('/watch', (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
+
+  const exclusions = settings.get().journal?.excludeChannels;
+  const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+  const today = day();
+  db.exec('BEGIN');
+  try {
+    for (const item of items) {
+      if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+      const seconds = Math.max(0, Math.min(900, item.seconds));
+
+      const channelId = cleanText(item.channelId);
+      const channel = cleanText(item.channel);
+      let lang = cleanText(item.lang).toLowerCase();
+      if (excluded.has(channelId.toLowerCase()) || excluded.has(channel.toLowerCase())) lang = 'excluded';
+      if (!/^(?:[a-z]{2}|excluded)$/.test(lang)) lang = 'unknown';
+      const date = cleanText(item.day) || today;
+      const parsed = new Date(date + 'T12:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
+      watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+        lang === 'en' ? cleanText(item.videoId) : '',
+        lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  res.json({ ok: true });
+});
+
+router.get('/summary', (_req, res) => {
+  const now = new Date();
+  const today = day(now);
+  const weekStart = daysAgo(now, 6);
+  const { total, en, week, weekEn } = totals.get(weekStart, weekStart, today);
+  res.json({
+    totalHours: total / 3600,
+    enHours: en / 3600,
+    weekHours: week / 3600,
+    weekEnHours: weekEn / 3600,
+    enShare: total ? en / total : 0,
+    weekEnShare: week ? weekEn / week : 0,
+    byChannel: channels.all(daysAgo(now, 29), today),
+  });
+});
+
+module.exports = router;
+- Server. `server/config.json`, `server/learning/db.js`, `server/learning/journal.js`, `server/server.js`.
+- Tests. `server/test/journal.test.js`, `server/test/watch-lib.test.js`.
+- Report. `.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md`.
+
+Proposed commit message — `Add a panel-independent watch-time journal`.
+
+## Controller checks and implementation decisions
+
+- In Chrome, also verify YouTube SPA navigation, playback in an embedded frame, the two summary placements and automatic refresh, and delivery after an MV3 worker suspension or a temporary loopback outage. The VM checks emulate messaging and storage.
+- The week covers today and the previous six local dates. Excluded playback is omitted from headline hours and shares. The channel breakdown retains excluded rows under `lang: 'excluded'`.
+- The accumulator reads the video element's mute state. Chrome's tab-wide mute is checked when the report reaches the worker, so a tab mute and unmute wholly between two reports can leave those seconds in the journal.
+- The session queue survives service-worker suspension. A retry can add the same seconds again if SQLite committed the request and its acknowledgement was lost before the worker removed the batch. Chrome clears session storage on browser restart.
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\lib\watch.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\learning\db.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\learning\journal.js
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\background.js
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index ad743c29f54bc4fe388da72fa0cca8b7d3afbfb8..75a16d3fa7fd693e249dcf22c5326efe059496ca
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,5 +1,6 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
++importScripts('lib/watch.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -24,21 +25,38 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const muteKey = (tabId) => 'journalWatchMute:' + tabId;
++const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
++function serializeWatchStorage(operation) {
++  const result = watchStorage.then(operation);
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
+ function withWatchQueue(operation) {
+-  const result = watchStorage.then(async () => {
++  return serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(WATCH_QUEUE);
+     return operation(stored[WATCH_QUEUE] || []);
+   });
+-  watchStorage = result.catch(() => {});
+-  return result;
+ }
+ 
+-async function enqueueWatch(item) {
+-  const count = await withWatchQueue(async (items) => {
+-    items.push(item);
++async function enqueueWatch(item, tab) {
++  const key = muteKey(tab.id);
++  const count = await serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
++    const items = stored[WATCH_QUEUE] || [];
++    const state = stored[key];
++    const seconds = prorateWatchSeconds(item, {
++      lastMuteChangeAt: state?.lastMuteChangeAt,
++      muted: tab.mutedInfo?.muted || state?.muted,
++    });
++    if (!seconds) return 0;
++    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
++    if (items.some((queued) => queued.id === id)) return items.length;
++    items.push({ ...item, id, seconds });
+     await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+     return items.length;
+   });
+@@ -73,6 +91,19 @@
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
++chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
++  if (!changeInfo.mutedInfo) return;
++  const muted = changeInfo.mutedInfo.muted;
++  const lastMuteChangeAt = Date.now();
++  const key = muteKey(tabId);
++  serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get(key);
++    if (stored[key]?.muted !== muted) {
++      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
++    }
++  }).catch(() => {});
++});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+@@ -140,8 +171,8 @@
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'cs:watch') {
+-    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
+-    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    if (sender.tab?.id == null || !msg.item) return;
++    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+@@ -166,5 +197,6 @@
+ });
+ 
+ chrome.tabs.onRemoved.addListener((tabId) => {
++  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+   if (tabId === captureTabId) stopCapture();
+ });
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+
+2026-12-06T22:43:51.806934Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\yt_main.js:
+  function playerResponse() {
+    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/((?:shorts|embed|live))\/([\w-]{11})/) || [])[2];
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\content.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\yt_main.js
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index ad743c29f54bc4fe388da72fa0cca8b7d3afbfb8..75a16d3fa7fd693e249dcf22c5326efe059496ca
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,5 +1,6 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
++importScripts('lib/watch.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -24,21 +25,38 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const muteKey = (tabId) => 'journalWatchMute:' + tabId;
++const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
++function serializeWatchStorage(operation) {
++  const result = watchStorage.then(operation);
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
+ function withWatchQueue(operation) {
+-  const result = watchStorage.then(async () => {
++  return serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(WATCH_QUEUE);
+     return operation(stored[WATCH_QUEUE] || []);
+   });
+-  watchStorage = result.catch(() => {});
+-  return result;
+ }
+ 
+-async function enqueueWatch(item) {
+-  const count = await withWatchQueue(async (items) => {
+-    items.push(item);
++async function enqueueWatch(item, tab) {
++  const key = muteKey(tab.id);
++  const count = await serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
++    const items = stored[WATCH_QUEUE] || [];
++    const state = stored[key];
++    const seconds = prorateWatchSeconds(item, {
++      lastMuteChangeAt: state?.lastMuteChangeAt,
++      muted: tab.mutedInfo?.muted || state?.muted,
++    });
++    if (!seconds) return 0;
++    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
++    if (items.some((queued) => queued.id === id)) return items.length;
++    items.push({ ...item, id, seconds });
+     await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+     return items.length;
+   });
+@@ -73,6 +91,19 @@
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
++chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
++  if (!changeInfo.mutedInfo) return;
++  const muted = changeInfo.mutedInfo.muted;
++  const lastMuteChangeAt = Date.now();
++  const key = muteKey(tabId);
++  serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get(key);
++    if (stored[key]?.muted !== muted) {
++      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
++    }
++  }).catch(() => {});
++});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+@@ -140,8 +171,8 @@
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'cs:watch') {
+-    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
+-    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    if (sender.tab?.id == null || !msg.item) return;
++    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+@@ -166,5 +197,6 @@
+ });
+ 
+ chrome.tabs.onRemoved.addListener((tabId) => {
++  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+   if (tabId === captureTabId) stopCapture();
+ });
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index aa8f56d98959c7fb619b240a142f83c1afb2d7e2..1b603b4562f7043a7b8379b6eb510a754583df33
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -21,6 +21,8 @@
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+   const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  const WATCH_PERIOD_MS = 15_000;
++  const pendingWatch = new Map();
+   let ytMeta = null;
+   let watchSession = null;
+   const watchFrames = new Map();
+@@ -69,11 +71,27 @@
+     }
+   });
+ 
++  async function deliverWatch(pending, nowMs) {
++    pending.retryAt = nowMs + WATCH_PERIOD_MS;
++    try {
++      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
++      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
++    } catch {}
++  }
++
+   function flushWatch() {
+     if (!watchSession) return;
+     const seconds = watchSession.accumulator.drain();
+-    watchSession.lastFlush = performance.now();
+-    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
++    const nowMs = performance.now();
++    const { startedAt, sampledAt: endedAt } = watchSession;
++    watchSession.startedAt = endedAt;
++    watchSession.lastFlush = nowMs;
++    if (!seconds) return;
++    // getRandomValues is also available on HTTP pages.
++    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
++    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
++    pendingWatch.set(id, pending);
++    void deliverWatch(pending, nowMs);
+   }
+ 
+   function watchTick(nowMs = performance.now()) {
+@@ -104,13 +122,17 @@
+       flushWatch();
+       watchSession = null;
+     }
+-    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
++    watchSession ??= {
++      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
++      lastFlush: nowMs, startedAt: date.getTime(),
++    };
+     watchSession.item = item;
++    watchSession.sampledAt = date.getTime();
+     watchSession.accumulator.tick({
+       nowMs, playing: watchPlaying(),
+       muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+     });
+-    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
++    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+   }
+ 
+   function send(msg) {
+@@ -515,6 +537,9 @@
+     }
+     const score = pickMain();
+     const nowMs = performance.now();
++    for (const pending of pendingWatch.values()) {
++      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
++    }
+     updateWatchOwner(score, nowMs);
+     watchTick(nowMs);
+     report(score);
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index f270b94de4f0e3b9d534a118660e62975ab09b1f..f8881ea1ce41f4ccf37535db058bfeb768fa61d2
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -124,19 +124,24 @@
+     return document.getElementById('movie_player');
+   }
+ 
+-  function playerResponse() {
+-    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+-    let pr = null;
++  function currentVideoId() {
++    return new URLSearchParams(location.search).get('v') || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
++  }
++
++  function activePlayerResponse() {
+     try {
+-      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
++      return player()?.getPlayerResponse?.();
+     } catch {}
+-    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+-      const init = window.ytInitialPlayerResponse;
+-      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+-    }
+-    return pr;
+   }
+ 
++  function playerResponse() {
++    const urlVid = currentVideoId();
++    const pr = activePlayerResponse();
++    if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
++    const init = window.ytInitialPlayerResponse;
++    return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
++  }
++
+   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+   // YouTube may show the captions of the interface language by default.
+   function audioLang(pr) {
+@@ -154,10 +159,13 @@
+   let metaTimer;
+   function publishMeta(attempt = 0) {
+     clearTimeout(metaTimer);
+-    const pr = playerResponse();
++    const urlVid = currentVideoId();
++    const activeResponse = activePlayerResponse();
++    const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+     const details = pr?.videoDetails;
+     const micro = pr?.microformat?.playerMicroformatRenderer;
+-    if (details?.videoId) {
++    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
++    if (matchesUrl) {
+       window.postMessage({
+         __subtitleTutor: 'yt-meta',
+         videoId: details.videoId,
+@@ -168,8 +176,8 @@
+         category: micro?.category || details.category || '',
+       }, '*');
+     }
+-    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
+-      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
++    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
++      metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
+     }
+   }
+ 
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\content.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\journal.test.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\watch-lib.test.js
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index ad743c29f54bc4fe388da72fa0cca8b7d3afbfb8..75a16d3fa7fd693e249dcf22c5326efe059496ca
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,5 +1,6 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
++importScripts('lib/watch.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -24,21 +25,38 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const muteKey = (tabId) => 'journalWatchMute:' + tabId;
++const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
++function serializeWatchStorage(operation) {
++  const result = watchStorage.then(operation);
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
+ function withWatchQueue(operation) {
+-  const result = watchStorage.then(async () => {
++  return serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(WATCH_QUEUE);
+     return operation(stored[WATCH_QUEUE] || []);
+   });
+-  watchStorage = result.catch(() => {});
+-  return result;
+ }
+ 
+-async function enqueueWatch(item) {
+-  const count = await withWatchQueue(async (items) => {
+-    items.push(item);
++async function enqueueWatch(item, tab) {
++  const key = muteKey(tab.id);
++  const count = await serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
++    const items = stored[WATCH_QUEUE] || [];
++    const state = stored[key];
++    const seconds = prorateWatchSeconds(item, {
++      lastMuteChangeAt: state?.lastMuteChangeAt,
++      muted: tab.mutedInfo?.muted || state?.muted,
++    });
++    if (!seconds) return 0;
++    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
++    if (items.some((queued) => queued.id === id)) return items.length;
++    items.push({ ...item, id, seconds });
+     await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+     return items.length;
+   });
+@@ -73,6 +91,19 @@
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
++chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
++  if (!changeInfo.mutedInfo) return;
++  const muted = changeInfo.mutedInfo.muted;
++  const lastMuteChangeAt = Date.now();
++  const key = muteKey(tabId);
++  serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get(key);
++    if (stored[key]?.muted !== muted) {
++      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
++    }
++  }).catch(() => {});
++});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+@@ -140,8 +171,8 @@
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'cs:watch') {
+-    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
+-    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    if (sender.tab?.id == null || !msg.item) return;
++    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+@@ -166,5 +197,6 @@
+ });
+ 
+ chrome.tabs.onRemoved.addListener((tabId) => {
++  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+   if (tabId === captureTabId) stopCapture();
+ });
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index aa8f56d98959c7fb619b240a142f83c1afb2d7e2..563c1360fc7cdd0afba23b20e10f221b81118ffa
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -21,6 +21,8 @@
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+   const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  const WATCH_PERIOD_MS = 15_000;
++  const pendingWatch = new Map();
+   let ytMeta = null;
+   let watchSession = null;
+   const watchFrames = new Map();
+@@ -69,11 +71,27 @@
+     }
+   });
+ 
++  async function deliverWatch(pending, nowMs) {
++    pending.retryAt = nowMs + WATCH_PERIOD_MS;
++    try {
++      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
++      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
++    } catch {}
++  }
++
+   function flushWatch() {
+     if (!watchSession) return;
+     const seconds = watchSession.accumulator.drain();
+-    watchSession.lastFlush = performance.now();
+-    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
++    const nowMs = performance.now();
++    const { startedAt, sampledAt: endedAt } = watchSession;
++    watchSession.startedAt = endedAt;
++    watchSession.lastFlush = nowMs;
++    if (!seconds) return;
++    // getRandomValues is also available on HTTP pages.
++    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
++    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
++    pendingWatch.set(id, pending);
++    void deliverWatch(pending, nowMs);
+   }
+ 
+   function watchTick(nowMs = performance.now()) {
+@@ -104,13 +122,17 @@
+       flushWatch();
+       watchSession = null;
+     }
+-    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
++    watchSession ??= {
++      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
++      lastFlush: nowMs, startedAt: date.getTime(),
++    };
+     watchSession.item = item;
++    watchSession.sampledAt = date.getTime();
+     watchSession.accumulator.tick({
+       nowMs, playing: watchPlaying(),
+       muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+     });
+-    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
++    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+   }
+ 
+   function send(msg) {
+@@ -124,7 +146,9 @@
+   }
+ 
+   function stop() {
+-    clearInterval(reportTimer);
++    flushWatch();
++    watchSession = null;
++    if (!pendingWatch.size) clearInterval(reportTimer);
+     domObserver && domObserver.disconnect();
+   }
+ 
+@@ -506,6 +530,10 @@
+   });
+   let lastUrl = location.href;
+   reportTimer = setInterval(() => {
++    const nowMs = performance.now();
++    for (const pending of pendingWatch.values()) {
++      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
++    }
+     if (!alive()) return stop();
+     if (isTop && location.href !== lastUrl) {
+       lastUrl = location.href;
+@@ -514,7 +542,6 @@
+       if (panelActive()) send({ type: 'cs:nav', url: location.href });
+     }
+     const score = pickMain();
+-    const nowMs = performance.now();
+     updateWatchOwner(score, nowMs);
+     watchTick(nowMs);
+     report(score);
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index f270b94de4f0e3b9d534a118660e62975ab09b1f..f8881ea1ce41f4ccf37535db058bfeb768fa61d2
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -124,19 +124,24 @@
+     return document.getElementById('movie_player');
+   }
+ 
+-  function playerResponse() {
+-    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+-    let pr = null;
++  function currentVideoId() {
++    return new URLSearchParams(location.search).get('v') || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
++  }
++
++  function activePlayerResponse() {
+     try {
+-      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
++      return player()?.getPlayerResponse?.();
+     } catch {}
+-    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+-      const init = window.ytInitialPlayerResponse;
+-      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+-    }
+-    return pr;
+   }
+ 
++  function playerResponse() {
++    const urlVid = currentVideoId();
++    const pr = activePlayerResponse();
++    if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
++    const init = window.ytInitialPlayerResponse;
++    return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
++  }
++
+   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+   // YouTube may show the captions of the interface language by default.
+   function audioLang(pr) {
+@@ -154,10 +159,13 @@
+   let metaTimer;
+   function publishMeta(attempt = 0) {
+     clearTimeout(metaTimer);
+-    const pr = playerResponse();
++    const urlVid = currentVideoId();
++    const activeResponse = activePlayerResponse();
++    const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+     const details = pr?.videoDetails;
+     const micro = pr?.microformat?.playerMicroformatRenderer;
+-    if (details?.videoId) {
++    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
++    if (matchesUrl) {
+       window.postMessage({
+         __subtitleTutor: 'yt-meta',
+         videoId: details.videoId,
+@@ -168,8 +176,8 @@
+         category: micro?.category || details.category || '',
+       }, '*');
+     }
+-    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
+-      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
++    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
++      metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
+     }
+   }
+ 
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+diff --git a/subtitle-tutor/server/test/journal.test.js b/subtitle-tutor/server/test/journal.test.js
+index 585d3586129867e31633300105c12cb66a5bb84d..53e79977c51ac344327902b57975a654ce9ad5eb
+--- a/subtitle-tutor/server/test/journal.test.js
++++ b/subtitle-tutor/server/test/journal.test.js
+@@ -23,7 +23,7 @@
+   await once(server, 'listening');
+   url = 'http://127.0.0.1:' + server.address().port + '/journal';
+ });
+-beforeEach(() => db.exec('DELETE FROM watch_log'));
++beforeEach(() => db.exec('DELETE FROM watch_log; DELETE FROM watch_items_seen'));
+ after(async () => {
+   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+   db.close();
+@@ -55,11 +55,33 @@
+   assert.deepEqual(rows.map((row) => ({ ...row })), [
+     { day: day(), title: 'Title', video_id: 'abc', seconds: 915.5 },
+   ]);
+-  await request('/watch', [{ ...video, seconds: -100, videoId: 'clamped-to-zero' }]);
+-  assert.equal(db.prepare('SELECT seconds FROM watch_log WHERE video_id = ?').get('clamped-to-zero').seconds, 0);
++  await request('/watch', [
++    { ...video, seconds: -100, videoId: 'clamped-to-zero', id: 'ignored-negative' },
++    { ...video, seconds: 0, videoId: 'already-zero', id: 'ignored-zero' },
++  ]);
++  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM watch_log WHERE video_id != 'abc'").get().n, 0);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM practice').get().n, 0);
+ });
+ 
++test('a repeated batch adds each client item once and legacy items still add on each request', async () => {
++  const batch = [{ ...video, id: 'chunk-a' }, { ...video, id: 'chunk-b', seconds: 7.5 }, video];
++  await request('/watch', batch);
++  await request('/watch', batch);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log').get().seconds, 45);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 2);
++});
++
++test('watch writes prune item IDs older than 30 days', async () => {
++  const now = Date.now();
++  const dateAgo = (days) => new Date(now - days * 86_400_000).toISOString();
++  const seed = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?)');
++  seed.run('stale', dateAgo(31));
++  seed.run('recent', dateAgo(29));
++  await request('/watch', [{ ...video, id: 'fresh' }]);
++  assert.deepEqual(db.prepare('SELECT id FROM watch_items_seen ORDER BY id').all().map(({ id }) => id), ['fresh', 'recent']);
++});
++
+ test('excludes channel names and IDs case-insensitively and strips non-English video metadata', async (t) => {
+   const config = settings.get();
+   t.mock.method(settings, 'get', () => ({ ...config, journal: { excludeChannels: ['skip NAME', 'uCskip'] } }));
+diff --git a/subtitle-tutor/server/test/watch-lib.test.js b/subtitle-tutor/server/test/watch-lib.test.js
+index b35757bb39de52552e6b725401dc48e1e3c210a9..dcef72e89559f881c5bdaa40ddb145aa3e6d0a09
+--- a/subtitle-tutor/server/test/watch-lib.test.js
++++ b/subtitle-tutor/server/test/watch-lib.test.js
+@@ -2,7 +2,7 @@
+ 
+ const assert = require('node:assert/strict');
+ const { test } = require('node:test');
+-const { createWatchAccumulator, classifyLang } = require('../../extension/lib/watch');
++const { createWatchAccumulator, classifyLang, prorateWatchSeconds } = require('../../extension/lib/watch');
+ 
+ for (const [label, inactive] of Object.entries({
+   pause: { playing: false },
+@@ -46,3 +46,24 @@
+   assert.equal(classifyLang({ audioLang: null }), 'unknown');
+   assert.equal(classifyLang({ audioLang: 'English' }), 'unknown');
+ });
++
++test('drops a chunk when the tab is currently muted', () => {
++  assert.equal(prorateWatchSeconds({ seconds: 8, startedAt: 1000, endedAt: 11000 }, {
++    muted: true, lastMuteChangeAt: 0,
++  }), 0);
++});
++
++test('prorates the seconds after the last tab transition in the chunk when unmuted', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 3500 }), 6);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 1000 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11000 }), 0);
++});
++
++test('keeps unmuted chunks when timestamps are unavailable or the transition is outside the window', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 999 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11001 }), 8);
++  assert.equal(prorateWatchSeconds({ seconds: 8 }, { muted: false, lastMuteChangeAt: 3500 }), 8);
++});
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\journal.test.js
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index ad743c29f54bc4fe388da72fa0cca8b7d3afbfb8..75a16d3fa7fd693e249dcf22c5326efe059496ca
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,5 +1,6 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
++importScripts('lib/watch.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -24,21 +25,38 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const muteKey = (tabId) => 'journalWatchMute:' + tabId;
++const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
++function serializeWatchStorage(operation) {
++  const result = watchStorage.then(operation);
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
+ function withWatchQueue(operation) {
+-  const result = watchStorage.then(async () => {
++  return serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(WATCH_QUEUE);
+     return operation(stored[WATCH_QUEUE] || []);
+   });
+-  watchStorage = result.catch(() => {});
+-  return result;
+ }
+ 
+-async function enqueueWatch(item) {
+-  const count = await withWatchQueue(async (items) => {
+-    items.push(item);
++async function enqueueWatch(item, tab) {
++  const key = muteKey(tab.id);
++  const count = await serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
++    const items = stored[WATCH_QUEUE] || [];
++    const state = stored[key];
++    const seconds = prorateWatchSeconds(item, {
++      lastMuteChangeAt: state?.lastMuteChangeAt,
++      muted: tab.mutedInfo?.muted || state?.muted,
++    });
++    if (!seconds) return 0;
++    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
++    if (items.some((queued) => queued.id === id)) return items.length;
++    items.push({ ...item, id, seconds });
+     await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+     return items.length;
+   });
+@@ -73,6 +91,19 @@
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
++chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
++  if (!changeInfo.mutedInfo) return;
++  const muted = changeInfo.mutedInfo.muted;
++  const lastMuteChangeAt = Date.now();
++  const key = muteKey(tabId);
++  serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get(key);
++    if (stored[key]?.muted !== muted) {
++      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
++    }
++  }).catch(() => {});
++});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+@@ -140,8 +171,8 @@
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'cs:watch') {
+-    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
+-    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    if (sender.tab?.id == null || !msg.item) return;
++    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+@@ -166,5 +197,6 @@
+ });
+ 
+ chrome.tabs.onRemoved.addListener((tabId) => {
++  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+   if (tabId === captureTabId) stopCapture();
+ });
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index aa8f56d98959c7fb619b240a142f83c1afb2d7e2..563c1360fc7cdd0afba23b20e10f221b81118ffa
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -21,6 +21,8 @@
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+   const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  const WATCH_PERIOD_MS = 15_000;
++  const pendingWatch = new Map();
+   let ytMeta = null;
+   let watchSession = null;
+   const watchFrames = new Map();
+@@ -69,11 +71,27 @@
+     }
+   });
+ 
++  async function deliverWatch(pending, nowMs) {
++    pending.retryAt = nowMs + WATCH_PERIOD_MS;
++    try {
++      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
++      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
++    } catch {}
++  }
++
+   function flushWatch() {
+     if (!watchSession) return;
+     const seconds = watchSession.accumulator.drain();
+-    watchSession.lastFlush = performance.now();
+-    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
++    const nowMs = performance.now();
++    const { startedAt, sampledAt: endedAt } = watchSession;
++    watchSession.startedAt = endedAt;
++    watchSession.lastFlush = nowMs;
++    if (!seconds) return;
++    // getRandomValues is also available on HTTP pages.
++    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
++    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
++    pendingWatch.set(id, pending);
++    void deliverWatch(pending, nowMs);
+   }
+ 
+   function watchTick(nowMs = performance.now()) {
+@@ -104,13 +122,17 @@
+       flushWatch();
+       watchSession = null;
+     }
+-    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
++    watchSession ??= {
++      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
++      lastFlush: nowMs, startedAt: date.getTime(),
++    };
+     watchSession.item = item;
++    watchSession.sampledAt = date.getTime();
+     watchSession.accumulator.tick({
+       nowMs, playing: watchPlaying(),
+       muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+     });
+-    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
++    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+   }
+ 
+   function send(msg) {
+@@ -124,7 +146,9 @@
+   }
+ 
+   function stop() {
+-    clearInterval(reportTimer);
++    flushWatch();
++    watchSession = null;
++    if (!pendingWatch.size) clearInterval(reportTimer);
+     domObserver && domObserver.disconnect();
+   }
+ 
+@@ -506,6 +530,10 @@
+   });
+   let lastUrl = location.href;
+   reportTimer = setInterval(() => {
++    const nowMs = performance.now();
++    for (const pending of pendingWatch.values()) {
++      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
++    }
+     if (!alive()) return stop();
+     if (isTop && location.href !== lastUrl) {
+       lastUrl = location.href;
+@@ -514,7 +542,6 @@
+       if (panelActive()) send({ type: 'cs:nav', url: location.href });
+     }
+     const score = pickMain();
+-    const nowMs = performance.now();
+     updateWatchOwner(score, nowMs);
+     watchTick(nowMs);
+     report(score);
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index f270b94de4f0e3b9d534a118660e62975ab09b1f..f8881ea1ce41f4ccf37535db058bfeb768fa61d2
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -124,19 +124,24 @@
+     return document.getElementById('movie_player');
+   }
+ 
+-  function playerResponse() {
+-    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+-    let pr = null;
++  function currentVideoId() {
++    return new URLSearchParams(location.search).get('v') || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
++  }
++
++  function activePlayerResponse() {
+     try {
+-      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
++      return player()?.getPlayerResponse?.();
+     } catch {}
+-    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+-      const init = window.ytInitialPlayerResponse;
+-      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+-    }
+-    return pr;
+   }
+ 
++  function playerResponse() {
++    const urlVid = currentVideoId();
++    const pr = activePlayerResponse();
++    if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
++    const init = window.ytInitialPlayerResponse;
++    return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
++  }
++
+   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+   // YouTube may show the captions of the interface language by default.
+   function audioLang(pr) {
+@@ -154,10 +159,13 @@
+   let metaTimer;
+   function publishMeta(attempt = 0) {
+     clearTimeout(metaTimer);
+-    const pr = playerResponse();
++    const urlVid = currentVideoId();
++    const activeResponse = activePlayerResponse();
++    const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+     const details = pr?.videoDetails;
+     const micro = pr?.microformat?.playerMicroformatRenderer;
+-    if (details?.videoId) {
++    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
++    if (matchesUrl) {
+       window.postMessage({
+         __subtitleTutor: 'yt-meta',
+         videoId: details.videoId,
+@@ -168,8 +176,8 @@
+         category: micro?.category || details.category || '',
+       }, '*');
+     }
+-    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
+-      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
++    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
++      metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
+     }
+   }
+ 
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+diff --git a/subtitle-tutor/server/test/journal.test.js b/subtitle-tutor/server/test/journal.test.js
+index 585d3586129867e31633300105c12cb66a5bb84d..47749d2ff2671150aad00d47d1cde120c665bbb9
+--- a/subtitle-tutor/server/test/journal.test.js
++++ b/subtitle-tutor/server/test/journal.test.js
+@@ -23,7 +23,7 @@
+   await once(server, 'listening');
+   url = 'http://127.0.0.1:' + server.address().port + '/journal';
+ });
+-beforeEach(() => db.exec('DELETE FROM watch_log'));
++beforeEach(() => db.exec('DELETE FROM watch_log; DELETE FROM watch_items_seen'));
+ after(async () => {
+   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+   db.close();
+@@ -55,11 +55,40 @@
+   assert.deepEqual(rows.map((row) => ({ ...row })), [
+     { day: day(), title: 'Title', video_id: 'abc', seconds: 915.5 },
+   ]);
+-  await request('/watch', [{ ...video, seconds: -100, videoId: 'clamped-to-zero' }]);
+-  assert.equal(db.prepare('SELECT seconds FROM watch_log WHERE video_id = ?').get('clamped-to-zero').seconds, 0);
++  await request('/watch', [
++    { ...video, seconds: -100, videoId: 'clamped-to-zero', id: 'ignored-negative' },
++    { ...video, seconds: 0, videoId: 'already-zero', id: 'ignored-zero' },
++  ]);
++  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM watch_log WHERE video_id != 'abc'").get().n, 0);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM practice').get().n, 0);
+ });
+ 
++test('posting the same batch twice adds each client item once', async () => {
++  const batch = [{ ...video, id: 'chunk-a' }, { ...video, id: 'chunk-b', seconds: 7.5 }];
++  await request('/watch', batch);
++  await request('/watch', batch);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log').get().seconds, 20);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 2);
++});
++
++test('legacy batches without client IDs still add seconds on each request', async () => {
++  await request('/watch', [video]);
++  await request('/watch', [video]);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log').get().seconds, 25);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
++});
++
++test('watch writes prune item IDs older than 30 days', async () => {
++  const now = Date.now();
++  const dateAgo = (days) => new Date(now - days * 86_400_000).toISOString();
++  const seed = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?)');
++  seed.run('stale', dateAgo(31));
++  seed.run('recent', dateAgo(29));
++  await request('/watch', [{ ...video, id: 'fresh' }]);
++  assert.deepEqual(db.prepare('SELECT id FROM watch_items_seen ORDER BY id').all().map(({ id }) => id), ['fresh', 'recent']);
++});
++
+ test('excludes channel names and IDs case-insensitively and strips non-English video metadata', async (t) => {
+   const config = settings.get();
+   t.mock.method(settings, 'get', () => ({ ...config, journal: { excludeChannels: ['skip NAME', 'uCskip'] } }));
+diff --git a/subtitle-tutor/server/test/watch-lib.test.js b/subtitle-tutor/server/test/watch-lib.test.js
+index b35757bb39de52552e6b725401dc48e1e3c210a9..dcef72e89559f881c5bdaa40ddb145aa3e6d0a09
+--- a/subtitle-tutor/server/test/watch-lib.test.js
++++ b/subtitle-tutor/server/test/watch-lib.test.js
+@@ -2,7 +2,7 @@
+ 
+ const assert = require('node:assert/strict');
+ const { test } = require('node:test');
+-const { createWatchAccumulator, classifyLang } = require('../../extension/lib/watch');
++const { createWatchAccumulator, classifyLang, prorateWatchSeconds } = require('../../extension/lib/watch');
+ 
+ for (const [label, inactive] of Object.entries({
+   pause: { playing: false },
+@@ -46,3 +46,24 @@
+   assert.equal(classifyLang({ audioLang: null }), 'unknown');
+   assert.equal(classifyLang({ audioLang: 'English' }), 'unknown');
+ });
++
++test('drops a chunk when the tab is currently muted', () => {
++  assert.equal(prorateWatchSeconds({ seconds: 8, startedAt: 1000, endedAt: 11000 }, {
++    muted: true, lastMuteChangeAt: 0,
++  }), 0);
++});
++
++test('prorates the seconds after the last tab transition in the chunk when unmuted', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 3500 }), 6);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 1000 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11000 }), 0);
++});
++
++test('keeps unmuted chunks when timestamps are unavailable or the transition is outside the window', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 999 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11001 }), 8);
++  assert.equal(prorateWatchSeconds({ seconds: 8 }, { muted: false, lastMuteChangeAt: 3500 }), 8);
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content subtitle-tutor/extension/yt_main.js | Select-Object -First 125; rg -n 'prorateWatch|WATCH_PERIOD|deliverWatch|function stop|watch_items_seen|rememberItem|pruneItems|mutedInfo|function publishMeta|matchesUrl|yt-navigate-finish' subtitle-tutor" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 229ms:
+// YouTube, MAIN world: full transcript with timestamps.
+// 1) captionTracks from the player response -> fetch baseUrl&fmt=json3;
+// 2) if YouTube demands a PO token (empty response), make the player load captions itself and
+//    capture its own /api/timedtext response (fetch/XHR hook).
+// Results are posted to the isolated content script with window.postMessage.
+(() => {
+  if (window.__subtitleTutorYT) return;
+  window.__subtitleTutorYT = true;
+
+  let active = false;      // the side panel asked at least once -> follow navigation
+  let lastVideo = null;
+  let waiting = null;      // {videoId, lang, timer, restoreCaptions}
+  const origFetch = window.fetch;
+
+  function post(payload) {
+    window.postMessage({ __subtitleTutor: 'yt-transcript', ...payload }, '*');
+  }
+
+  function parseJson3(text) {
+    let j;
+    try {
+      j = JSON.parse(text);
+    } catch {
+      return [];
+    }
+    const out = [];
+    for (const ev of j.events || []) {
+      if (!ev.segs || ev.aAppend) continue;
+      const t = ev.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+      if (!t) continue;
+      const start = (ev.tStartMs || 0) / 1000;
+      out.push({ start, end: start + (ev.dDurationMs || 2000) / 1000, text: t });
+    }
+    return out;
+  }
+
+  function parseXml(text) {
+    try {
+      const doc = new DOMParser().parseFromString(text, 'text/xml');
+      const out = [];
+      doc.querySelectorAll('text').forEach((n) => {
+        const start = parseFloat(n.getAttribute('start') || '0');
+        out.push({ start, end: start + parseFloat(n.getAttribute('dur') || '2'), text: decode(n.textContent) });
+      });
+      doc.querySelectorAll('p').forEach((n) => {
+        const start = parseInt(n.getAttribute('t') || '0', 10) / 1000;
+        out.push({ start, end: start + parseInt(n.getAttribute('d') || '2000', 10) / 1000, text: decode(n.textContent) });
+      });
+      return out.filter((l) => l.text);
+    } catch {
+      return [];
+    }
+  }
+
+  function decode(s) {
+    const ta = document.createElement('textarea');
+    ta.innerHTML = s || '';
+    return ta.value.replace(/\s+/g, ' ').trim();
+  }
+
+  function parseAny(text) {
+    const t = (text || '').trim();
+    if (!t) return [];
+    return t[0] === '{' ? parseJson3(t) : parseXml(t);
+  }
+
+  // Player's own caption requests (carry the PO token).
+  function onTimedText(url, text) {
+    if (!waiting) return;
+    let u;
+    try {
+      u = new URL(url, location.origin);
+    } catch {
+      return;
+    }
+    const vid = u.searchParams.get('v');
+    if (vid && vid !== waiting.videoId) return;
+    // a translated track (tlang) or another dub's captions are not what is being said
+    if (u.searchParams.get('tlang')) return;
+    const ul = (u.searchParams.get('lang') || '').slice(0, 2);
+    if (ul && waiting.lang && ul !== waiting.lang) return;
+    const lines = parseAny(text);
+    if (!lines.length) return;
+    const w = waiting;
+    waiting = null;
+    clearTimeout(w.timer);
+    post({ videoId: w.videoId, lang: (u.searchParams.get('lang') || w.lang || '').slice(0, 2), kind: u.searchParams.get('kind') || w.kind, lines });
+    if (w.restoreCaptions) {
+      try {
+        player().unloadModule('captions');
+      } catch {}
+    }
+  }
+
+  window.fetch = function (input, init) {
+    const p = origFetch.apply(this, arguments);
+    try {
+      const url = typeof input === 'string' ? input : input && input.url;
+      if (url && url.includes('/api/timedtext')) {
+        p.then((res) => res.clone().text().then((t) => onTimedText(url, t))).catch(() => {});
+      }
+    } catch {}
+    return p;
+  };
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__stUrl = url;
+    return origOpen.apply(this, arguments);
+  };
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () {
+    const url = this.__stUrl && String(this.__stUrl);
+    if (url && url.includes('/api/timedtext')) {
+      this.addEventListener('load', () => {
+        try {
+          onTimedText(url, typeof this.response === 'string' ? this.response : this.responseText);
+        } catch {}
+      });
+    }
+    return origSend.apply(this, arguments);
+  };
+
+  function player() {
+    return document.getElementById('movie_player');
+  }
+subtitle-tutor\extension\assess.js:277:async function stopRec(discard = false) {
+subtitle-tutor\extension\assess.js:369:async function stop() {
+subtitle-tutor\extension\background.js:29:const { prorateWatchSeconds } = globalThis.ST_Watch;
+subtitle-tutor\extension\background.js:52:    const seconds = prorateWatchSeconds(item, {
+subtitle-tutor\extension\background.js:54:      muted: tab.mutedInfo?.muted || state?.muted,
+subtitle-tutor\extension\background.js:95:  if (!changeInfo.mutedInfo) return;
+subtitle-tutor\extension\background.js:96:  const muted = changeInfo.mutedInfo.muted;
+subtitle-tutor\extension\background.js:164:async function stopCapture() {
+subtitle-tutor\extension\content.js:24:  const WATCH_PERIOD_MS = 15_000;
+subtitle-tutor\extension\content.js:74:  async function deliverWatch(pending, nowMs) {
+subtitle-tutor\extension\content.js:75:    pending.retryAt = nowMs + WATCH_PERIOD_MS;
+subtitle-tutor\extension\content.js:94:    void deliverWatch(pending, nowMs);
+subtitle-tutor\extension\content.js:135:    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+subtitle-tutor\extension\content.js:148:  function stop() {
+subtitle-tutor\extension\content.js:535:      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+subtitle-tutor\extension\lib\watch.js:36:  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
+subtitle-tutor\extension\lib\watch.js:43:  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+subtitle-tutor\server\learning\db.js:52:CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
+subtitle-tutor\server\learning\db.js:53:CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+subtitle-tutor\server\learning\journal.js:16:const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
+subtitle-tutor\server\learning\journal.js:17:const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+subtitle-tutor\server\learning\journal.js:55:    pruneItems.run(expireBefore);
+subtitle-tutor\server\learning\journal.js:70:      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+subtitle-tutor\extension\sidepanel.js:498:function stopStreamAsr() {
+subtitle-tutor\extension\sidepanel.js:647:async function stopAsr() {
+subtitle-tutor\extension\sidepanel.js:979:function stopRecording() {
+subtitle-tutor\extension\yt_main.js:160:  function publishMeta(attempt = 0) {
+subtitle-tutor\extension\yt_main.js:167:    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
+subtitle-tutor\extension\yt_main.js:168:    if (matchesUrl) {
+subtitle-tutor\extension\yt_main.js:179:    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
+subtitle-tutor\extension\yt_main.js:258:  document.addEventListener('yt-navigate-finish', () => {
+subtitle-tutor\extension\tabasr.js:39:  async function stop() {
+subtitle-tutor\server\whisper.js:212:function stop() {
+subtitle-tutor\server\tts.js:103:function stop() {
+subtitle-tutor\server\resources.js:121:function stop() {
+subtitle-tutor\extension\player.js:548:function stopTranscriptPoll() {
+subtitle-tutor\extension\player.js:578:function stopLiveAsr() {
+subtitle-tutor\server\stream-asr.js:305:function stop({ videoId }) {
+subtitle-tutor\server\test\journal.test.js:26:beforeEach(() => db.exec('DELETE FROM watch_log; DELETE FROM watch_items_seen'));
+subtitle-tutor\server\test\journal.test.js:63:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+subtitle-tutor\server\test\journal.test.js:72:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 2);
+subtitle-tutor\server\test\journal.test.js:79:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+subtitle-tutor\server\test\journal.test.js:85:  const seed = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?)');
+subtitle-tutor\server\test\journal.test.js:89:  assert.deepEqual(db.prepare('SELECT id FROM watch_items_seen ORDER BY id').all().map(({ id }) => id), ['fresh', 'recent']);
+subtitle-tutor\server\test\watch-lib.test.js:5:const { createWatchAccumulator, classifyLang, prorateWatchSeconds } = require('../../extension/lib/watch');
+subtitle-tutor\server\test\watch-lib.test.js:51:  assert.equal(prorateWatchSeconds({ seconds: 8, startedAt: 1000, endedAt: 11000 }, {
+subtitle-tutor\server\test\watch-lib.test.js:58:  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 3500 }), 6);
+subtitle-tutor\server\test\watch-lib.test.js:59:  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 1000 }), 8);
+subtitle-tutor\server\test\watch-lib.test.js:60:  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11000 }), 0);
+subtitle-tutor\server\test\watch-lib.test.js:65:  assert.equal(prorateWatchSeconds(item), 8);
+subtitle-tutor\server\test\watch-lib.test.js:66:  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 999 }), 8);
+subtitle-tutor\server\test\watch-lib.test.js:67:  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11001 }), 8);
+subtitle-tutor\server\test\watch-lib.test.js:68:  assert.equal(prorateWatchSeconds({ seconds: 8 }, { muted: false, lastMuteChangeAt: 3500 }), 8);
+subtitle-tutor\server\test\helpers\server.js:59:  function stop() {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm test' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$files = @('"'extension/background.js', 'extension/content.js', 'extension/lib/watch.js', 'extension/yt_main.js', 'server/learning/db.js', 'server/learning/journal.js', 'server/test/journal.test.js', 'server/test/watch-lib.test.js')
+foreach ("'$file in $files) { node --check "subtitle-tutor/$file"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Write-Output "OK $file" }' in C:\Users\adm\Desktop\subTutorV2
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "@'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const crypto = require('node:crypto').webcrypto;
+const load = (file) => fs.readFileSync('subtitle-tutor/extension/' + file, 'utf8');
+const lib = load('lib/watch.js');
+let now = 0;
+const Epoch = 1700000000000;
+class Clock extends Date {
+  constructor() { super(Epoch + now); }
+  static now() { return Epoch + now; }
+}
+function target(data = {}) {
+  const events = {};
+  return Object.assign(data, {
+    addEventListener(name, fn) { (events[name] ||= new Set()).add(fn); },
+    removeEventListener(name, fn) { events[name]?.delete(fn); },
+    emit(name, event) { for (const fn of events[name] || []) fn(event); },
+  });
+}
+
+function testYouTube() {
+  const out = [];
+  let activeId = 'aaaaaaaaaaa';
+  const player = { getPlayerResponse: () => ({
+    videoDetails: { videoId: activeId },
+    microformat: { playerMicroformatRenderer: { category: 'Music' } },
+  }) };
+  const doc = target({ getElementById: () => player });
+  const window = target({ fetch: () => { throw Error('unexpected transcript fetch'); }, postMessage: (msg) => out.push(msg) });
+  const ctx = vm.createContext({ window, document: doc, URLSearchParams, XMLHttpRequest: class {},
+    location: new URL('https://www.youtube.com/watch?v=aaaaaaaaaaa') });
+  const timers = new Map();
+  let next = 0;
+  ctx.setTimeout = (fn, delay) => { assert.equal(delay, 500); timers.set(++next, fn); return next; };
+  ctx.clearTimeout = (id) => timers.delete(id);
+  const retry = () => { const [id, fn] = timers.entries().next().value; timers.delete(id); fn(); };
+  vm.runInContext(load('yt_main.js'), ctx);
+  assert.deepEqual(out.map((x) => x.videoId), ['aaaaaaaaaaa']);
+  ctx.location = new URL('https://www.youtube.com/watch?v=bbbbbbbbbbb');
+  doc.emit('yt-navigate-finish');
+  assert.equal(out.length, 1);
+  retry();
+  assert.equal(out.length, 1);
+  activeId = 'bbbbbbbbbbb';
+  retry();
+  assert.equal(out.at(-1).videoId, activeId);
+  ctx.location = new URL('https://www.youtube.com/shorts/ccccccccccc');
+  doc.emit('yt-navigate-finish');
+  for (let i = 0; i < 20; i++) retry();
+  assert.equal(out.length, 2);
+  assert.equal(timers.size, 0);
+  activeId = 'ccccccccccc';
+  doc.emit('yt-navigate-finish');
+  assert.equal(out.at(-1).videoId, activeId);
+  console.log('PASS YouTube VM: stale watch and Shorts IDs suppressed, correct responses published, retries bounded.');
+}
+
+async function testContent() {
+  const sent = [];
+  const video = target({ currentSrc: 'video.webm', duration: 200, paused: false, muted: false, volume: 1,
+    readyState: 4, playbackRate: 1, getBoundingClientRect: () => ({ width: 640, height: 360 }) });
+  const document = target({ documentElement: { lang: 'en-US' }, querySelectorAll: (s) => s === 'video' ? [video] : [] });
+  const window = target(); window.top = window;
+  let tick;
+  const chrome = { runtime: { id: 'test', onMessage: { addListener() {} }, sendMessage: async (msg) => {
+    sent.push(msg.item); if (sent.length === 1) throw Error('lost acknowledgement');
+    if (sent.length === 2) return undefined;
+    return { ok: true };
+  } } };
+  const ctx = vm.createContext({ window, document, URL, Date: Clock, crypto, chrome,
+    location: new URL('http://example.test/video'), performance: { now: () => now },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setInterval: (fn) => { tick = fn; }, clearInterval: () => {},
+  });
+  vm.runInContext(lib, ctx);
+  vm.runInContext(load('content.js'), ctx);
+  for (now = 1000; now <= 16000; now += 1000) { tick(); await Promise.resolve(); }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].seconds, 15);
+  assert.equal(sent[0].startedAt, Epoch + 1000);
+  assert.equal(sent[0].endedAt, Epoch + 16000);
+  video.paused = true;
+  video.emit('pause');
+  chrome.runtime.id = undefined;
+  now = 31000;
+  tick();
+  await Promise.resolve();
+  assert.equal(sent[1], sent[0]);
+  chrome.runtime.id = 'test';
+  now = 46000;
+  tick();
+  await Promise.resolve();
+  assert.equal(sent[2], sent[0]);
+  now = 61000;
+  tick();
+  assert.equal(sent.length, 3);
+  console.log('PASS content VM: 15-second chunks carry wall timestamps; rejected and missing acknowledgements retry the same item.');
+}
+
+async function testWorker() {
+  const storage = {};
+  const requests = [];
+  const events = {};
+  const hook = (key) => ({ addListener(handler) { events[key] = handler; } });
+  let succeed = false;
+  function start() {
+    const world = vm.createContext({ AbortSignal, Date: Clock, crypto,
+      fetch: async (_url, req) => { requests.push(JSON.parse(req.body).items); return { ok: succeed }; },
+      chrome: {
+        runtime: { getURL: (file) => file, onInstalled: hook('install'), onStartup: hook('startup'),
+          onConnect: hook('connect'), onMessage: hook('message') },
+        contextMenus: { onClicked: hook('click') }, commands: { onCommand: hook('command') },
+        tabs: { onRemoved: hook('remove'), onUpdated: hook('update') },
+        alarms: { onAlarm: hook('alarm'), get: async () => ({ periodInMinutes: 1 }) },
+        storage: { session: {
+          get: async (keys) => Object.fromEntries([keys].flat().map((key) => [key, structuredClone(storage[key])])),
+          set: async (data) => Object.assign(storage, structuredClone(data)),
+          remove: async (key) => { delete storage[key]; },
+        } },
+      },
+    });
+    world.importScripts = () => vm.runInContext(lib, world);
+    vm.runInContext(load('background.js'), world);
+    return world;
+  }
+  const add = (id, muted = false) => new Promise((resolve) => {
+    events.message({ type: 'cs:watch', item: { id, seconds: 10, startedAt: Epoch, endedAt: Epoch + 10000 } },
+      { tab: { id: 1, mutedInfo: { muted } } }, resolve);
+  });
+  let worker = start();
+  now = 2000;
+  events.update(1, { mutedInfo: { muted: true } });
+  assert.equal((await add('muted', true)).ok, true);
+  assert.equal(storage.journalWatchQueue, undefined);
+  now = 6000;
+  events.update(1, { mutedInfo: { muted: false } });
+  now = 9000;
+  events.update(1, { mutedInfo: { muted: false, reason: 'user' } });
+  assert.equal((await add('chunk')).ok, true);
+  assert.equal((await add('chunk')).ok, true);
+  assert.equal(storage['journalWatchMute:1'].lastMuteChangeAt, Epoch + 6000);
+  assert.equal(storage.journalWatchQueue.length, 1);
+  await worker.flushWatchQueue();
+  assert.equal(storage.journalWatchQueue.length, 1);
+  worker = start();
+  succeed = true;
+  events.alarm({ name: 'journalWatchFlush' });
+  await worker.flushWatchQueue();
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[1][0].id, 'chunk');
+  assert.equal(requests[1][0].seconds, 4);
+  assert.equal(storage.journalWatchQueue.length, 0);
+  console.log('PASS worker VM: stored mute state, prorating, duplicate enqueue suppression, and stable-ID batch after restart.');
+}
+
+(async () => { testYouTube(); await testContent(); await testWorker(); })()
+  .catch((error) => { console.error(error); process.exitCode = 1; });
+'@ | node -" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 254ms:
+PASS YouTube VM: stale watch and Shorts IDs suppressed, correct responses published, retries bounded.
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+4 !== 3
+
+    at testContent ([stdin]:97:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async [stdin]:158:31 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 4,
+  expected: 3,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+ succeeded in 746ms:
+OK extension/background.js
+OK extension/content.js
+OK extension/lib/watch.js
+OK extension/yt_main.js
+OK server/learning/db.js
+OK server/learning/journal.js
+OK server/test/journal.test.js
+OK server/test/watch-lib.test.js
+
+ succeeded in 1963ms:
+
+> subtitle-tutor-server@1.0.0 test
+> node --test "test/*.test.js"
+
+✔ allows requests without an Origin header (1.0444ms)
+✔ allows the configured extension origin (0.2179ms)
+✔ rejects another Chrome extension origin (0.2131ms)
+✔ rejects an HTTPS origin (0.1491ms)
+✔ rejects extension origins when the allowlist is empty or missing (0.1488ms)
+✔ upserts fractional seconds per item, clamps each item, and defaults to the local day (68.4865ms)
+✔ posting the same batch twice adds each client item once (15.5949ms)
+✔ legacy batches without client IDs still add seconds on each request (17.215ms)
+✔ watch writes prune item IDs older than 30 days (13.5797ms)
+✔ excludes channel names and IDs case-insensitively and strips non-English video metadata (15.5046ms)
+✔ summary uses non-excluded totals and shares, seven local dates and the last 30 days by channel (45.753ms)
+✔ channel breakdown returns the 20 largest hour totals (31.5605ms)
+23:46:01.323 WARN  [router] translate via local failed: LM Studio down
+23:46:01.325 WARN  [router] translate via local failed: LM Studio down
+23:46:01.325 WARN  [router] dictionary via local failed: LM Studio down
+23:46:01.326 WARN  [router] chat via local failed: LM Studio down
+23:46:01.326 WARN  [router] review via local failed: LM Studio down
+23:46:01.326 WARN  [router] proactive via local failed: LM Studio down
+23:46:01.327 WARN  [router] summarize via local failed: LM Studio down
+23:46:01.327 WARN  [router] evaluate via local failed: LM Studio down
+23:46:01.327 WARN  [router] cleanup via local failed: LM Studio down
+23:46:01.327 INFO  [router] cleanup: cheap (wanted local; local_failed; local: LM Studio down)
+23:46:01.327 WARN  [router] segment via local failed: LM Studio down
+23:46:01.328 INFO  [router] segment: cheap (wanted local; local_failed; local: LM Studio down)
+✔ default routing never invokes Claude while LM Studio is down (7.2077ms)
+23:46:01.364 ERROR [server] POST /translate: local_unavailable
+23:46:01.376 ERROR [server] POST /translate/lines: local_unavailable
+23:46:01.378 ERROR [server] POST /dictionary: local_unavailable
+23:46:01.396 ERROR [server] POST /chat: local_unavailable
+23:46:01.412 ERROR [server] POST /review: local_unavailable
+23:46:01.427 ERROR [server] POST /summarize: local_unavailable
+23:46:01.442 INFO  [router] cleanup: cheap (wanted local; local_unavailable; local_unavailable)
+23:46:01.448 INFO  [lmstudio] unloaded gemma-4-e4b-it-qat
+23:46:01.448 INFO  [lmstudio] lms load gemma-4-12b-it-qat -y -c 8192 --ttl 900
+23:46:01.448 INFO  [lmstudio] model loaded in 0.0 s
+23:46:01.449 INFO  [lmstudio] unloaded gemma-4-12b-it-qat
+23:46:01.449 INFO  [lmstudio] lms load gemma-4-e4b-it-qat -y --gpu 0.6 -c 4096 --ttl 900
+23:46:01.450 INFO  [lmstudio] model loaded in 0.0 s
+✔ HTTP returns a single error code and keeps the raw cleanup fallback (114.1246ms)
+✔ only explicit tutor opt-in reaches Claude, even with legacy translation routing (1.3255ms)
+✔ pickModel selects the shared default and supports separate roles when configured (0.2686ms)
+✔ stripReasoning removes Gemma and think blocks and a leading thought paragraph (0.5915ms)
+23:46:01.458 INFO  [lmstudio] lms load gemma-4-12b-it-qat -y -c 8192 --ttl 900
+23:46:01.458 INFO  [lmstudio] model loaded in 0.0 s
+✔ switches serialize inference, apply role-specific params and report both keys (10.114ms)
+23:46:01.466 INFO  [lmstudio] unloaded gemma-4-12b-it-qat
+✔ shared model loads once at tutor context and ignores tuned overrides (11.3852ms)
+23:46:01.524 INFO  [lmstudio] lms load gemma-4-12b-it-qat -y -c 8192 --ttl 900
+✔ text waiting on the same loaded key does not get local_busy (54.9264ms)
+23:46:01.578 ERROR [server] POST /translate: local_busy
+23:46:01.580 INFO  [lmstudio] model loaded in 0.1 s
+✔ HTTP disconnect and text wait timeout skip queued switching while the tutor loads (58.7199ms)
+23:46:01.584 INFO  [lmstudio] unloaded gemma-4-12b-it-qat
+23:46:01.584 INFO  [lmstudio] lms load gemma-4-e4b-it-qat -y --ttl 900
+23:46:01.629 ERROR [server] POST /translate: local_busy
+23:46:01.631 INFO  [lmstudio] model loaded in 0.0 s
+23:46:01.679 INFO  [lmstudio] lms load gemma-4-e4b-it-qat -y --ttl 900
+✔ text switch wait can expire before an active load finishes (95.9182ms)
+23:46:01.702 INFO  [lmstudio] lms load gemma-4-12b-it-qat -y -c 8192 --ttl 900
+23:46:01.702 INFO  [lmstudio] model loaded in 0.0 s
+23:46:01.733 WARN  [router] translate via local failed: lms unload: timeout after 15 ms
+23:46:01.734 ERROR [server] POST /translate: local_unavailable
+✔ model load and unload deadlines kill stuck CLI processes and report unavailability (57.1392ms)
+✔ loaded tutor without a reported context is reused (2.2924ms)
+23:46:01.739 WARN  [router] translate via local failed: LM Studio вернула некорректный JSON
+23:46:01.739 ERROR [server] POST /translate: local_failed
+23:46:01.749 WARN  [router] cleanup via local failed: LM Studio вернула пустой ответ
+23:46:01.749 ERROR [server] POST /cleanup: local_failed
+23:46:01.752 WARN  [router] dictionary via local failed: bad dictionary output
+23:46:01.752 ERROR [server] POST /dictionary: local_failed
+23:46:01.766 WARN  [router] segment via local failed: bad segmentation output: invalid segment JSON
+23:46:01.766 ERROR [server] POST /segment: local_failed
+23:46:01.826 WARN  [router] translate via local failed: LM Studio не ответила за 40 мс
+23:46:01.827 ERROR [server] POST /translate: local_failed
+✔ malformed, empty and timed-out completions return HTTP 502 details (91.3282ms)
+✔ default paths preserve the server profile locations (44.8257ms)
+✔ settings overrides are read and written in a fresh test profile (91.3824ms)
+✔ GET /settings exposes the seven quiet defaults (31.1519ms)
+✔ quiet profile initializes once, skips rechecks and keeps manual choices (61.7448ms)
+✔ quiet chat prompt and schema omit learner evaluation (0.5652ms)
+✔ POST /proactive skips model work while disabled (2.4683ms)
+23:46:01.434 INFO  [server] proactive [gemma] 1 ms: A question about the video
+✔ enabled proactive and assessment flags restore their routes (3.6992ms)
+23:46:01.440 INFO  [server] chat [gemma] 1 ms: Let’s keep chatting.
+✔ quiet chat does not log evaluations or open a level check (4.5151ms)
+23:46:01.460 WARN  [router] translate via local failed: test LM Studio unavailable
+✔ single-line translation uses the local model and has no Claude fallback (18.7644ms)
+✔ ignores pause and resumes accounting on the next playback interval (0.7871ms)
+✔ ignores mute and resumes accounting on the next playback interval (0.1267ms)
+✔ ignores volume 0 and resumes accounting on the next playback interval (0.0791ms)
+✔ ignores rate 0 and resumes accounting on the next playback interval (0.0666ms)
+✔ ignores a gap over 5 s, and counts wall time at 1.25× including when hidden (0.8555ms)
+✔ excludes Music and configured channel names and IDs before normalizing languages (0.2774ms)
+✔ drops a chunk when the tab is currently muted (0.129ms)
+✔ prorates the seconds after the last tab transition in the chunk when unmuted (0.0811ms)
+✔ keeps unmuted chunks when timestamps are unavailable or the transition is outside the window (0.1053ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 43
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1327.3752
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "@'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const crypto = require('node:crypto').webcrypto;
+const load = (file) => fs.readFileSync('subtitle-tutor/extension/' + file, 'utf8');
+const lib = load('lib/watch.js');
+let now = 0;
+const epoch = 1700000000000;
+class Clock extends Date {
+  constructor() { super(epoch + now); }
+  static now() { return epoch + now; }
+}
+const settle = () => new Promise(setImmediate);
+function target(data = {}) {
+  const events = {};
+  return Object.assign(data, {
+    addEventListener(name, fn) { (events[name] ||= new Set()).add(fn); },
+    removeEventListener(name, fn) { events[name]?.delete(fn); },
+    emit(name) { for (const fn of events[name] || []) fn(); },
+  });
+}
+
+function testYouTube() {
+  const posted = [];
+  let active = 'aaaaaaaaaaa';
+  const player = { getPlayerResponse: () => ({ videoDetails: { videoId: active },
+    microformat: { playerMicroformatRenderer: { category: 'Music' } } }) };
+  const doc = target({ getElementById: () => player });
+  const window = target({ fetch: () => { throw Error('unexpected transcript fetch'); }, postMessage: (msg) => posted.push(msg.videoId) });
+  const timers = new Map();
+  let next = 0;
+  const ctx = vm.createContext({ window, document: doc, URLSearchParams, XMLHttpRequest: class {},
+    location: new URL('https://www.youtube.com/watch?v=aaaaaaaaaaa'),
+    setTimeout: (fn, delay) => { assert.equal(delay, 500); timers.set(++next, fn); return next; },
+    clearTimeout: (id) => timers.delete(id) });
+  const retry = () => { const [id, fn] = timers.entries().next().value; timers.delete(id); fn(); };
+  vm.runInContext(load('yt_main.js'), ctx);
+  ctx.location = new URL('https://www.youtube.com/watch?v=bbbbbbbbbbb');
+  doc.emit('yt-navigate-finish');
+  retry();
+  assert.deepEqual(posted, ['aaaaaaaaaaa']);
+  active = 'bbbbbbbbbbb'; retry();
+  ctx.location = new URL('https://www.youtube.com/shorts/ccccccccccc');
+  doc.emit('yt-navigate-finish');
+  for (let i = 0; i < 20; i++) retry();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(posted, ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+  active = 'ccccccccccc'; doc.emit('yt-navigate-finish');
+  assert.equal(posted.at(-1), active);
+  console.log('PASS YouTube VM: stale watch and Shorts IDs suppressed, correct responses published, retries bounded.');
+}
+
+async function testContent() {
+  const sent = [];
+  const video = target({ currentSrc: 'video.webm', duration: 200, paused: false, muted: false, volume: 1,
+    readyState: 4, playbackRate: 1, getBoundingClientRect: () => ({ width: 640, height: 360 }) });
+  const document = target({ documentElement: { lang: 'en-US' }, querySelectorAll: (s) => s === 'video' ? [video] : [] });
+  const window = target(); window.top = window;
+  let tick;
+  const chrome = { runtime: { id: 'test', onMessage: { addListener() {} }, sendMessage: async (msg) => {
+    sent.push(msg.item); if (sent.length === 1) throw Error('lost acknowledgement');
+    if (sent.length === 2) return undefined;
+    return { ok: true };
+  } } };
+  const ctx = vm.createContext({ window, document, URL, Date: Clock, crypto, chrome,
+    location: new URL('http://example.test/video'), performance: { now: () => now },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setInterval: (fn) => { tick = fn; }, clearInterval: () => {},
+  });
+  vm.runInContext(lib, ctx);
+  vm.runInContext(load('content.js'), ctx);
+  for (now = 1000; now <= 16000; now += 1000) { tick(); await settle(); }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].seconds, 15);
+  assert.equal(sent[0].startedAt, epoch + 1000);
+  assert.equal(sent[0].endedAt, epoch + 16000);
+  video.paused = true;
+  video.emit('pause');
+  chrome.runtime.id = undefined;
+  now = 31000; tick(); await settle();
+  assert.equal(sent[1], sent[0]);
+  chrome.runtime.id = 'test';
+  now = 46000; tick(); await settle();
+  assert.equal(sent[2], sent[0]);
+  now = 61000; tick(); await settle();
+  assert.equal(sent.length, 3);
+  console.log('PASS content VM: 15-second chunks carry wall timestamps; rejected and missing acknowledgements retry the same item.');
+}
+
+async function testWorker() {
+  const storage = {}, events = {}, requests = [];
+  const hook = (key) => ({ addListener(handler) { events[key] = handler; } });
+  let succeed = false;
+  function start() {
+    const world = vm.createContext({ AbortSignal, Date: Clock, crypto,
+      fetch: async (_url, req) => { requests.push(JSON.parse(req.body).items); return { ok: succeed }; },
+      chrome: {
+        runtime: { getURL: (file) => file, onInstalled: hook('install'), onStartup: hook('startup'),
+          onConnect: hook('connect'), onMessage: hook('message') },
+        contextMenus: { onClicked: hook('click') }, commands: { onCommand: hook('command') },
+        tabs: { onRemoved: hook('remove'), onUpdated: hook('update') },
+        alarms: { onAlarm: hook('alarm'), get: async () => ({periodInMinutes: 1}) },
+        storage: { session: {
+          get: async (keys) => Object.fromEntries([keys].flat().map((key) => [key, structuredClone(storage[key])])),
+          set: async (data) => Object.assign(storage, structuredClone(data)),
+          remove: async (key) => { delete storage[key]; },
+        } },
+      },
+    });
+    world.importScripts = () => vm.runInContext(lib, world);
+    vm.runInContext(load('background.js'), world);
+    return world;
+  }
+  const add = (id, muted = false) => new Promise((resolve) => {
+    events.message({ type: 'cs:watch', item: { id, seconds: 10, startedAt: epoch, endedAt: epoch + 10000 } },
+      { tab: { id: 1, mutedInfo: { muted } } }, resolve);
+  });
+  let worker = start();
+  now = 2000; events.update(1, { mutedInfo: { muted: true } });
+  assert.equal((await add('muted', true)).ok, true);
+  assert.equal(storage.journalWatchQueue, undefined);
+  now = 6000; events.update(1, { mutedInfo: { muted: false } });
+  now = 9000; events.update(1, { mutedInfo: { muted: false, reason: 'user' } });
+  assert.equal((await add('chunk')).ok, true);
+  assert.equal((await add('chunk')).ok, true);
+  assert.equal(storage['journalWatchMute:1'].lastMuteChangeAt, epoch + 6000);
+  assert.equal(storage.journalWatchQueue.length, 1);
+  await worker.flushWatchQueue();
+  assert.equal(storage.journalWatchQueue.length, 1);
+  worker = start(); succeed = true;
+  events.alarm({ name: 'journalWatchFlush' });
+  await worker.flushWatchQueue();
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[1][0].id, 'chunk');
+  assert.equal(requests[1][0].seconds, 4);
+  assert.equal(storage.journalWatchQueue.length, 0);
+  console.log('PASS worker VM: stored mute state, prorating, duplicate enqueue suppression, and stable-ID batch after restart.');
+}
+
+(async () => { testYouTube(); await testContent(); await testWorker(); })()
+  .catch((error) => { console.error(error); process.exitCode = 1; });
+'@ | node -" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 235ms:
+PASS YouTube VM: stale watch and Shorts IDs suppressed, correct responses published, retries bounded.
+PASS content VM: 15-second chunks carry wall timestamps; rejected and missing acknowledgements retry the same item.
+PASS worker VM: stored mute state, prorating, duplicate enqueue suppression, and stable-ID batch after restart.
+
+codex
+Все 43 юнит-теста прошли. Проверки с имитацией Chrome также подтвердили, что старые метаданные YouTube отбрасываются, а повторная отправка сохраняет исходный ID пакета.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'function (enqueueWatch|postWatchBatches|deliverWatch|flushWatch|currentVideoId|activePlayerResponse|publishMeta|prorateWatchSeconds)|watch_items_seen|pruneItems.run|if \\("'!seconds'"\\)|if \\(id &&|mutedInfo|chrome.tabs.onRemoved|msg.type === .cs:watch.|retryAt|WATCH_PERIOD_MS|"'^test'"\\(' subtitle-tutor/extension/background.js subtitle-tutor/extension/content.js subtitle-tutor/extension/lib/watch.js subtitle-tutor/extension/yt_main.js subtitle-tutor/server/learning/db.js subtitle-tutor/server/learning/journal.js subtitle-tutor/server/test/journal.test.js subtitle-tutor/server/test/watch-lib.test.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 43ms:
+subtitle-tutor/server/test/watch-lib.test.js:27:test('ignores a gap over 5 s, and counts wall time at 1.25× including when hidden', () => {
+subtitle-tutor/server/test/watch-lib.test.js:39:test('excludes Music and configured channel names and IDs before normalizing languages', () => {
+subtitle-tutor/server/test/watch-lib.test.js:50:test('drops a chunk when the tab is currently muted', () => {
+subtitle-tutor/server/test/watch-lib.test.js:56:test('prorates the seconds after the last tab transition in the chunk when unmuted', () => {
+subtitle-tutor/server/test/watch-lib.test.js:63:test('keeps unmuted chunks when timestamps are unavailable or the transition is outside the window', () => {
+subtitle-tutor/server/test/journal.test.js:26:beforeEach(() => db.exec('DELETE FROM watch_log; DELETE FROM watch_items_seen'));
+subtitle-tutor/server/test/journal.test.js:51:test('upserts fractional seconds per item, clamps each item, and defaults to the local day', async () => {
+subtitle-tutor/server/test/journal.test.js:63:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+subtitle-tutor/server/test/journal.test.js:67:test('posting the same batch twice adds each client item once', async () => {
+subtitle-tutor/server/test/journal.test.js:72:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 2);
+subtitle-tutor/server/test/journal.test.js:75:test('legacy batches without client IDs still add seconds on each request', async () => {
+subtitle-tutor/server/test/journal.test.js:79:  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+subtitle-tutor/server/test/journal.test.js:82:test('watch writes prune item IDs older than 30 days', async () => {
+subtitle-tutor/server/test/journal.test.js:85:  const seed = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?)');
+subtitle-tutor/server/test/journal.test.js:89:  assert.deepEqual(db.prepare('SELECT id FROM watch_items_seen ORDER BY id').all().map(({ id }) => id), ['fresh', 'recent']);
+subtitle-tutor/server/test/journal.test.js:92:test('excludes channel names and IDs case-insensitively and strips non-English video metadata', async (t) => {
+subtitle-tutor/server/test/journal.test.js:111:test('summary uses non-excluded totals and shares, seven local dates and the last 30 days by channel', async () => {
+subtitle-tutor/server/test/journal.test.js:137:test('channel breakdown returns the 20 largest hour totals', async () => {
+subtitle-tutor/server/learning/journal.js:16:const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
+subtitle-tutor/server/learning/journal.js:17:const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+subtitle-tutor/server/learning/journal.js:55:    pruneItems.run(expireBefore);
+subtitle-tutor/server/learning/journal.js:59:      if (!seconds) continue;
+subtitle-tutor/server/learning/journal.js:70:      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+subtitle-tutor/extension/lib/watch.js:36:  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
+subtitle-tutor/server/learning/db.js:52:CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
+subtitle-tutor/server/learning/db.js:53:CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+subtitle-tutor/extension/yt_main.js:127:  function currentVideoId() {
+subtitle-tutor/extension/yt_main.js:131:  function activePlayerResponse() {
+subtitle-tutor/extension/yt_main.js:160:  function publishMeta(attempt = 0) {
+subtitle-tutor/extension/content.js:24:  const WATCH_PERIOD_MS = 15_000;
+subtitle-tutor/extension/content.js:74:  async function deliverWatch(pending, nowMs) {
+subtitle-tutor/extension/content.js:75:    pending.retryAt = nowMs + WATCH_PERIOD_MS;
+subtitle-tutor/extension/content.js:82:  function flushWatch() {
+subtitle-tutor/extension/content.js:89:    if (!seconds) return;
+subtitle-tutor/extension/content.js:135:    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+subtitle-tutor/extension/content.js:535:      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+subtitle-tutor/extension/background.js:46:async function enqueueWatch(item, tab) {
+subtitle-tutor/extension/background.js:54:      muted: tab.mutedInfo?.muted || state?.muted,
+subtitle-tutor/extension/background.js:56:    if (!seconds) return 0;
+subtitle-tutor/extension/background.js:66:async function postWatchBatches() {
+subtitle-tutor/extension/background.js:82:function flushWatchQueue() {
+subtitle-tutor/extension/background.js:95:  if (!changeInfo.mutedInfo) return;
+subtitle-tutor/extension/background.js:96:  const muted = changeInfo.mutedInfo.muted;
+subtitle-tutor/extension/background.js:173:  if (msg.type === 'cs:watch') {
+subtitle-tutor/extension/background.js:199:chrome.tabs.onRemoved.addListener((tabId) => {
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-5-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md
+index c3aaab4c1e657aee73a324f871987a0b4b9c97a0..9cb08dac8542e79c3ea6511c531ef4b1c71d7754
+--- a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md
+@@ -58,3 +58,25 @@
+ - The week covers today and the previous six local dates. Excluded playback is omitted from headline hours and shares. The channel breakdown retains excluded rows under `lang: 'excluded'`.
+ - The accumulator reads the video element's mute state. Chrome's tab-wide mute is checked when the report reaches the worker, so a tab mute and unmute wholly between two reports can leave those seconds in the journal.
+ - The session queue survives service-worker suspension. A retry can add the same seconds again if SQLite committed the request and its acknowledgement was lost before the worker removed the batch. Chrome clears session storage on browser restart.
++
++## Fix round 1
++
++The fixes below supersede the original snapshot-only mute handling and retry caveats. Evidence paths are relative to `subtitle-tutor/`.
++
++1. **Idempotency.** Content assigns a stable random ID before its first send, and the worker assigns a fallback ID to legacy senders and preserves IDs across batch retries. The server prunes receipts older than 30 days during writes and records each ID in the same SQLite transaction as the journal upsert. Requests without IDs still accumulate on each POST. `extension/content.js:82`, `extension/background.js:46`, `extension/background.js:66`, `server/learning/db.js:52`, `server/learning/journal.js:16`, `server/learning/journal.js:50`, `server/learning/journal.js:69`, `server/test/journal.test.js:67`, `server/test/journal.test.js:75`, `server/test/journal.test.js:82`.
++2. **YouTube navigation.** The publisher compares the live player response to the URL video ID before emitting metadata. A stale response keeps polling every 500 ms for up to 10 seconds. An initial response is available as a fallback while the live player has no ID. The decision stays in `publishMeta` because it reads the live DOM player and URL. The Node VM harness exercised a complete stale response after navigation, recovery to the matching ID, and the retry limit on Shorts. `extension/yt_main.js:127`, `extension/yt_main.js:160`, `extension/yt_main.js:179`, `extension/yt_main.js:258`.
++3. **Tab mute.** The worker records each mute-state change and its millisecond timestamp in per-tab session storage, and removes that state when the tab closes. Content sends chunks every 15 seconds with `startedAt` and `endedAt` wall-clock timestamps. The worker drops currently muted chunks. For an unmuted tab whose last mute change falls within the chunk, it keeps the proportional duration after that change. `extension/background.js:46`, `extension/background.js:94`, `extension/background.js:199`, `extension/content.js:24`, `extension/content.js:86`, `extension/content.js:135`, `extension/lib/watch.js:36`, `server/test/watch-lib.test.js:50`.
++4. **Missing acknowledgements.** Content retains the original timestamped chunk and ID until the worker responds with `ok: true`, then removes it from the in-memory pending map. The next 15-second attempt resends the same item if the previous delivery was rejected or produced no acknowledgement. The worker suppresses a duplicate already in its queue, and SQLite deduplicates items that have already reached the server. `extension/content.js:74`, `extension/content.js:93`, `extension/content.js:532`, `extension/background.js:57`, `server/learning/journal.js:69`.
++5. **Zero durations.** The server skips items clamped to zero before creating either a journal row or an ID receipt. `server/learning/journal.js:58`, `server/test/journal.test.js:51`.
++
++### Commands and results
++
++| Command | Final output |
++| --- | --- |
++| `npm test` from `subtitle-tutor/server` (`node --test "test/*.test.js"`) | 43 tests, 43 passed, 0 failed, 0 skipped |
++| `node --check "subtitle-tutor/$file"` for `extension/background.js`, `extension/content.js`, `extension/lib/watch.js`, `extension/yt_main.js`, `server/learning/db.js`, `server/learning/journal.js`, `server/test/journal.test.js`, and `server/test/watch-lib.test.js` | 8 passed, 0 failed |
++| `node -` from the repository root with the three Node VM checks supplied via stdin | 3 passed. The YouTube check suppressed stale IDs and bounded retries. The content check verified 15-second timestamps and stable pending items after missing acknowledgements. The worker check verified persistent mute state, prorating, and stable IDs across a failed flush and restart. |
++
++The first VM run advanced its mock clock before a cross-context acknowledgement had settled. Waiting for the event loop between simulated ticks resolved the false failure.
++
++This round changed eight project files plus this report. Browser acceptance is still pending. Pending chunks stay in the page until the first worker acknowledgement, so closing the page during a delivery outage can lose chunks the worker has yet to store. The server's deduplication window is 30 days.
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index ad743c29f54bc4fe388da72fa0cca8b7d3afbfb8..75a16d3fa7fd693e249dcf22c5326efe059496ca
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -1,5 +1,6 @@
+ // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+ // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
++importScripts('lib/watch.js');
+ 
+ chrome.runtime.onInstalled.addListener(() => {
+   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+@@ -24,21 +25,38 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const muteKey = (tabId) => 'journalWatchMute:' + tabId;
++const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+ let watchFlush = null;
+ 
++function serializeWatchStorage(operation) {
++  const result = watchStorage.then(operation);
++  watchStorage = result.catch(() => {});
++  return result;
++}
++
+ function withWatchQueue(operation) {
+-  const result = watchStorage.then(async () => {
++  return serializeWatchStorage(async () => {
+     const stored = await chrome.storage.session.get(WATCH_QUEUE);
+     return operation(stored[WATCH_QUEUE] || []);
+   });
+-  watchStorage = result.catch(() => {});
+-  return result;
+ }
+ 
+-async function enqueueWatch(item) {
+-  const count = await withWatchQueue(async (items) => {
+-    items.push(item);
++async function enqueueWatch(item, tab) {
++  const key = muteKey(tab.id);
++  const count = await serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
++    const items = stored[WATCH_QUEUE] || [];
++    const state = stored[key];
++    const seconds = prorateWatchSeconds(item, {
++      lastMuteChangeAt: state?.lastMuteChangeAt,
++      muted: tab.mutedInfo?.muted || state?.muted,
++    });
++    if (!seconds) return 0;
++    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
++    if (items.some((queued) => queued.id === id)) return items.length;
++    items.push({ ...item, id, seconds });
+     await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+     return items.length;
+   });
+@@ -73,6 +91,19 @@
+   if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+ }).catch(() => {});
+ 
++chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
++  if (!changeInfo.mutedInfo) return;
++  const muted = changeInfo.mutedInfo.muted;
++  const lastMuteChangeAt = Date.now();
++  const key = muteKey(tabId);
++  serializeWatchStorage(async () => {
++    const stored = await chrome.storage.session.get(key);
++    if (stored[key]?.muted !== muted) {
++      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
++    }
++  }).catch(() => {});
++});
++
+ // ---------------- hotkeys ----------------
+ chrome.commands.onCommand.addListener(async (command, tab) => {
+   if (panelPorts.size) {
+@@ -140,8 +171,8 @@
+ 
+ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   if (msg.type === 'cs:watch') {
+-    if (!sender.tab || sender.tab.mutedInfo?.muted || !msg.item) return;
+-    enqueueWatch(msg.item).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
++    if (sender.tab?.id == null || !msg.item) return;
++    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+     return true;
+   }
+   if (msg.type === 'bg:capture-start') {
+@@ -166,5 +197,6 @@
+ });
+ 
+ chrome.tabs.onRemoved.addListener((tabId) => {
++  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+   if (tabId === captureTabId) stopCapture();
+ });
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index aa8f56d98959c7fb619b240a142f83c1afb2d7e2..563c1360fc7cdd0afba23b20e10f221b81118ffa
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -21,6 +21,8 @@
+   const alive = () => !!(chrome.runtime && chrome.runtime.id);
+   const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
++  const WATCH_PERIOD_MS = 15_000;
++  const pendingWatch = new Map();
+   let ytMeta = null;
+   let watchSession = null;
+   const watchFrames = new Map();
+@@ -69,11 +71,27 @@
+     }
+   });
+ 
++  async function deliverWatch(pending, nowMs) {
++    pending.retryAt = nowMs + WATCH_PERIOD_MS;
++    try {
++      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
++      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
++    } catch {}
++  }
++
+   function flushWatch() {
+     if (!watchSession) return;
+     const seconds = watchSession.accumulator.drain();
+-    watchSession.lastFlush = performance.now();
+-    if (seconds > 0) send({ type: 'cs:watch', item: { ...watchSession.item, seconds } });
++    const nowMs = performance.now();
++    const { startedAt, sampledAt: endedAt } = watchSession;
++    watchSession.startedAt = endedAt;
++    watchSession.lastFlush = nowMs;
++    if (!seconds) return;
++    // getRandomValues is also available on HTTP pages.
++    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
++    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
++    pendingWatch.set(id, pending);
++    void deliverWatch(pending, nowMs);
+   }
+ 
+   function watchTick(nowMs = performance.now()) {
+@@ -104,13 +122,17 @@
+       flushWatch();
+       watchSession = null;
+     }
+-    watchSession ??= { video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(), lastFlush: nowMs };
++    watchSession ??= {
++      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
++      lastFlush: nowMs, startedAt: date.getTime(),
++    };
+     watchSession.item = item;
++    watchSession.sampledAt = date.getTime();
+     watchSession.accumulator.tick({
+       nowMs, playing: watchPlaying(),
+       muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+     });
+-    if (nowMs - watchSession.lastFlush >= 30_000) flushWatch();
++    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+   }
+ 
+   function send(msg) {
+@@ -124,7 +146,9 @@
+   }
+ 
+   function stop() {
+-    clearInterval(reportTimer);
++    flushWatch();
++    watchSession = null;
++    if (!pendingWatch.size) clearInterval(reportTimer);
+     domObserver && domObserver.disconnect();
+   }
+ 
+@@ -506,6 +530,10 @@
+   });
+   let lastUrl = location.href;
+   reportTimer = setInterval(() => {
++    const nowMs = performance.now();
++    for (const pending of pendingWatch.values()) {
++      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
++    }
+     if (!alive()) return stop();
+     if (isTop && location.href !== lastUrl) {
+       lastUrl = location.href;
+@@ -514,7 +542,6 @@
+       if (panelActive()) send({ type: 'cs:nav', url: location.href });
+     }
+     const score = pickMain();
+-    const nowMs = performance.now();
+     updateWatchOwner(score, nowMs);
+     watchTick(nowMs);
+     report(score);
+diff --git a/subtitle-tutor/extension/lib/watch.js b/subtitle-tutor/extension/lib/watch.js
+index 4f0e9c7f71afc5f0e4778852506b6b295568caee..4b48fe8cc4c14fec1de18d46dde63b2605327498
+--- a/subtitle-tutor/extension/lib/watch.js
++++ b/subtitle-tutor/extension/lib/watch.js
+@@ -33,7 +33,14 @@
+     return match?.[1] || 'unknown';
+   }
+ 
+-  const watch = { createWatchAccumulator, classifyLang };
++  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
++    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
++    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
++        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
++    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
++  }
++
++  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+   globalThis.ST_Watch = watch;
+   if (typeof module !== 'undefined') module.exports = watch;
+ })();
+diff --git a/subtitle-tutor/extension/yt_main.js b/subtitle-tutor/extension/yt_main.js
+index f270b94de4f0e3b9d534a118660e62975ab09b1f..f8881ea1ce41f4ccf37535db058bfeb768fa61d2
+--- a/subtitle-tutor/extension/yt_main.js
++++ b/subtitle-tutor/extension/yt_main.js
+@@ -124,19 +124,24 @@
+     return document.getElementById('movie_player');
+   }
+ 
+-  function playerResponse() {
+-    const urlVid = new URLSearchParams(location.search).get('v') || (location.pathname.match(/\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+-    let pr = null;
++  function currentVideoId() {
++    return new URLSearchParams(location.search).get('v') || location.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
++  }
++
++  function activePlayerResponse() {
+     try {
+-      pr = player() && player().getPlayerResponse && player().getPlayerResponse();
++      return player()?.getPlayerResponse?.();
+     } catch {}
+-    if (!pr || (urlVid && pr.videoDetails && pr.videoDetails.videoId !== urlVid)) {
+-      const init = window.ytInitialPlayerResponse;
+-      pr = init && init.videoDetails && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
+-    }
+-    return pr;
+   }
+ 
++  function playerResponse() {
++    const urlVid = currentVideoId();
++    const pr = activePlayerResponse();
++    if (pr?.videoDetails?.videoId && (!urlVid || pr.videoDetails.videoId === urlVid)) return pr;
++    const init = window.ytInitialPlayerResponse;
++    return init?.videoDetails?.videoId && (!urlVid || init.videoDetails.videoId === urlVid) ? init : null;
++  }
++
+   // Language of the audio being played. Videos with AI dubs have auto captions for every dub, and
+   // YouTube may show the captions of the interface language by default.
+   function audioLang(pr) {
+@@ -154,10 +159,13 @@
+   let metaTimer;
+   function publishMeta(attempt = 0) {
+     clearTimeout(metaTimer);
+-    const pr = playerResponse();
++    const urlVid = currentVideoId();
++    const activeResponse = activePlayerResponse();
++    const pr = activeResponse?.videoDetails?.videoId ? activeResponse : window.ytInitialPlayerResponse;
+     const details = pr?.videoDetails;
+     const micro = pr?.microformat?.playerMicroformatRenderer;
+-    if (details?.videoId) {
++    const matchesUrl = details?.videoId && (!urlVid || details.videoId === urlVid);
++    if (matchesUrl) {
+       window.postMessage({
+         __subtitleTutor: 'yt-meta',
+         videoId: details.videoId,
+@@ -168,8 +176,8 @@
+         category: micro?.category || details.category || '',
+       }, '*');
+     }
+-    if (attempt < 15 && (!details?.videoId || !micro?.category || !player()?.getPlayerResponse)) {
+-      metaTimer = setTimeout(() => publishMeta(attempt + 1), 1000);
++    if (attempt < 20 && (!matchesUrl || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
++      metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
+     }
+   }
+ 
+diff --git a/subtitle-tutor/server/learning/db.js b/subtitle-tutor/server/learning/db.js
+index 95f34f62b927b8897ca17951f7d8dbbbb2dafac1..7fe84b03275b01f5b36df8dd2ac8a073f9485208
+--- a/subtitle-tutor/server/learning/db.js
++++ b/subtitle-tutor/server/learning/db.js
+@@ -49,6 +49,8 @@
+   title TEXT, lang TEXT, seconds REAL,
+   PRIMARY KEY (day, kind, site, channel_id, video_id, lang)
+ );
++CREATE TABLE IF NOT EXISTS watch_items_seen (id TEXT PRIMARY KEY, at TEXT);
++CREATE INDEX IF NOT EXISTS watch_items_seen_at ON watch_items_seen(at);
+ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+ `);
+ 
+diff --git a/subtitle-tutor/server/learning/journal.js b/subtitle-tutor/server/learning/journal.js
+index 342aa60b2d280becf0018733466ced7e35113479..653f3c74e94410add1232d3dd25fe492f8c057ba
+--- a/subtitle-tutor/server/learning/journal.js
++++ b/subtitle-tutor/server/learning/journal.js
+@@ -13,6 +13,8 @@
+     title = COALESCE(NULLIF(excluded.title, ''), watch_log.title),
+     seconds = watch_log.seconds + excluded.seconds
+ `);
++const rememberItem = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING');
++const pruneItems = db.prepare('DELETE FROM watch_items_seen WHERE at < ?');
+ const totals = db.prepare(`
+   SELECT
+     COALESCE(SUM(seconds), 0) AS total,
+@@ -44,12 +46,17 @@
+ 
+   const exclusions = settings.get().journal?.excludeChannels;
+   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+-  const today = day();
++  const now = new Date();
++  const today = day(now);
++  const receivedAt = now.toISOString();
++  const expireBefore = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+   db.exec('BEGIN');
+   try {
++    pruneItems.run(expireBefore);
+     for (const item of items) {
+       if (!item || (item.kind !== 'video' && item.kind !== 'reading') || !Number.isFinite(item.seconds)) continue;
+       const seconds = Math.max(0, Math.min(900, item.seconds));
++      if (!seconds) continue;
+ 
+       const channelId = cleanText(item.channelId);
+       const channel = cleanText(item.channel);
+@@ -59,6 +66,8 @@
+       const date = cleanText(item.day) || today;
+       const parsed = new Date(date + 'T12:00:00Z');
+       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) continue;
++      const id = cleanText(item.id);
++      if (id && !rememberItem.run(id, receivedAt).changes) continue;
+       watch.run(date, item.kind, cleanText(item.site), channelId, channel,
+         lang === 'en' ? cleanText(item.videoId) : '',
+         lang === 'en' ? cleanText(item.title) : '', lang, seconds);
+diff --git a/subtitle-tutor/server/test/journal.test.js b/subtitle-tutor/server/test/journal.test.js
+index 585d3586129867e31633300105c12cb66a5bb84d..47749d2ff2671150aad00d47d1cde120c665bbb9
+--- a/subtitle-tutor/server/test/journal.test.js
++++ b/subtitle-tutor/server/test/journal.test.js
+@@ -23,7 +23,7 @@
+   await once(server, 'listening');
+   url = 'http://127.0.0.1:' + server.address().port + '/journal';
+ });
+-beforeEach(() => db.exec('DELETE FROM watch_log'));
++beforeEach(() => db.exec('DELETE FROM watch_log; DELETE FROM watch_items_seen'));
+ after(async () => {
+   if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+   db.close();
+@@ -55,11 +55,40 @@
+   assert.deepEqual(rows.map((row) => ({ ...row })), [
+     { day: day(), title: 'Title', video_id: 'abc', seconds: 915.5 },
+   ]);
+-  await request('/watch', [{ ...video, seconds: -100, videoId: 'clamped-to-zero' }]);
+-  assert.equal(db.prepare('SELECT seconds FROM watch_log WHERE video_id = ?').get('clamped-to-zero').seconds, 0);
++  await request('/watch', [
++    { ...video, seconds: -100, videoId: 'clamped-to-zero', id: 'ignored-negative' },
++    { ...video, seconds: 0, videoId: 'already-zero', id: 'ignored-zero' },
++  ]);
++  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM watch_log WHERE video_id != 'abc'").get().n, 0);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
+   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM practice').get().n, 0);
+ });
+ 
++test('posting the same batch twice adds each client item once', async () => {
++  const batch = [{ ...video, id: 'chunk-a' }, { ...video, id: 'chunk-b', seconds: 7.5 }];
++  await request('/watch', batch);
++  await request('/watch', batch);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log').get().seconds, 20);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 2);
++});
++
++test('legacy batches without client IDs still add seconds on each request', async () => {
++  await request('/watch', [video]);
++  await request('/watch', [video]);
++  assert.equal(db.prepare('SELECT seconds FROM watch_log').get().seconds, 25);
++  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watch_items_seen').get().n, 0);
++});
++
++test('watch writes prune item IDs older than 30 days', async () => {
++  const now = Date.now();
++  const dateAgo = (days) => new Date(now - days * 86_400_000).toISOString();
++  const seed = db.prepare('INSERT INTO watch_items_seen (id, at) VALUES (?, ?)');
++  seed.run('stale', dateAgo(31));
++  seed.run('recent', dateAgo(29));
++  await request('/watch', [{ ...video, id: 'fresh' }]);
++  assert.deepEqual(db.prepare('SELECT id FROM watch_items_seen ORDER BY id').all().map(({ id }) => id), ['fresh', 'recent']);
++});
++
+ test('excludes channel names and IDs case-insensitively and strips non-English video metadata', async (t) => {
+   const config = settings.get();
+   t.mock.method(settings, 'get', () => ({ ...config, journal: { excludeChannels: ['skip NAME', 'uCskip'] } }));
+diff --git a/subtitle-tutor/server/test/watch-lib.test.js b/subtitle-tutor/server/test/watch-lib.test.js
+index b35757bb39de52552e6b725401dc48e1e3c210a9..dcef72e89559f881c5bdaa40ddb145aa3e6d0a09
+--- a/subtitle-tutor/server/test/watch-lib.test.js
++++ b/subtitle-tutor/server/test/watch-lib.test.js
+@@ -2,7 +2,7 @@
+ 
+ const assert = require('node:assert/strict');
+ const { test } = require('node:test');
+-const { createWatchAccumulator, classifyLang } = require('../../extension/lib/watch');
++const { createWatchAccumulator, classifyLang, prorateWatchSeconds } = require('../../extension/lib/watch');
+ 
+ for (const [label, inactive] of Object.entries({
+   pause: { playing: false },
+@@ -46,3 +46,24 @@
+   assert.equal(classifyLang({ audioLang: null }), 'unknown');
+   assert.equal(classifyLang({ audioLang: 'English' }), 'unknown');
+ });
++
++test('drops a chunk when the tab is currently muted', () => {
++  assert.equal(prorateWatchSeconds({ seconds: 8, startedAt: 1000, endedAt: 11000 }, {
++    muted: true, lastMuteChangeAt: 0,
++  }), 0);
++});
++
++test('prorates the seconds after the last tab transition in the chunk when unmuted', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 3500 }), 6);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 1000 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11000 }), 0);
++});
++
++test('keeps unmuted chunks when timestamps are unavailable or the transition is outside the window', () => {
++  const item = { seconds: 8, startedAt: 1000, endedAt: 11000 };
++  assert.equal(prorateWatchSeconds(item), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 999 }), 8);
++  assert.equal(prorateWatchSeconds(item, { muted: false, lastMuteChangeAt: 11001 }), 8);
++  assert.equal(prorateWatchSeconds({ seconds: 8 }, { muted: false, lastMuteChangeAt: 3500 }), 8);
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n '"'^## Fix round 1$|43 tests|eight project files'"' .superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 29ms:
+62:## Fix round 1
+76:| `npm test` from `subtitle-tutor/server` (`node --test "test/*.test.js"`) | 43 tests, 43 passed, 0 failed, 0 skipped |
+82:This round changed eight project files plus this report. Browser acceptance is still pending. Pending chunks stay in the page until the first worker acknowledgement, so closing the page during a delivery outage can lose chunks the worker has yet to store. The server's deduplication window is 30 days.
+
+codex
+**Статус — DONE_WITH_CONCERNS.** Все пять замечаний исправлены. Изменено 8 файлов проекта и дополнен [отчёт, раздел Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md:62).
+
+**Проверки.** `npm test` — 43 прошли, 0 ошибок, 0 пропусков. Проверки синтаксиса и три проверки с имитацией Chrome прошли.
+
+**Осталось проверить в Chrome.** Переходы между видео и смену звука вкладки. Если закрыть страницу до сохранения пакета в очереди расширения, этот пакет может потеряться. Сервер хранит идентификаторы для защиты от повторной записи 30 дней.
+tokens used
+127 335
+**Статус — DONE_WITH_CONCERNS.** Все пять замечаний исправлены. Изменено 8 файлов проекта и дополнен [отчёт, раздел Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-5-report.md:62).
+
+**Проверки.** `npm test` — 43 прошли, 0 ошибок, 0 пропусков. Проверки синтаксиса и три проверки с имитацией Chrome прошли.
+
+**Осталось проверить в Chrome.** Переходы между видео и смену звука вкладки. Если закрыть страницу до сохранения пакета в очереди расширения, этот пакет может потеряться. Сервер хранит идентификаторы для защиты от повторной записи 30 дней.

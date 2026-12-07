@@ -1,0 +1,1757 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24db3-0a2d-7961-b7d0-6e254cceb46e
+--------
+user
+Task review of your Task 7 changes: spec ✅, no Critical; controller ran e2e 8/8 incl. marks.spec. Controller ruling: the top-frame selection "page" mark is accepted as is (belongs to a later task, harmless).
+
+Fix these (working tree only, no git), re-run covering tests (npm test; e2e specs may be updated but the controller runs them), APPEND "Fix round 1" to the report, short status contract at the end.
+
+1. [Important] sidepanel.js ~1110 `onAsrResult` now returns early when `videoId !== ts.videoId`. If the capture config videoId is empty or formatted differently (local file / player / fileurl paths), every ASR line is silently dropped. Only drop when BOTH ids are non-empty and refer to different logical videos (normalize with lib/video-id.js where applicable). Same check for the tabasr.js change. Add a unit test for the comparison if it is a pure function.
+2. [Important] content.js ~718: the in-page Alt+Right / Alt+M handler calls preventDefault on every page even when this frame has no main video, is not the subtitle owner and there is no non-empty selection → Chrome's history-forward is blocked on ordinary pages and nothing is saved. Intercept (preventDefault/stopPropagation + mark) ONLY when this frame owns the main video (subtitle owner / has `main`) or there is a non-empty selection in this frame; otherwise let the key through untouched. Add an e2e case: on a page without video and without selection, Alt+Right is NOT prevented (e.g. a listener after the extension sees defaultPrevented === false) and no /marks request is made.
+3. [Minor] server.js /dictionary: wrap `marks.saveMark` in try/catch (log.warn) so a DB error never turns a successful lookup into a 500.
+4. [Minor] Check whether `subVideo.capture` lines (tab-capture fallback) are already timed on the VIDEO clock. If yes, the `t - captureLag` correction double-corrects: then set the mark's t from the video clock without lag and use the lag only to pick the neighbouring lines if needed; explain in the report what you found. Also cap `subVideo.capture` (e.g. keep the last 400 lines).
+
+codex
+Проверю, как tab capture сопоставляет видео и рассчитывает время субтитров, затем исправлю обработку горячих клавиш и повторно запущу юнит-тесты.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'onAsrResult|videoIdFromUrl|webVideoId|captureLag|mark:capture|mark:make|acceptMarkKey|saveMark|function send\\(chunk' subtitle-tutor/extension subtitle-tutor/server/server.js -g '*.js'
+Get-Content subtitle-tutor/extension/lib/video-id.js,subtitle-tutor/server/test/video-id.test.js
+Get-Content subtitle-tutor/e2e/tests/marks.spec.js
+Get-Content .superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md -Tail 16" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 284ms:
+subtitle-tutor/server/server.js:337:    marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
+subtitle-tutor/extension\content.js:22:  const { isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
+subtitle-tutor/extension\content.js:421:    if (msg.type === 'mark:make') {
+subtitle-tutor/extension\content.js:428:    if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+subtitle-tutor/extension\content.js:429:      if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+subtitle-tutor/extension\content.js:432:      subVideo.captureLag = msg.lag;
+subtitle-tutor/extension\content.js:530:  const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
+subtitle-tutor/extension\content.js:651:    const key = webVideoId(url.href);
+subtitle-tutor/extension\content.js:717:            subVideo.key === webVideoId(location.href)) syncSubtitles();
+subtitle-tutor/extension\content.js:933:    const videoId = webVideoId(url);
+subtitle-tutor/extension\content.js:964:        t = Math.max(0, t - subVideo.captureLag);
+subtitle-tutor/extension\content.js:990:    if (!acceptMarkKey(key, performance.now())) return;
+subtitle-tutor/extension\content.js:1071:        ytMetaPage = webVideoId(location.href);
+subtitle-tutor/extension\tabasr.js:88:  async function send(chunk, startWall, endWall) {
+subtitle-tutor/extension\background.js:130:  const message = key ? { type: 'mark:make', key } : { type: 'mark:make' };
+subtitle-tutor/extension\sidepanel.js:11:const { hashStr, webVideoId } = globalThis.ST_VideoId;
+subtitle-tutor/extension\sidepanel.js:112:function videoIdFromUrl(url) {
+subtitle-tutor/extension\sidepanel.js:119:    return webVideoId(url);
+subtitle-tutor/extension\sidepanel.js:285:  if (msg.type === 'off:result') return onAsrResult(msg);
+subtitle-tutor/extension\sidepanel.js:302:  const vid = videoIdFromUrl(ts.url);
+subtitle-tutor/extension\sidepanel.js:461:const pickedAsr = createTabAsr({ onResult: (r) => onAsrResult(r), onError: (e) => onAsrError(e), onChunk: (c) => onAsrChunk(c) });
+subtitle-tutor/extension\sidepanel.js:655:function onAsrResult({ tabId: tid, videoId, startWall, endWall, result }) {
+subtitle-tutor/extension\sidepanel.js:681:    chrome.tabs.sendMessage(tid, { type: 'mark:capture-lines', url: frame.url, lines, lag: tabCaptureLagSec },
+subtitle-tutor/extension\sidepanel.js:1999:  const vid = videoIdFromUrl(ts.url);
+subtitle-tutor/extension\sidepanel.js:2110:      const vid = videoIdFromUrl(change.url);
+subtitle-tutor/extension\bg-asr.js:5:  const { webVideoId } = globalThis.ST_VideoId;
+subtitle-tutor/extension\bg-asr.js:125:      await start(tabId, frameId, webVideoId(tab.url), source, 'overlay', connection);
+subtitle-tutor/extension\bg-asr.js:218:      if (videoId !== webVideoId(tab.url)) return { ok: false };
+subtitle-tutor/extension\bg-asr.js:277:      if (s && s.data.videoId !== webVideoId(url)) await stop(tabId, 'tab-navigation');
+subtitle-tutor/extension\player.js:14:const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
+subtitle-tutor/extension\player.js:716:  if (!F || editable(document.activeElement) || !acceptMarkKey(key, performance.now())) return;
+subtitle-tutor/extension\lib\video-id.js:26:  function webVideoId(url) {
+subtitle-tutor/extension\lib\video-id.js:40:  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
+Get-Content : Не удается найти путь "C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\video-id.test.js", так 
+как он не существует.
+строка:3 знак:1
++ Get-Content subtitle-tutor/extension/lib/video-id.js,subtitle-tutor/s ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\adm\De...ideo-id.test.js:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+// Shared transcript identity and channel preferences for web videos.
+(() => {
+  function hashStr(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  const isYouTubeHost = (hostname) => /(^|\.)(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(hostname);
+
+  function youtubeId(url) {
+    if (/(^|\.)youtu\.be$/i.test(url.hostname)) return url.pathname.slice(1, 12);
+    if (isYouTubeHost(url.hostname)) {
+      return url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/)?.[1];
+    }
+  }
+
+  function subtitleChannelKey(url, meta) {
+    if (!isYouTubeHost(url.hostname)) return url.hostname;
+    const id = youtubeId(url);
+    const channel = meta?.channelId;
+    if (typeof channel !== 'string' || !channel || isYouTubeHost(channel)) return '';
+    return !id || meta.videoId === id ? channel : '';
+  }
+
+  function webVideoId(url) {
+    try {
+      const u = new URL(url);
+      const id = youtubeId(u);
+      if (id) return 'yt:' + id;
+      for (const key of [...u.searchParams.keys()]) {
+        if (/^utm_|^fbclid$|^gclid$/.test(key)) u.searchParams.delete(key);
+      }
+      return u.hostname + ':' + hashStr(u.pathname + u.search + u.hash);
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
+  globalThis.ST_VideoId = videoIds;
+  if (typeof module !== 'undefined') module.exports = videoIds;
+})();
+const { expect } = require('@playwright/test');
+const { streamLines } = require('./fake-server');
+const { openVideo, readOverlay, seek, test } = require('./helpers');
+
+test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+  const url = staticServer.url + '/video.html';
+  const { page, video } = await openVideo(extension, url);
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  const marks = () => fakeServer.requests.filter((r) => r.path === '/marks' && r.method === 'POST' && r.body);
+
+  // Give Alt+Right an actual forward history entry to navigate to.
+  await page.evaluate(() => new Promise((resolve) => {
+    history.pushState({}, '', '?forward=1');
+    window.addEventListener('popstate', resolve, { once: true });
+    history.back();
+  }));
+  await page.keyboard.press('Alt+c');
+  await seek(video, 2);
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, markDot: false });
+
+  await page.evaluate(() => document.body.append(document.createElement('input')));
+  const input = page.locator('input');
+  await input.focus();
+  await page.keyboard.press('Alt+m');
+  await input.evaluate((el) => el.remove());
+  expect(marks()).toHaveLength(0);
+
+  await video.evaluate((v) => {
+    v.playbackRate = 0.25;
+    window.pauseCount = 0;
+    v.addEventListener('pause', () => window.pauseCount++);
+    return v.play();
+  });
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
+  await expect.poll(() => marks()[0]?.body).toMatchObject({
+    kind: 'video', text: streamLines[0].text, prev: '', next: streamLines[1].text, source: 'asr', lang: 'en', url,
+  });
+  expect(marks()[0].body.t).toBeGreaterThanOrEqual(2);
+  expect(marks()[0].body.t).toBeLessThan(3.5);
+  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
+  await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeGreaterThan(marks()[0].body.t);
+  expect(await page.evaluate(() => window.pauseCount)).toBe(0);
+  await expect(page).toHaveURL(url);
+
+  await seek(video, 4.5);
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[1].text });
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect.poll(() => readOverlay(cdp), { intervals: [25, 50, 100] }).toMatchObject({ markDot: true });
+  await expect.poll(() => marks()[1]?.body).toMatchObject({
+    kind: 'video', text: streamLines[1].text, prev: streamLines[0].text, next: '', source: 'asr', url,
+  });
+  expect(marks()[1].body.t).toBeGreaterThanOrEqual(4.5);
+  expect(marks()[1].body.t).toBeLessThan(6);
+  await expect.poll(() => readOverlay(cdp), { timeout: 2000 }).toMatchObject({ markDot: false });
+  await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeGreaterThan(marks()[1].body.t);
+  expect(await video.evaluate((v) => v.paused)).toBe(false);
+  expect(await page.evaluate(() => window.pauseCount)).toBe(0);
+  expect(marks()).toHaveLength(2);
+  await expect(page).toHaveURL(url);
+});
+
+## Files changed
+
+- Extension (10) вЂ” `manifest.json`, `background.js`, `content.js`, `sidepanel.js`, `tabasr.js`, `lib/cues.js`, `lib/mark-key.js`, `player.js`, `player.html`, `player.css`
+- Server (6) вЂ” `config.json`, `server.js`, `learning/db.js`, `learning/marks.js`, `test/marks.test.js`, `test/cues-lib.test.js`
+- Playwright (4) вЂ” `tests/fake-server.js`, `tests/helpers.js`, `tests/overlay.spec.js`, `tests/marks.spec.js`
+- Controller report (1) вЂ” `.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md`
+
+Proposed commit message вЂ” `feat: save video and dictionary marks for review`
+
+## Controller checks and implementation decisions
+
+- In real Windows Chrome, verify Alt+Right with a forward-history entry, with the panel closed, open, and focused. Check that the command or in-page fallback saves exactly one mark without navigation. Verify Alt+M and Alt+Left separately.
+- Run the marks and overlay specs in Playwright. Check iframe ownership, fullscreen dot positioning, the bundled local player shortcut, and both word-click entry points in Chrome.
+- The default `marks.tabCaptureLagSec` is 3 seconds. Verify the estimate with actual tab capture. The selected text in a top-level page without a video is stored as a `page` mark with no playback time.
+- The bundled local player uses the existing runtime-message pattern for extension pages and saves the fileвЂ™s logical timestamp. `subtitle-tutor/extension/background.js:126`, `subtitle-tutor/extension/player.js:715`
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$p=Get-Content subtitle-tutor/extension/sidepanel.js -Encoding UTF8; $p[95..125];$p[390..446];$p[451..469];$p[648..689]
+$p=Get-Content subtitle-tutor/extension/tabasr.js -Encoding UTF8; $p[0..55];$p[87..106]
+$p=Get-Content subtitle-tutor/extension/content.js -Encoding UTF8; $p[413..441];$p[940..970];$p[987..1027]
+rg -n '"'fingerprint|fileurl:|player:none|fileUrlIds|off:config|bg:capture-start|warn' subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/fingerprint.js subtitle-tutor/server/server.js
+rg -l 'ST_VideoId|subtitleChannelKey' subtitle-tutor/server/test" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 269ms:
+let windowId = null;
+let tabId = null;
+const tabs = new Map();
+
+function tabState(id) {
+  if (!tabs.has(id)) {
+    tabs.set(id, { frames: new Map(), mainFrame: null, url: '', title: '', videoId: null, history: [], seeks: [], lastSeek: null, ytError: null, ytVideo: null, pausedAt: 0, pausedByUser: false, askedThisPause: false });
+  }
+  return tabs.get(id);
+}
+const cur = () => (tabId != null ? tabState(tabId) : null);
+
+// Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
+const PLAYER_URL = chrome.runtime.getURL('player.html');
+const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
+const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
+function videoIdFromUrl(url) {
+  try {
+    if (isPlayerUrl(url)) {
+      const h = new URL(url).searchParams.get('h');
+      return h ? 'file:' + h : 'player:none';
+    }
+    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
+    return webVideoId(url);
+  } catch {
+    return 'unknown';
+  }
+}
+
+function mainState(ts = cur()) {
+  if (!ts || ts.mainFrame == null) return null;
+  ts.history.push(s);
+  if (ts.history.length > 200) ts.history.splice(0, ts.history.length - 200);
+}
+
+async function onVideoChanged(id, vid) {
+  const ts = tabState(id);
+  ts.videoId = vid;
+  ts.fileJob = null;
+  if (vid.startsWith('fileurl:')) resolveFileUrl(id, ts.url);
+  ts.ytError = null;
+  ts.ytAsks = null;
+  ts.lastSeek = null;
+  await restoreTranscript(vid);
+  if (id === tabId) {
+    await loadChat(vid);
+    updateSourceUi();
+  }
+  requestYoutube(id);
+}
+
+// file:///D:/movies/x.mkv opened directly in Chrome: ask the server for the file fingerprint so the
+// conversation, vocabulary and background transcript are shared with the player.
+async function resolveFileUrl(id, url) {
+  const ts = tabState(id);
+  if (id === tabId && !(await chrome.extension.isAllowedFileSchemeAccess())) banner('fileaccess', t('file_access'), 'warn');
+  try {
+    const p = decodeURIComponent(new URL(url).pathname).replace(/^\/([a-zA-Z]:)/, '$1');
+    const info = await api('/local/open', { path: p }, { timeoutMs: 60000 });
+    fileUrlIds.set(url, 'file:' + info.hash);
+    if (ts.url === url) await onVideoChanged(id, 'file:' + info.hash);
+    if (id === tabId) banner('fileurl', t('file_url_hint'), 'info', [{ label: t('open_in_player'), fn: () => openPlayer(info.hash) }]);
+  } catch (e) {
+    console.warn('file url resolve', e.message);
+  }
+}
+
+function openPlayer(hash) {
+  chrome.tabs.create({ url: PLAYER_URL + (hash ? '?h=' + hash : ''), windowId });
+}
+
+// Background Whisper transcript for local files viewed in a file:// tab (the player does this itself).
+async function fileTranscriptTick() {
+  const ts = cur();
+  if (!ts || !ts.videoId || !ts.videoId.startsWith('file:') || isPlayerUrl(ts.url)) return;
+  const st = trStore(ts.videoId);
+  if (st.track && st.track.lines.length) return;
+  const hash = ts.videoId.slice(5);
+  try {
+    if (!ts.fileJob) {
+      const n = now();
+      ts.fileJob = await api(`/local/transcribe/${hash}`, { audio: 0, from: n ? n.t : 0 });
+    }
+    if (ts.fileJob.status === 'complete' && st.file && st.file.lines.length) return;
+    const r = await api(`/local/transcript/${hash}?audio=0`, undefined, { timeoutMs: 15000 });
+    ts.fileJob.status = r.status;
+    if (r.segments.length && (!st.file || st.file.lines.length !== r.segments.length)) setLines(ts.videoId, 'file', r.language, r.segments);
+  } catch {}
+  if (ts.videoId && ts.videoId.startsWith('yt:')) chrome.tabs.sendMessage(id, { type: 'yt:refetch' }, { frameId: 0 }).catch(() => {});
+}
+
+// ============================================================ tab-audio speech recognition
+let asrRunning = false;
+let asrTabId = null;
+let asrVideoId = null;
+let asrAutoTried = new Set();
+// Capture through the "share a tab" picker, running right here in the panel (see startAsr).
+const pickedAsr = createTabAsr({ onResult: (r) => onAsrResult(r), onError: (e) => onAsrError(e), onChunk: (c) => onAsrChunk(c) });
+// What the recognizer has been doing, for the status line under the source chip.
+let asrStat = null;
+
+function asrConfig(msg) {
+  if (pickedAsr.running()) pickedAsr.config(msg);
+  else chrome.runtime.sendMessage({ type: 'off:config', target: 'offscreen', ...msg }).catch(() => {});
+}
+
+// The worker owns MSE recognition. The panel can fall back to tab capture when no audio arrives.
+function onAsrChunk({ silent }) {
+  if (!asrStat) return;
+  asrStat.chunkAt = Date.now();
+  if (!silent) asrStat.soundAt = Date.now();
+}
+
+function onAsrResult({ tabId: tid, videoId, startWall, endWall, result }) {
+  const ts = tabState(tid);
+  if (asrStat && result) {
+    asrStat.replyAt = Date.now();
+    asrStat.error = '';
+    const text = (result.text || '').trim();
+    if (text) {
+      asrStat.phrases++;
+      asrStat.lastText = text;
+      asrStat.phraseAt = Date.now();
+    }
+  }
+  if (!result || !result.segments || !result.segments.length || !ts.videoId || videoId !== ts.videoId) return;
+  // Drop chunks that span a seek: their audio belongs to two different places.
+  if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
+  // ...and chunks during which the video stood still waiting for data: wall time and video time
+  // drift apart there, so the text would land at the wrong moment.
+  if (ts.history.some((h) => h.stalled && h.wall >= startWall - 300 && h.wall <= endWall + 300)) return;
+  const snap = [...ts.history].reverse().find((h) => h.wall <= startWall) || ts.history[0];
+  if (!snap) return;
+  const rate = snap.rate || 1;
+  const t0 = snap.paused || snap.stalled ? snap.t : snap.t + ((startWall - snap.wall) / 1000) * rate;
+  const lines = result.segments.map((s) => ({ start: t0 + s.start * rate, end: t0 + s.end * rate, text: s.text, lang: result.language }));
+  mergeAsrLines(ts.videoId, lines, result.language);
+  const frame = ts.frames.get(ts.mainFrame);
+  if (frame?.url) {
+    chrome.tabs.sendMessage(tid, { type: 'mark:capture-lines', url: frame.url, lines, lag: tabCaptureLagSec },
+      { frameId: ts.mainFrame }).catch(() => {});
+  }
+  const votes = asrLangVotes.get(ts.videoId) || {};
+  votes[result.language] = (votes[result.language] || 0) + result.text.length;
+  asrLangVotes.set(ts.videoId, votes);
+  updateSourceUi();
+}
+
+function onAsrError({ error }) {
+// Speech recognition of captured tab audio: cuts ~5 s chunks (at quiet points) of 16 kHz mono WAV
+// and sends them to the server's /transcribe. Results carry the wall-clock span of the chunk, so the
+// panel can map them to video time. Used by the offscreen document (chrome.tabCapture stream) and by
+// the side panel itself (stream from the "share a tab" picker).
+import { PcmCapture, encodeWav, rms } from './audio.js';
+
+const FRAME_MS = 20;
+const MIN_MS = 4500;
+const MAX_MS = 7000;
+
+// onChunk({silent}) fires for every cut chunk, so the panel can tell "no sound" from "no speech".
+export function createTabAsr({ onResult, onError, onChunk }) {
+  let stream = null;
+  let playCtx = null;
+  let capture = null;
+  let cfg = { server: 'http://127.0.0.1:8765', videoId: '', tabId: null };
+  let frames = [];
+  let levels = [];
+  let chunkStartWall = 0;
+  let prompt = '';
+
+  // playback: tabCapture mutes the tab, so its audio has to be routed back to the speakers.
+  async function start(s, { server, videoId, tabId, playback, onEnded }) {
+    await stop();
+    cfg = { server: server || cfg.server, videoId: videoId || '', tabId };
+    stream = s;
+    if (playback) {
+      playCtx = new AudioContext();
+      playCtx.createMediaStreamSource(stream).connect(playCtx.destination);
+    }
+    capture = new PcmCapture(stream, onFrame);
+    await capture.start();
+    stream.getAudioTracks()[0].addEventListener('ended', () => {
+      stop();
+      onEnded && onEnded();
+    });
+  }
+
+  async function stop() {
+    frames = [];
+    levels = [];
+    chunkStartWall = 0;
+    if (capture) await capture.stop();
+    capture = null;
+    if (playCtx) await playCtx.close().catch(() => {});
+    playCtx = null;
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+  }
+
+  function config(msg) {
+    if (msg.videoId != null) cfg.videoId = msg.videoId;
+    if (msg.resetPrompt) prompt = '';
+    if (msg.flush) {
+      // After a seek the buffered audio belongs to the old position: drop it.
+      frames = [];
+  async function send(chunk, startWall, endWall) {
+    const { server, tabId, videoId } = cfg;
+    const wav = encodeWav(chunk);
+    const q = new URLSearchParams({ source: 'tab', videoId: videoId || '' });
+    if (prompt) q.set('prompt', prompt.slice(-200));
+    try {
+      const r = await fetch(`${server}/transcribe?${q}`, { method: 'POST', body: wav, headers: { 'content-type': 'audio/wav' } });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 429) return;
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (tabId !== cfg.tabId || videoId !== cfg.videoId) return;
+      if (j.text) prompt = j.text;
+      onResult({ tabId, videoId, startWall, endWall, result: j });
+    } catch (e) {
+      onError({ tabId: cfg.tabId, error: e.message });
+    }
+  }
+
+  return { start, stop, config, running: () => !!stream };
+}
+      }, 150);
+    });
+    domObserver.observe(root, { childList: true, subtree: true, characterData: true });
+  }
+
+  // ---------------- commands from the side panel ----------------
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'mark:make') {
+      if (!ownsSubtitleVideo() || editableFocus()) return;
+      if (!main) pickMain();
+      if (!main && (!isTop || !window.getSelection()?.toString().trim())) return;
+      makeMark(msg.key).then(sendResponse, () => sendResponse(null));
+      return true;
+    }
+    if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+      if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+      if (!subVideo) return;
+      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines));
+      subVideo.captureLag = msg.lag;
+      return;
+    }
+    if (msg.type === 'panel:hello') {
+      const wasActive = panelActive();
+      panelSeenAt = Date.now();
+      if (!wasActive) report();
+      return;
+    }
+    if (msg.type === 'panel:bye') {
+      panelSeenAt = 0;
+    const metadata = markMetadata();
+    let t = main.currentTime;
+    let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
+    let source = track === subVideo?.author ? 'youtube' : 'asr';
+    let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
+    if (!track.lines.length && !isYouTubeAd()) {
+      const nativeTracks = [...main.textTracks].filter((item) => item.mode !== 'disabled' && item.cues?.length &&
+        (item.kind === 'captions' || item.kind === 'subtitles'));
+      const nativeTrack = nativeTracks.find((item) => item.mode === 'showing') || nativeTracks[0];
+      if (nativeTrack) {
+        track = makeTrack([...nativeTrack.cues].map((cue) => ({
+          start: cue.startTime, end: cue.endTime, text: cleanCue(cue.text || ''),
+        })));
+        source = 'track';
+        lang = nativeTrack.language;
+      }
+    }
+    if (!track.lines.length && !isYouTubeAd()) {
+      const text = domSubtitleText();
+      if (text) return { ...metadata, kind: 'video', t, text, prev: '', next: '', source: 'dom' };
+      if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
+        track = subVideo.capture;
+        source = 'asr';
+        t = Math.max(0, t - subVideo.captureLag);
+      }
+    }
+    const { cue, prev, next } = markNeighbours(track, t);
+    return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+      source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
+  }
+
+
+  async function makeMark(key) {
+    if (!acceptMarkKey(key, performance.now())) return;
+    const video = main;
+    const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
+      title: document.title, lang: document.documentElement.lang, text: window.getSelection().toString() };
+    const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+    if (response?.ok) showMarkDot(video, mark.url);
+    return response;
+  }
+
+  async function lookupOverlayWord(word) {
+    if (!main || !overlay?.text) return;
+    const video = main;
+    const { text, ...mark } = videoMark();
+    const targetLang = /^ru(?:-|$)/i.test(mark.lang) ? 'ru' : 'en';
+    const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
+      ...mark, word, context: overlay.text, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en',
+    } }).catch(() => null);
+    if (result?.word || result?.meaning) showMarkDot(video, mark.url);
+  }
+
+  // ---------------- hotkeys ----------------
+  let pttDown = false;
+  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', KeyR: 'replay-line' };
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
+        return;
+      }
+      if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (!panelActive()) return;
+subtitle-tutor/extension/fingerprint.js:1:// File fingerprint (same algorithm as server/local/fingerprint.js):
+subtitle-tutor/extension/fingerprint.js:5:export async function fingerprint(file) {
+subtitle-tutor/server/server.js:36:    log.warn(`blocked request from origin ${origin} ${req.method} ${req.path}`);
+subtitle-tutor/server/server.js:152:    lm.load().catch((e) => log.warn('Gemma load: ' + e.message));
+subtitle-tutor/server/server.js:154:    log.warn(`Gemma loaded with other params: ${JSON.stringify(lm.state.mismatch)} — asking in the panel`);
+subtitle-tutor/server/server.js:192:      tuned: t && { profile: t.profile, tunedAt: t.tunedAt, whisper: t.whisper, gemma: t.gemma, after: t.after, reserve: t.reserve, warnings: t.warnings || [] },
+subtitle-tutor/server/server.js:211:        if (lm.state.mismatch || !lm.state.loaded) lm.load({ force: !!lm.state.mismatch }).catch((e) => log.warn(e.message));
+subtitle-tutor/server/server.js:247:    .catch((e) => log.warn('summarize: ' + e.message));
+subtitle-tutor/server/server.js:296:      log.warn('passive translate: ' + e.message);
+subtitle-tutor/server/server.js:344:      log.warn('passive lookup: ' + e.message);
+subtitle-tutor/extension/sidepanel.js:108:// Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
+subtitle-tutor/extension/sidepanel.js:111:const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
+subtitle-tutor/extension/sidepanel.js:116:      return h ? 'file:' + h : 'player:none';
+subtitle-tutor/extension/sidepanel.js:118:    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
+subtitle-tutor/extension/sidepanel.js:399:  if (vid.startsWith('fileurl:')) resolveFileUrl(id, ts.url);
+subtitle-tutor/extension/sidepanel.js:411:// file:///D:/movies/x.mkv opened directly in Chrome: ask the server for the file fingerprint so the
+subtitle-tutor/extension/sidepanel.js:415:  if (id === tabId && !(await chrome.extension.isAllowedFileSchemeAccess())) banner('fileaccess', t('file_access'), 'warn');
+subtitle-tutor/extension/sidepanel.js:419:    fileUrlIds.set(url, 'file:' + info.hash);
+subtitle-tutor/extension/sidepanel.js:423:    console.warn('file url resolve', e.message);
+subtitle-tutor/extension/sidepanel.js:467:  else chrome.runtime.sendMessage({ type: 'off:config', target: 'offscreen', ...msg }).catch(() => {});
+subtitle-tutor/extension/sidepanel.js:590:    const r = await chrome.runtime.sendMessage({ type: 'bg:capture-start', tabId, streamId, server: S.server, videoId: ts.videoId });
+subtitle-tutor/extension/sidepanel.js:603:    else banner('asr', t('asr_failed') + why, 'warn', [{ label: t('asr_start'), fn: () => startAsr(true) }]);
+subtitle-tutor/extension/sidepanel.js:696:  console.warn('ASR chunk error', error);
+subtitle-tutor/extension/sidepanel.js:1070:  if (r.fallback === 'claude_unavailable') banner('fallback', t('claude_unavailable'), 'warn');
+subtitle-tutor/extension/sidepanel.js:1244:function banner(id, text, kind = 'warn', buttons = []) {
+subtitle-tutor/extension/sidepanel.js:1654:  gemmaChip.className = 'chip mini ' + (st.profile === 'economy' ? 'off' : lm.blocked ? 'warn' : lm.loaded ? 'on' : lm.reachable ? '' : 'off');
+subtitle-tutor/extension/sidepanel.js:1660:  if (r.degraded) banner('degraded', t('degraded') + (r.reason ? ` (${r.reason})` : ''), 'warn');
+subtitle-tutor/extension/sidepanel.js:1667:  if (claudeEnabled && !cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
+subtitle-tutor/extension/sidepanel.js:1677:    banner('mismatch', t('mismatch', { cur: fmt(mm.current), want: fmt(mm.wanted) }), 'warn', [
+subtitle-tutor/extension/sidepanel.js:1684:  const warns = (st.autotune && st.autotune.tuned && st.autotune.tuned.warnings) || [];
+subtitle-tutor/extension/sidepanel.js:1685:  if (warns.length && !dismissedTuneWarn) banner('tunewarn', warns.join(' '), 'warn', [{ label: '✕', fn: () => { dismissedTuneWarn = true; clearBanner('tunewarn'); } }]);
+subtitle-tutor/extension/sidepanel.js:1686:  else clearBanner('tunewarn');
+subtitle-tutor/server/test\bg-asr.test.js
+subtitle-tutor/server/test\video-id-lib.test.js
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\content.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\lib\video-id.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\sidepanel.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\tabasr.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\server.js
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index 5cad0391fe353e37308621bbca69f3beb44adcbf..07a54343e07be496f164d61ac7b473e19168ce78
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -421,14 +421,15 @@
+     if (msg.type === 'mark:make') {
+       if (!ownsSubtitleVideo() || editableFocus()) return;
+       if (!main) pickMain();
+-      if (!main && (!isTop || !window.getSelection()?.toString().trim())) return;
+-      makeMark(msg.key).then(sendResponse, () => sendResponse(null));
++      const selection = !main && isTop ? markSelection() : '';
++      if (!main && !selection) return;
++      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+       return true;
+     }
+     if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+       if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+       if (!subVideo) return;
+-      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines));
++      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines).slice(-400));
+       subVideo.captureLag = msg.lag;
+       return;
+     }
+@@ -939,7 +940,7 @@
+ 
+   function videoMark() {
+     const metadata = markMetadata();
+-    let t = main.currentTime;
++    const t = main.currentTime;
+     let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
+     let source = track === subVideo?.author ? 'youtube' : 'asr';
+     let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
+@@ -961,10 +962,15 @@
+       if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
+         track = subVideo.capture;
+         source = 'asr';
+-        t = Math.max(0, t - subVideo.captureLag);
+       }
+     }
+-    const { cue, prev, next } = markNeighbours(track, t);
++    let context = markNeighbours(track, t);
++    // Capture lines already use video time. Only look back if recognition has not reached it yet.
++    if (track === subVideo?.capture && !context.cue && !context.next && context.prev) {
++      const recent = markNeighbours(track, Math.max(0, t - subVideo.captureLag));
++      if (recent.cue) context = recent;
++    }
++    const { cue, prev, next } = context;
+     return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+       source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
+   }
+@@ -986,11 +992,14 @@
+     }, 1000);
+   }
+ 
+-  async function makeMark(key) {
++  function markSelection() {
++    return window.getSelection()?.toString().trim() || '';
++  }
++
++  async function makeMark(key, video, selection) {
+     if (!acceptMarkKey(key, performance.now())) return;
+-    const video = main;
+     const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
+-      title: document.title, lang: document.documentElement.lang, text: window.getSelection().toString() };
++      title: document.title, lang: document.documentElement.lang, text: selection };
+     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+     if (response?.ok) showMarkDot(video, mark.url);
+     return response;
+@@ -1015,9 +1024,14 @@
+     (e) => {
+       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
++        const owner = ownsSubtitleVideo();
++        if (owner && !main && !e.repeat) pickMain();
++        const video = owner ? main : null;
++        const selection = video ? '' : markSelection();
++        if (!video && !selection) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
++        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+         return;
+       }
+       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+diff --git a/subtitle-tutor/extension/lib/video-id.js b/subtitle-tutor/extension/lib/video-id.js
+index af3a612ea1c380650a12dfb4cc917bcd87addb2b..379f1265ba4bb804cef027f3a7482db2853bae59
+--- a/subtitle-tutor/extension/lib/video-id.js
++++ b/subtitle-tutor/extension/lib/video-id.js
+@@ -37,7 +37,40 @@
+     }
+   }
+ 
+-  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
++  const fileUrlVideoId = (url) => 'fileurl:' + hashStr(new URL(url).href);
++
++  function captureVideoId(value) {
++    const id = typeof value === 'string' ? value.trim() : '';
++    if (!id || id === 'unknown' || id === 'player:none') return '';
++    if (!id.includes('://')) return id;
++    try {
++      const url = new URL(id);
++      if (url.protocol === 'file:') return fileUrlVideoId(url);
++      if (url.protocol === 'chrome-extension:' && url.pathname === '/player.html') {
++        const hash = url.searchParams.get('h');
++        return hash ? 'file:' + hash : '';
++      }
++      return webVideoId(url.href);
++    } catch {
++      return '';
++    }
++  }
++
++  function differentVideoIds(first, second, fileAliases) {
++    const canonical = (value) => {
++      const id = captureVideoId(value);
++      return fileAliases?.get(id) || id;
++    };
++    const a = canonical(first);
++    const b = canonical(second);
++    if (!a || !b || a === b) return false;
++    // A provisional file URL ID and a fingerprint cannot be compared until the file resolves.
++    if ((a.startsWith('fileurl:') && b.startsWith('file:')) ||
++        (b.startsWith('fileurl:') && a.startsWith('file:'))) return false;
++    return true;
++  }
++
++  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
+   globalThis.ST_VideoId = videoIds;
+   if (typeof module !== 'undefined') module.exports = videoIds;
+ })();
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a147d51c134605a2103b3a9f17068f104bc183ac..7f25ae585f19741cb01702cfd6c447a8a7bc1d48
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -8,7 +8,7 @@
+ import './lib/video-id.js';
+ 
+ const $ = (id) => document.getElementById(id);
+-const { hashStr, webVideoId } = globalThis.ST_VideoId;
++const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
+ 
+ // ============================================================ settings
+ const DEFAULTS = {
+@@ -108,14 +108,17 @@
+ // Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
+ const PLAYER_URL = chrome.runtime.getURL('player.html');
+ const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
+-const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
++const fileUrlIds = new Map(); // "fileurl:<hash>" -> "file:<fingerprint>"
+ function videoIdFromUrl(url) {
+   try {
+     if (isPlayerUrl(url)) {
+       const h = new URL(url).searchParams.get('h');
+       return h ? 'file:' + h : 'player:none';
+     }
+-    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
++    if (url.startsWith('file://')) {
++      const id = fileUrlVideoId(url);
++      return fileUrlIds.get(id) || id;
++    }
+     return webVideoId(url);
+   } catch {
+     return 'unknown';
+@@ -416,7 +419,7 @@
+   try {
+     const p = decodeURIComponent(new URL(url).pathname).replace(/^\/([a-zA-Z]:)/, '$1');
+     const info = await api('/local/open', { path: p }, { timeoutMs: 60000 });
+-    fileUrlIds.set(url, 'file:' + info.hash);
++    fileUrlIds.set(fileUrlVideoId(url), 'file:' + info.hash);
+     if (ts.url === url) await onVideoChanged(id, 'file:' + info.hash);
+     if (id === tabId) banner('fileurl', t('file_url_hint'), 'info', [{ label: t('open_in_player'), fn: () => openPlayer(info.hash) }]);
+   } catch (e) {
+@@ -664,7 +667,7 @@
+       asrStat.phraseAt = Date.now();
+     }
+   }
+-  if (!result || !result.segments || !result.segments.length || !ts.videoId || videoId !== ts.videoId) return;
++  if (!result?.segments?.length || !ts.videoId || differentVideoIds(videoId, ts.videoId, fileUrlIds)) return;
+   // Drop chunks that span a seek: their audio belongs to two different places.
+   if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
+   // ...and chunks during which the video stood still waiting for data: wall time and video time
+diff --git a/subtitle-tutor/extension/tabasr.js b/subtitle-tutor/extension/tabasr.js
+index d5b86ddd13e045b4f14ade151909e1ee96190e87..eeb3d2b036435dcf1b5aad37499059260815dfd0
+--- a/subtitle-tutor/extension/tabasr.js
++++ b/subtitle-tutor/extension/tabasr.js
+@@ -3,6 +3,9 @@
+ // panel can map them to video time. Used by the offscreen document (chrome.tabCapture stream) and by
+ // the side panel itself (stream from the "share a tab" picker).
+ import { PcmCapture, encodeWav, rms } from './audio.js';
++import './lib/video-id.js';
++
++const { differentVideoIds } = globalThis.ST_VideoId;
+ 
+ const FRAME_MS = 20;
+ const MIN_MS = 4500;
+@@ -95,7 +98,7 @@
+       const j = await r.json().catch(() => ({}));
+       if (r.status === 429) return;
+       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+-      if (tabId !== cfg.tabId || videoId !== cfg.videoId) return;
++      if (tabId !== cfg.tabId || differentVideoIds(videoId, cfg.videoId)) return;
+       if (j.text) prompt = j.text;
+       onResult({ tabId, videoId, startWall, endWall, result: j });
+     } catch (e) {
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index eb477ec95a37c2b6b2313efaa16e64bdd5d3d7d4..f00288d01a734d814ebc0a104c2e85d1eba2e0fe
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -334,7 +334,11 @@
+   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+   if (b.save !== false && r.result) {
+     vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+-    marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    try {
++      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    } catch (e) {
++      log.warn('dictionary mark: ' + e.message);
++    }
+   }
+   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+   if (b.save !== false) {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'hashStr|makeMark\\(' subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/content.js
+Get-Content subtitle-tutor/server/test/video-id-lib.test.js
+Get-Content subtitle-tutor/e2e/tests/helpers.js -Tail 48
+Get-Content subtitle-tutor/server/test/marks.test.js -Tail 53" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 214ms:
+subtitle-tutor/extension/content.js:426:      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+subtitle-tutor/extension/content.js:999:  async function makeMark(key, video, selection) {
+subtitle-tutor/extension/content.js:1034:        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { subtitleChannelKey, webVideoId } = require('../../extension/lib/video-id.js');
+
+const videoId = 'a1b2c3d4e5f';
+const meta = { videoId, channelId: 'UC-example' };
+
+test('YouTube preferences wait for the channel ID of the current video', () => {
+  for (const href of [
+    'https://www.youtube.com/watch?v=' + videoId,
+    'https://m.youtube.com/shorts/' + videoId,
+    'https://music.youtube.com/watch?v=' + videoId,
+    'https://www.youtube-nocookie.com/embed/' + videoId,
+    'https://youtu.be/' + videoId,
+  ]) {
+    const url = new URL(href);
+    const prefs = { [url.hostname]: true, [meta.channelId]: false };
+    assert.equal(subtitleChannelKey(url), '');
+    assert.equal(prefs[subtitleChannelKey(url)], undefined);
+    assert.equal(subtitleChannelKey(url, { ...meta, videoId: 'different' }), '');
+    assert.equal(subtitleChannelKey(url, { ...meta, channelId: '' }), '');
+    assert.equal(subtitleChannelKey(url, { ...meta, channelId: url.hostname }), '');
+    assert.equal(subtitleChannelKey(url, meta), meta.channelId);
+    assert.equal(prefs[subtitleChannelKey(url, meta)], false);
+    assert.equal(webVideoId(url.href), 'yt:' + videoId);
+  }
+});
+
+test('ordinary web videos retain hostname preferences and page identity', () => {
+  const url = new URL('http://127.0.0.1:8765/video.html?episode=2');
+  assert.equal(subtitleChannelKey(url, meta), '127.0.0.1');
+  assert.equal(webVideoId(url.href), webVideoId(url.href + '&utm_source=test'));
+  assert.notEqual(webVideoId(url.href), webVideoId('http://127.0.0.1:8765/video.html?episode=3'));
+});
+  const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
+  if (!host) return { cue: '', translation: '', markDot: false };
+  const shadow = host.shadowRoots[0];
+  const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
+  const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
+  const cue = part('line') || part('line with-translation');
+  const translation = part('translation');
+  return {
+    cue: visible(cue) ? text(cue) : '',
+    translation: visible(translation) ? text(translation) : '',
+    markDot: visible(part('mark-dot')),
+    mode: shadow.shadowRootType,
+    hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
+  };
+}
+
+const test = base.extend({
+  staticServer: async ({}, use) => {
+    const server = await startStaticServer();
+    try {
+      await use(server);
+    } finally {
+      await server.close();
+    }
+  },
+  fakeServer: async ({}, use) => {
+    const server = await startFakeServer();
+    try {
+      await use(server);
+    } finally {
+      await server.close();
+    }
+  },
+  extension: async ({ fakeServer }, use) => {
+    const extension = await launchWithExtension();
+    try {
+      await extension.sw.evaluate(async (server) => {
+        const { settings } = await chrome.storage.local.get('settings');
+        await chrome.storage.local.set({ settings: { ...settings, server } });
+      }, fakeServer.url);
+      await use(extension);
+    } finally {
+      await extension.close();
+    }
+  },
+});
+
+module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test };
+  ]);
+});
+
+test('applies the newest-first limit after filtering out reviewed marks', async () => {
+  const { id: first } = await request('/marks', video);
+  const { id: second } = await request('/marks', video);
+  const { id: reviewed } = await request('/marks', video);
+  db.prepare('UPDATE marks SET reviewed_at = ?, review_id = ? WHERE id = ?').run(new Date().toISOString(), 1, reviewed);
+  assert.deepEqual((await request('/marks?limit=1')).marks.map((row) => row.id), [reviewed]);
+  assert.deepEqual((await request('/marks?unreviewed=1&limit=1')).marks.map((row) => row.id), [second]);
+  assert.deepEqual((await request('/marks?unreviewed=1')).marks.map((row) => row.id), [second, first]);
+});
+
+test('a successful dictionary lookup saves the word and its context in both places', async (t) => {
+  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"current","meaning":"present"}' }));
+  const body = { ...video, word: 'current', context: 'The current line' };
+  assert.equal((await request('/dictionary', body)).meaning, 'present');
+  const { marks: [row] } = await request('/marks');
+  assert.equal(row.kind, 'word');
+  assert.equal(row.term, body.word);
+  assert.equal(row.text, body.context);
+  assert.equal(row.video_id, body.videoId);
+  assert.equal(row.channel_id, body.channelId);
+  assert.equal(row.t, body.t);
+  assert.equal(row.prev, body.prev);
+  assert.equal(row.next, body.next);
+  assert.equal(row.source, body.source);
+  assert.equal((await request('/vocab')).items[0].context, body.context);
+  const vocabFile = path.join(tmp, 'vocab.json');
+  let saved;
+  for (let attempt = 0; attempt < 20 && !saved; attempt++) {
+    try { saved = JSON.parse(await fs.readFile(vocabFile, 'utf8')); } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      await delay(20);
+    }
+  }
+  assert.equal(saved?.[0]?.word, body.word);
+
+  await request('/dictionary', { ...body, save: false });
+  assert.equal((await request('/marks')).marks.length, 1);
+  assert.equal((await request('/vocab')).items[0].count, 1);
+});
+
+test('a failed dictionary lookup creates no mark', async (t) => {
+  t.mock.method(lm, 'chat', async () => { throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' }); });
+  const response = await fetch(url + '/dictionary', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: 'failed' }), signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.ok, false);
+  await response.json();
+  assert.deepEqual(await request('/marks'), { marks: [] });
+});
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\marks.spec.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\marks.test.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\video-id-lib.test.js
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index 2d6559d5ac30f0664f712622a9a82cf2d3ec0633..18ca02c50fc4b9733eab6fcf7f3c0176a2178dfc
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -2,12 +2,15 @@
+ const { streamLines } = require('./fake-server');
+ const { openVideo, readOverlay, seek, test } = require('./helpers');
+ 
++const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
++  r.path === '/marks' && r.method === 'POST' && r.body);
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+   const cdp = await extension.context.newCDPSession(page);
+   await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+-  const marks = () => fakeServer.requests.filter((r) => r.path === '/marks' && r.method === 'POST' && r.body);
++  const marks = () => savedMarks(fakeServer);
+ 
+   // Give Alt+Right an actual forward history entry to navigate to.
+   await page.evaluate(() => new Promise((resolve) => {
+@@ -60,3 +63,45 @@
+   expect(marks()).toHaveLength(2);
+   await expect(page).toHaveURL(url);
+ });
++
++test('Alt+Right is not cancelled on a page without video or selected text', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/article.html';
++  const page = await extension.context.newPage();
++  await page.route(url, (route) => route.fulfill({ contentType: 'text/html', body: '<p>Ordinary article text.</p>' }));
++  await page.goto(url);
++  await expect.poll(() => extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    if (!tab) return false;
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => window.__subtitleTutorCS === true,
++    });
++    return result;
++  }, url)).toBe(true);
++
++  const seen = await page.evaluate(() => {
++    let prevented;
++    window.addEventListener('keydown', (event) => { prevented = event.defaultPrevented; }, { once: true });
++    // Test the DOM fallback independently of Chrome's own handling of the shortcut.
++    const event = new KeyboardEvent('keydown', { altKey: true, code: 'ArrowRight', key: 'ArrowRight',
++      bubbles: true, cancelable: true });
++    const allowed = document.body.dispatchEvent(event);
++    return { allowed, prevented };
++  });
++  expect(seen).toEqual({ allowed: true, prevented: false });
++  expect(savedMarks(fakeServer)).toHaveLength(0);
++});
++
++test('tab-capture lag can select recent text without shifting the saved playback time', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  await seek(video, 5);
++  await extension.sw.evaluate(async ({ url, lines }) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    await chrome.tabs.sendMessage(tab.id, { type: 'mark:capture-lines', url, lines, lag: 3 }, { frameId: 0 });
++  }, { url, lines: [streamLines[0]] });
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
++    t: 5, source: 'asr', text: streamLines[0].text, url,
++  });
++});
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index 5cad0391fe353e37308621bbca69f3beb44adcbf..07a54343e07be496f164d61ac7b473e19168ce78
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -421,14 +421,15 @@
+     if (msg.type === 'mark:make') {
+       if (!ownsSubtitleVideo() || editableFocus()) return;
+       if (!main) pickMain();
+-      if (!main && (!isTop || !window.getSelection()?.toString().trim())) return;
+-      makeMark(msg.key).then(sendResponse, () => sendResponse(null));
++      const selection = !main && isTop ? markSelection() : '';
++      if (!main && !selection) return;
++      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+       return true;
+     }
+     if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+       if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+       if (!subVideo) return;
+-      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines));
++      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines).slice(-400));
+       subVideo.captureLag = msg.lag;
+       return;
+     }
+@@ -939,7 +940,7 @@
+ 
+   function videoMark() {
+     const metadata = markMetadata();
+-    let t = main.currentTime;
++    const t = main.currentTime;
+     let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
+     let source = track === subVideo?.author ? 'youtube' : 'asr';
+     let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
+@@ -961,10 +962,15 @@
+       if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
+         track = subVideo.capture;
+         source = 'asr';
+-        t = Math.max(0, t - subVideo.captureLag);
+       }
+     }
+-    const { cue, prev, next } = markNeighbours(track, t);
++    let context = markNeighbours(track, t);
++    // Capture lines already use video time. Only look back if recognition has not reached it yet.
++    if (track === subVideo?.capture && !context.cue && !context.next && context.prev) {
++      const recent = markNeighbours(track, Math.max(0, t - subVideo.captureLag));
++      if (recent.cue) context = recent;
++    }
++    const { cue, prev, next } = context;
+     return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+       source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
+   }
+@@ -986,11 +992,14 @@
+     }, 1000);
+   }
+ 
+-  async function makeMark(key) {
++  function markSelection() {
++    return window.getSelection()?.toString().trim() || '';
++  }
++
++  async function makeMark(key, video, selection) {
+     if (!acceptMarkKey(key, performance.now())) return;
+-    const video = main;
+     const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
+-      title: document.title, lang: document.documentElement.lang, text: window.getSelection().toString() };
++      title: document.title, lang: document.documentElement.lang, text: selection };
+     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+     if (response?.ok) showMarkDot(video, mark.url);
+     return response;
+@@ -1015,9 +1024,14 @@
+     (e) => {
+       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
++        const owner = ownsSubtitleVideo();
++        if (owner && !main && !e.repeat) pickMain();
++        const video = owner ? main : null;
++        const selection = video ? '' : markSelection();
++        if (!video && !selection) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
++        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+         return;
+       }
+       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+diff --git a/subtitle-tutor/extension/lib/video-id.js b/subtitle-tutor/extension/lib/video-id.js
+index af3a612ea1c380650a12dfb4cc917bcd87addb2b..379f1265ba4bb804cef027f3a7482db2853bae59
+--- a/subtitle-tutor/extension/lib/video-id.js
++++ b/subtitle-tutor/extension/lib/video-id.js
+@@ -37,7 +37,40 @@
+     }
+   }
+ 
+-  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
++  const fileUrlVideoId = (url) => 'fileurl:' + hashStr(new URL(url).href);
++
++  function captureVideoId(value) {
++    const id = typeof value === 'string' ? value.trim() : '';
++    if (!id || id === 'unknown' || id === 'player:none') return '';
++    if (!id.includes('://')) return id;
++    try {
++      const url = new URL(id);
++      if (url.protocol === 'file:') return fileUrlVideoId(url);
++      if (url.protocol === 'chrome-extension:' && url.pathname === '/player.html') {
++        const hash = url.searchParams.get('h');
++        return hash ? 'file:' + hash : '';
++      }
++      return webVideoId(url.href);
++    } catch {
++      return '';
++    }
++  }
++
++  function differentVideoIds(first, second, fileAliases) {
++    const canonical = (value) => {
++      const id = captureVideoId(value);
++      return fileAliases?.get(id) || id;
++    };
++    const a = canonical(first);
++    const b = canonical(second);
++    if (!a || !b || a === b) return false;
++    // A provisional file URL ID and a fingerprint cannot be compared until the file resolves.
++    if ((a.startsWith('fileurl:') && b.startsWith('file:')) ||
++        (b.startsWith('fileurl:') && a.startsWith('file:'))) return false;
++    return true;
++  }
++
++  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
+   globalThis.ST_VideoId = videoIds;
+   if (typeof module !== 'undefined') module.exports = videoIds;
+ })();
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a147d51c134605a2103b3a9f17068f104bc183ac..7f25ae585f19741cb01702cfd6c447a8a7bc1d48
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -8,7 +8,7 @@
+ import './lib/video-id.js';
+ 
+ const $ = (id) => document.getElementById(id);
+-const { hashStr, webVideoId } = globalThis.ST_VideoId;
++const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
+ 
+ // ============================================================ settings
+ const DEFAULTS = {
+@@ -108,14 +108,17 @@
+ // Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
+ const PLAYER_URL = chrome.runtime.getURL('player.html');
+ const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
+-const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
++const fileUrlIds = new Map(); // "fileurl:<hash>" -> "file:<fingerprint>"
+ function videoIdFromUrl(url) {
+   try {
+     if (isPlayerUrl(url)) {
+       const h = new URL(url).searchParams.get('h');
+       return h ? 'file:' + h : 'player:none';
+     }
+-    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
++    if (url.startsWith('file://')) {
++      const id = fileUrlVideoId(url);
++      return fileUrlIds.get(id) || id;
++    }
+     return webVideoId(url);
+   } catch {
+     return 'unknown';
+@@ -416,7 +419,7 @@
+   try {
+     const p = decodeURIComponent(new URL(url).pathname).replace(/^\/([a-zA-Z]:)/, '$1');
+     const info = await api('/local/open', { path: p }, { timeoutMs: 60000 });
+-    fileUrlIds.set(url, 'file:' + info.hash);
++    fileUrlIds.set(fileUrlVideoId(url), 'file:' + info.hash);
+     if (ts.url === url) await onVideoChanged(id, 'file:' + info.hash);
+     if (id === tabId) banner('fileurl', t('file_url_hint'), 'info', [{ label: t('open_in_player'), fn: () => openPlayer(info.hash) }]);
+   } catch (e) {
+@@ -664,7 +667,7 @@
+       asrStat.phraseAt = Date.now();
+     }
+   }
+-  if (!result || !result.segments || !result.segments.length || !ts.videoId || videoId !== ts.videoId) return;
++  if (!result?.segments?.length || !ts.videoId || differentVideoIds(videoId, ts.videoId, fileUrlIds)) return;
+   // Drop chunks that span a seek: their audio belongs to two different places.
+   if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
+   // ...and chunks during which the video stood still waiting for data: wall time and video time
+diff --git a/subtitle-tutor/extension/tabasr.js b/subtitle-tutor/extension/tabasr.js
+index d5b86ddd13e045b4f14ade151909e1ee96190e87..eeb3d2b036435dcf1b5aad37499059260815dfd0
+--- a/subtitle-tutor/extension/tabasr.js
++++ b/subtitle-tutor/extension/tabasr.js
+@@ -3,6 +3,9 @@
+ // panel can map them to video time. Used by the offscreen document (chrome.tabCapture stream) and by
+ // the side panel itself (stream from the "share a tab" picker).
+ import { PcmCapture, encodeWav, rms } from './audio.js';
++import './lib/video-id.js';
++
++const { differentVideoIds } = globalThis.ST_VideoId;
+ 
+ const FRAME_MS = 20;
+ const MIN_MS = 4500;
+@@ -95,7 +98,7 @@
+       const j = await r.json().catch(() => ({}));
+       if (r.status === 429) return;
+       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+-      if (tabId !== cfg.tabId || videoId !== cfg.videoId) return;
++      if (tabId !== cfg.tabId || differentVideoIds(videoId, cfg.videoId)) return;
+       if (j.text) prompt = j.text;
+       onResult({ tabId, videoId, startWall, endWall, result: j });
+     } catch (e) {
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index eb477ec95a37c2b6b2313efaa16e64bdd5d3d7d4..f00288d01a734d814ebc0a104c2e85d1eba2e0fe
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -334,7 +334,11 @@
+   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+   if (b.save !== false && r.result) {
+     vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+-    marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    try {
++      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    } catch (e) {
++      log.warn('dictionary mark: ' + e.message);
++    }
+   }
+   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+   if (b.save !== false) {
+diff --git a/subtitle-tutor/server/test/marks.test.js b/subtitle-tutor/server/test/marks.test.js
+index 6288a81fbe353d5c70b247ffd9754532032108f7..5b4faf0afa51b8ec98548dcaad26da2d9393fbe9
+--- a/subtitle-tutor/server/test/marks.test.js
++++ b/subtitle-tutor/server/test/marks.test.js
+@@ -148,3 +148,15 @@
+   await response.json();
+   assert.deepEqual(await request('/marks'), { marks: [] });
+ });
++
++test('a failed mark insert preserves the successful lookup and vocabulary entry', async (t) => {
++  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"retained","meaning":"kept"}' }));
++  const insert = t.mock.method(require('../learning/marks'), 'saveMark', () => {
++    throw new Error('database busy');
++  });
++  const result = await request('/dictionary', { word: 'retained', context: 'A retained entry' });
++  assert.equal(result.meaning, 'kept');
++  assert.equal(insert.mock.callCount(), 1);
++  assert.ok((await request('/vocab')).items.some(({ word }) => word === 'retained'));
++  assert.deepEqual(await request('/marks'), { marks: [] });
++});
+diff --git a/subtitle-tutor/server/test/video-id-lib.test.js b/subtitle-tutor/server/test/video-id-lib.test.js
+index 86cd5fd9c0943ad1c227d29e08ed5ce11df90983..53613fda90602f697755ec36c8b4741e888ea51d
+--- a/subtitle-tutor/server/test/video-id-lib.test.js
++++ b/subtitle-tutor/server/test/video-id-lib.test.js
+@@ -1,6 +1,6 @@
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+-const { subtitleChannelKey, webVideoId } = require('../../extension/lib/video-id.js');
++const { subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds } = require('../../extension/lib/video-id.js');
+ 
+ const videoId = 'a1b2c3d4e5f';
+ const meta = { videoId, channelId: 'UC-example' };
+@@ -32,3 +32,25 @@
+   assert.equal(webVideoId(url.href), webVideoId(url.href + '&utm_source=test'));
+   assert.notEqual(webVideoId(url.href), webVideoId('http://127.0.0.1:8765/video.html?episode=3'));
+ });
++
++test('capture IDs only conflict when both identify different logical videos', () => {
++  const youtube = 'https://youtu.be/' + videoId;
++  assert.equal(differentVideoIds('', 'yt:' + videoId), false);
++  assert.equal(differentVideoIds('yt:' + videoId, undefined), false);
++  assert.equal(differentVideoIds('unknown', 'yt:' + videoId), false);
++  assert.equal(differentVideoIds('yt:' + videoId, youtube), false);
++  assert.equal(differentVideoIds(youtube, 'yt:different'), true);
++
++  const player = 'chrome-extension://example/player.html';
++  const file = 'file:///D:/Video%20library/episode.mp4';
++  const provisional = fileUrlVideoId(file);
++  const aliases = new Map([[provisional, 'file:abc']]);
++  assert.equal(differentVideoIds('player:none', 'file:abc'), false);
++  assert.equal(differentVideoIds(player + '?h=abc', 'file:abc'), false);
++  assert.equal(differentVideoIds(player + '?h=abc', 'file:def'), true);
++  assert.equal(differentVideoIds(file, provisional), false);
++  assert.equal(differentVideoIds(provisional, 'file:abc'), false);
++  assert.equal(differentVideoIds(file, player + '?h=abc', aliases), false);
++  assert.equal(differentVideoIds('file:def', provisional, aliases), true);
++  assert.equal(differentVideoIds(file, 'file:///D:/other.mp4'), true);
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm test | Select-Object -Last 14
+exit $LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$classic = @('"'subtitle-tutor/extension/content.js', 'subtitle-tutor/extension/lib/video-id.js', 'subtitle-tutor/server/server.js', 'subtitle-tutor/server/test/marks.test.js', 'subtitle-tutor/server/test/video-id-lib.test.js', 'subtitle-tutor/e2e/tests/marks.spec.js')
+foreach ("'$file in $classic) {
+  node --check $file
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  Write-Output "OK $file"
+}
+foreach ($file in @('"'subtitle-tutor/extension/sidepanel.js','subtitle-tutor/extension/tabasr.js')) {
+  "'$copy = Join-Path ([System.IO.Path]::GetTempPath()) "task7-fix1-$PID.mjs"
+  Copy-Item -LiteralPath $file -Destination $copy
+  node --check $copy
+  $code = $LASTEXITCODE
+  Remove-Item -LiteralPath $copy
+  if ($code -ne 0) { exit $code }
+  Write-Output "OK $file"
+}' in C:\Users\adm\Desktop\subTutorV2
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npx --no-install playwright test tests/marks.spec.js --list' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+ succeeded in 562ms:
+OK subtitle-tutor/extension/content.js
+OK subtitle-tutor/extension/lib/video-id.js
+OK subtitle-tutor/server/server.js
+OK subtitle-tutor/server/test/marks.test.js
+OK subtitle-tutor/server/test/video-id-lib.test.js
+OK subtitle-tutor/e2e/tests/marks.spec.js
+OK subtitle-tutor/extension/sidepanel.js
+OK subtitle-tutor/extension/tabasr.js
+
+ succeeded in 1631ms:
+Listing tests:
+  marks.spec.js:8:1 › Alt+M and Alt+Right save cue context while the video keeps playing
+  marks.spec.js:67:1 › Alt+Right is not cancelled on a page without video or selected text
+  marks.spec.js:95:1 › tab-capture lag can select recent text without shifting the saved playback time
+Total: 3 tests in 1 file
+
+ succeeded in 2051ms:
+✔ excludes Music and configured channel names and IDs before normalizing languages (0.3633ms)
+✔ drops a chunk when the tab is currently muted (0.172ms)
+✔ prorates the seconds after the last tab transition in the chunk when unmuted (0.122ms)
+✔ keeps unmuted chunks when timestamps are unavailable or the transition is outside the window (0.158ms)
+✔ the overlay request replies for a mismatched video or a missing author track (2.463ms)
+✔ the overlay request responds if navigation happens during timedtext fetch (3.5553ms)
+ℹ tests 71
+ℹ suites 0
+ℹ pass 71
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1431.2285
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'function (captureVideoId|differentVideoIds|onAsrResult)|differentVideoIds\\(videoId|mark:capture-lines|function videoMark|Capture lines already|function markSelection|e.code === .ArrowRight.|dictionary mark:|capture IDs only|failed mark insert|Alt\\+Right is not cancelled|tab-capture lag can' subtitle-tutor/extension/lib/video-id.js subtitle-tutor/extension/content.js subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/tabasr.js subtitle-tutor/server/server.js subtitle-tutor/server/test/video-id-lib.test.js subtitle-tutor/server/test/marks.test.js subtitle-tutor/e2e/tests/marks.spec.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 35ms:
+subtitle-tutor/server/test/marks.test.js:152:test('a failed mark insert preserves the successful lookup and vocabulary entry', async (t) => {
+subtitle-tutor/server/test/video-id-lib.test.js:36:test('capture IDs only conflict when both identify different logical videos', () => {
+subtitle-tutor/server/server.js:340:      log.warn('dictionary mark: ' + e.message);
+subtitle-tutor/e2e/tests/marks.spec.js:67:test('Alt+Right is not cancelled on a page without video or selected text', async ({ extension, staticServer, fakeServer }) => {
+subtitle-tutor/e2e/tests/marks.spec.js:95:test('tab-capture lag can select recent text without shifting the saved playback time', async ({ extension, staticServer, fakeServer }) => {
+subtitle-tutor/e2e/tests/marks.spec.js:101:    await chrome.tabs.sendMessage(tab.id, { type: 'mark:capture-lines', url, lines, lag: 3 }, { frameId: 0 });
+subtitle-tutor/extension/lib/video-id.js:42:  function captureVideoId(value) {
+subtitle-tutor/extension/lib/video-id.js:59:  function differentVideoIds(first, second, fileAliases) {
+subtitle-tutor/extension/tabasr.js:101:      if (tabId !== cfg.tabId || differentVideoIds(videoId, cfg.videoId)) return;
+subtitle-tutor/extension/sidepanel.js:658:function onAsrResult({ tabId: tid, videoId, startWall, endWall, result }) {
+subtitle-tutor/extension/sidepanel.js:670:  if (!result?.segments?.length || !ts.videoId || differentVideoIds(videoId, ts.videoId, fileUrlIds)) return;
+subtitle-tutor/extension/sidepanel.js:684:    chrome.tabs.sendMessage(tid, { type: 'mark:capture-lines', url: frame.url, lines, lag: tabCaptureLagSec },
+subtitle-tutor/extension/sidepanel.js:1974:    else if (e.code === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
+subtitle-tutor/extension/content.js:429:    if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+subtitle-tutor/extension/content.js:941:  function videoMark() {
+subtitle-tutor/extension/content.js:968:    // Capture lines already use video time. Only look back if recognition has not reached it yet.
+subtitle-tutor/extension/content.js:995:  function markSelection() {
+subtitle-tutor/extension/content.js:1026:      if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-7-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md
+index bdbe8b6bc027fc9b7900c33500a5623be74c4801..57901276bb4c96f04aaee0081da850aa912b5c6e
+--- a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md
+@@ -58,3 +58,18 @@
+ - Run the marks and overlay specs in Playwright. Check iframe ownership, fullscreen dot positioning, the bundled local player shortcut, and both word-click entry points in Chrome.
+ - The default `marks.tabCaptureLagSec` is 3 seconds. Verify the estimate with actual tab capture. The selected text in a top-level page without a video is stored as a `page` mark with no playback time.
+ - The bundled local player uses the existing runtime-message pattern for extension pages and saves the file’s logical timestamp. `subtitle-tutor/extension/background.js:126`, `subtitle-tutor/extension/player.js:715`
++
++## Fix round 1
++
++- [x] Both tab-capture result checks now reject only identifiable, different videos. The shared comparison normalizes web URLs, player URLs with a fingerprint, and local file URLs. The panel resolves provisional file URL IDs through its existing fingerprint cache. If a provisional ID and a fingerprint cannot yet be matched, the result stays eligible. Unit coverage includes empty IDs, aliases, and genuine mismatches. `subtitle-tutor/extension/lib/video-id.js:42`, `subtitle-tutor/extension/sidepanel.js:670`, `subtitle-tutor/extension/tabasr.js:101`, `subtitle-tutor/server/test/video-id-lib.test.js:36`
++- [x] The in-page shortcut cancels the key only in the main video’s owner frame or in a frame with a non-empty selection. Editable elements still pass through. The new Playwright case observes an uncancelled Alt+Right on an article page and checks for zero mark requests. `subtitle-tutor/extension/content.js:1026`, `subtitle-tutor/e2e/tests/marks.spec.js:67`
++- [x] A failed dictionary mark insert logs a warning while the successful lookup response and vocabulary write proceed. The route test stubs the insert to throw. `subtitle-tutor/server/server.js:335`, `subtitle-tutor/server/test/marks.test.js:152`
++- [x] The panel already maps each capture chunk to the video clock. It projects the playback snapshot to the chunk’s wall-clock start, then scales segment offsets by playback rate before forwarding the lines. The mark now saves the unadjusted `video.currentTime`. It only looks back by the configured lag when the capture track ends before the mark and a recent cue actually matches the adjusted lookup time. The capture cache keeps at most 400 lines. The new Playwright case checks that a mark at 5 s can select a recently captured cue while still storing 5 s. `subtitle-tutor/extension/sidepanel.js:675`, `subtitle-tutor/extension/content.js:429`, `subtitle-tutor/extension/content.js:941`, `subtitle-tutor/extension/content.js:968`, `subtitle-tutor/e2e/tests/marks.spec.js:95`
++
++Verification:
++
++- From `subtitle-tutor/server`, `npm test | Select-Object -Last 14` finished with 71 passes, 0 failures, and 0 skips.
++- From `subtitle-tutor/e2e`, `npx --no-install playwright test tests/marks.spec.js --list` discovered all 3 marks specs. The controller reported 8/8 before this round. Execution of the updated specs remains with the controller.
++- `node --check` passed on all 8 changed JS files. `sidepanel.js` and `tabasr.js` were checked using temporary `.mjs` copies.
++
++Changed 8 source and test files plus this report. All changes are in the working tree.
+diff --git a/subtitle-tutor/e2e/tests/marks.spec.js b/subtitle-tutor/e2e/tests/marks.spec.js
+index 2d6559d5ac30f0664f712622a9a82cf2d3ec0633..18ca02c50fc4b9733eab6fcf7f3c0176a2178dfc
+--- a/subtitle-tutor/e2e/tests/marks.spec.js
++++ b/subtitle-tutor/e2e/tests/marks.spec.js
+@@ -2,12 +2,15 @@
+ const { streamLines } = require('./fake-server');
+ const { openVideo, readOverlay, seek, test } = require('./helpers');
+ 
++const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
++  r.path === '/marks' && r.method === 'POST' && r.body);
++
+ test('Alt+M and Alt+Right save cue context while the video keeps playing', async ({ extension, staticServer, fakeServer }) => {
+   const url = staticServer.url + '/video.html';
+   const { page, video } = await openVideo(extension, url);
+   const cdp = await extension.context.newCDPSession(page);
+   await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+-  const marks = () => fakeServer.requests.filter((r) => r.path === '/marks' && r.method === 'POST' && r.body);
++  const marks = () => savedMarks(fakeServer);
+ 
+   // Give Alt+Right an actual forward history entry to navigate to.
+   await page.evaluate(() => new Promise((resolve) => {
+@@ -60,3 +63,45 @@
+   expect(marks()).toHaveLength(2);
+   await expect(page).toHaveURL(url);
+ });
++
++test('Alt+Right is not cancelled on a page without video or selected text', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/article.html';
++  const page = await extension.context.newPage();
++  await page.route(url, (route) => route.fulfill({ contentType: 'text/html', body: '<p>Ordinary article text.</p>' }));
++  await page.goto(url);
++  await expect.poll(() => extension.sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    if (!tab) return false;
++    const [{ result }] = await chrome.scripting.executeScript({
++      target: { tabId: tab.id },
++      func: () => window.__subtitleTutorCS === true,
++    });
++    return result;
++  }, url)).toBe(true);
++
++  const seen = await page.evaluate(() => {
++    let prevented;
++    window.addEventListener('keydown', (event) => { prevented = event.defaultPrevented; }, { once: true });
++    // Test the DOM fallback independently of Chrome's own handling of the shortcut.
++    const event = new KeyboardEvent('keydown', { altKey: true, code: 'ArrowRight', key: 'ArrowRight',
++      bubbles: true, cancelable: true });
++    const allowed = document.body.dispatchEvent(event);
++    return { allowed, prevented };
++  });
++  expect(seen).toEqual({ allowed: true, prevented: false });
++  expect(savedMarks(fakeServer)).toHaveLength(0);
++});
++
++test('tab-capture lag can select recent text without shifting the saved playback time', async ({ extension, staticServer, fakeServer }) => {
++  const url = staticServer.url + '/video.html';
++  const { page, video } = await openVideo(extension, url);
++  await seek(video, 5);
++  await extension.sw.evaluate(async ({ url, lines }) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    await chrome.tabs.sendMessage(tab.id, { type: 'mark:capture-lines', url, lines, lag: 3 }, { frameId: 0 });
++  }, { url, lines: [streamLines[0]] });
++  await page.keyboard.press('Alt+m');
++  await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
++    t: 5, source: 'asr', text: streamLines[0].text, url,
++  });
++});
+diff --git a/subtitle-tutor/extension/content.js b/subtitle-tutor/extension/content.js
+index 5cad0391fe353e37308621bbca69f3beb44adcbf..07a54343e07be496f164d61ac7b473e19168ce78
+--- a/subtitle-tutor/extension/content.js
++++ b/subtitle-tutor/extension/content.js
+@@ -421,14 +421,15 @@
+     if (msg.type === 'mark:make') {
+       if (!ownsSubtitleVideo() || editableFocus()) return;
+       if (!main) pickMain();
+-      if (!main && (!isTop || !window.getSelection()?.toString().trim())) return;
+-      makeMark(msg.key).then(sendResponse, () => sendResponse(null));
++      const selection = !main && isTop ? markSelection() : '';
++      if (!main && !selection) return;
++      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+       return true;
+     }
+     if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
+       if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+       if (!subVideo) return;
+-      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines));
++      subVideo.capture = createCueTrack(mergeCueLines(subVideo.capture?.lines || [], msg.lines).slice(-400));
+       subVideo.captureLag = msg.lag;
+       return;
+     }
+@@ -939,7 +940,7 @@
+ 
+   function videoMark() {
+     const metadata = markMetadata();
+-    let t = main.currentTime;
++    const t = main.currentTime;
+     let track = subVideo?.key === metadata.videoId && !isYouTubeAd() ? overlayTrack() : emptyTrack;
+     let source = track === subVideo?.author ? 'youtube' : 'asr';
+     let lang = source === 'youtube' ? subVideo.authorLang : subVideo?.streamLang;
+@@ -961,10 +962,15 @@
+       if (subVideo?.key === metadata.videoId && subVideo.capture?.lines.length) {
+         track = subVideo.capture;
+         source = 'asr';
+-        t = Math.max(0, t - subVideo.captureLag);
+       }
+     }
+-    const { cue, prev, next } = markNeighbours(track, t);
++    let context = markNeighbours(track, t);
++    // Capture lines already use video time. Only look back if recognition has not reached it yet.
++    if (track === subVideo?.capture && !context.cue && !context.next && context.prev) {
++      const recent = markNeighbours(track, Math.max(0, t - subVideo.captureLag));
++      if (recent.cue) context = recent;
++    }
++    const { cue, prev, next } = context;
+     return { ...metadata, kind: 'video', t, text: cue?.text || '', prev: prev?.text || '', next: next?.text || '',
+       source: track.lines.length ? source : 'none', lang: cue?.lang || prev?.lang || next?.lang || lang || metadata.lang };
+   }
+@@ -986,11 +992,14 @@
+     }, 1000);
+   }
+ 
+-  async function makeMark(key) {
++  function markSelection() {
++    return window.getSelection()?.toString().trim() || '';
++  }
++
++  async function makeMark(key, video, selection) {
+     if (!acceptMarkKey(key, performance.now())) return;
+-    const video = main;
+     const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
+-      title: document.title, lang: document.documentElement.lang, text: window.getSelection().toString() };
++      title: document.title, lang: document.documentElement.lang, text: selection };
+     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+     if (response?.ok) showMarkDot(video, mark.url);
+     return response;
+@@ -1015,9 +1024,14 @@
+     (e) => {
+       if (!e.altKey || e.ctrlKey || e.metaKey) return;
+       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
++        const owner = ownsSubtitleVideo();
++        if (owner && !main && !e.repeat) pickMain();
++        const video = owner ? main : null;
++        const selection = video ? '' : markSelection();
++        if (!video && !selection) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (!e.repeat) send({ type: 'bg:mark', key: e.code === 'KeyM' ? 'm' : 'right' });
++        if (!e.repeat) void makeMark(e.code === 'KeyM' ? 'm' : 'right', video, selection).catch(() => {});
+         return;
+       }
+       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
+diff --git a/subtitle-tutor/extension/lib/video-id.js b/subtitle-tutor/extension/lib/video-id.js
+index af3a612ea1c380650a12dfb4cc917bcd87addb2b..379f1265ba4bb804cef027f3a7482db2853bae59
+--- a/subtitle-tutor/extension/lib/video-id.js
++++ b/subtitle-tutor/extension/lib/video-id.js
+@@ -37,7 +37,40 @@
+     }
+   }
+ 
+-  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId };
++  const fileUrlVideoId = (url) => 'fileurl:' + hashStr(new URL(url).href);
++
++  function captureVideoId(value) {
++    const id = typeof value === 'string' ? value.trim() : '';
++    if (!id || id === 'unknown' || id === 'player:none') return '';
++    if (!id.includes('://')) return id;
++    try {
++      const url = new URL(id);
++      if (url.protocol === 'file:') return fileUrlVideoId(url);
++      if (url.protocol === 'chrome-extension:' && url.pathname === '/player.html') {
++        const hash = url.searchParams.get('h');
++        return hash ? 'file:' + hash : '';
++      }
++      return webVideoId(url.href);
++    } catch {
++      return '';
++    }
++  }
++
++  function differentVideoIds(first, second, fileAliases) {
++    const canonical = (value) => {
++      const id = captureVideoId(value);
++      return fileAliases?.get(id) || id;
++    };
++    const a = canonical(first);
++    const b = canonical(second);
++    if (!a || !b || a === b) return false;
++    // A provisional file URL ID and a fingerprint cannot be compared until the file resolves.
++    if ((a.startsWith('fileurl:') && b.startsWith('file:')) ||
++        (b.startsWith('fileurl:') && a.startsWith('file:'))) return false;
++    return true;
++  }
++
++  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
+   globalThis.ST_VideoId = videoIds;
+   if (typeof module !== 'undefined') module.exports = videoIds;
+ })();
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a147d51c134605a2103b3a9f17068f104bc183ac..7f25ae585f19741cb01702cfd6c447a8a7bc1d48
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -8,7 +8,7 @@
+ import './lib/video-id.js';
+ 
+ const $ = (id) => document.getElementById(id);
+-const { hashStr, webVideoId } = globalThis.ST_VideoId;
++const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
+ 
+ // ============================================================ settings
+ const DEFAULTS = {
+@@ -108,14 +108,17 @@
+ // Local files: our player page carries the file fingerprint; file:// tabs are resolved through the server.
+ const PLAYER_URL = chrome.runtime.getURL('player.html');
+ const isPlayerUrl = (url) => !!url && url.startsWith(PLAYER_URL);
+-const fileUrlIds = new Map(); // file:// URL -> "file:<fingerprint>"
++const fileUrlIds = new Map(); // "fileurl:<hash>" -> "file:<fingerprint>"
+ function videoIdFromUrl(url) {
+   try {
+     if (isPlayerUrl(url)) {
+       const h = new URL(url).searchParams.get('h');
+       return h ? 'file:' + h : 'player:none';
+     }
+-    if (url.startsWith('file://')) return fileUrlIds.get(url) || 'fileurl:' + hashStr(url);
++    if (url.startsWith('file://')) {
++      const id = fileUrlVideoId(url);
++      return fileUrlIds.get(id) || id;
++    }
+     return webVideoId(url);
+   } catch {
+     return 'unknown';
+@@ -416,7 +419,7 @@
+   try {
+     const p = decodeURIComponent(new URL(url).pathname).replace(/^\/([a-zA-Z]:)/, '$1');
+     const info = await api('/local/open', { path: p }, { timeoutMs: 60000 });
+-    fileUrlIds.set(url, 'file:' + info.hash);
++    fileUrlIds.set(fileUrlVideoId(url), 'file:' + info.hash);
+     if (ts.url === url) await onVideoChanged(id, 'file:' + info.hash);
+     if (id === tabId) banner('fileurl', t('file_url_hint'), 'info', [{ label: t('open_in_player'), fn: () => openPlayer(info.hash) }]);
+   } catch (e) {
+@@ -664,7 +667,7 @@
+       asrStat.phraseAt = Date.now();
+     }
+   }
+-  if (!result || !result.segments || !result.segments.length || !ts.videoId || videoId !== ts.videoId) return;
++  if (!result?.segments?.length || !ts.videoId || differentVideoIds(videoId, ts.videoId, fileUrlIds)) return;
+   // Drop chunks that span a seek: their audio belongs to two different places.
+   if (ts.seeks.some((s) => s.wall >= startWall - 300 && s.wall <= endWall + 300)) return;
+   // ...and chunks during which the video stood still waiting for data: wall time and video time
+diff --git a/subtitle-tutor/extension/tabasr.js b/subtitle-tutor/extension/tabasr.js
+index d5b86ddd13e045b4f14ade151909e1ee96190e87..eeb3d2b036435dcf1b5aad37499059260815dfd0
+--- a/subtitle-tutor/extension/tabasr.js
++++ b/subtitle-tutor/extension/tabasr.js
+@@ -3,6 +3,9 @@
+ // panel can map them to video time. Used by the offscreen document (chrome.tabCapture stream) and by
+ // the side panel itself (stream from the "share a tab" picker).
+ import { PcmCapture, encodeWav, rms } from './audio.js';
++import './lib/video-id.js';
++
++const { differentVideoIds } = globalThis.ST_VideoId;
+ 
+ const FRAME_MS = 20;
+ const MIN_MS = 4500;
+@@ -95,7 +98,7 @@
+       const j = await r.json().catch(() => ({}));
+       if (r.status === 429) return;
+       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+-      if (tabId !== cfg.tabId || videoId !== cfg.videoId) return;
++      if (tabId !== cfg.tabId || differentVideoIds(videoId, cfg.videoId)) return;
+       if (j.text) prompt = j.text;
+       onResult({ tabId, videoId, startWall, endWall, result: j });
+     } catch (e) {
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index eb477ec95a37c2b6b2313efaa16e64bdd5d3d7d4..f00288d01a734d814ebc0a104c2e85d1eba2e0fe
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -334,7 +334,11 @@
+   // Every lookup goes to the learning vocabulary, bound to the video/file it came from.
+   if (b.save !== false && r.result) {
+     vocab.add({ word: b.word, ...r.result }, { videoId: b.videoId, title: b.title, context: b.context });
+-    marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    try {
++      marks.saveMark({ ...b, kind: 'word', term: String(b.word), text: b.context, lang: b.lang || langPair(b).targetLang });
++    } catch (e) {
++      log.warn('dictionary mark: ' + e.message);
++    }
+   }
+   res.json({ ...r.result, provider: r.provider, fallback: r.fallback });
+   if (b.save !== false) {
+diff --git a/subtitle-tutor/server/test/marks.test.js b/subtitle-tutor/server/test/marks.test.js
+index 6288a81fbe353d5c70b247ffd9754532032108f7..5b4faf0afa51b8ec98548dcaad26da2d9393fbe9
+--- a/subtitle-tutor/server/test/marks.test.js
++++ b/subtitle-tutor/server/test/marks.test.js
+@@ -148,3 +148,15 @@
+   await response.json();
+   assert.deepEqual(await request('/marks'), { marks: [] });
+ });
++
++test('a failed mark insert preserves the successful lookup and vocabulary entry', async (t) => {
++  t.mock.method(lm, 'chat', async () => ({ text: '{"word":"retained","meaning":"kept"}' }));
++  const insert = t.mock.method(require('../learning/marks'), 'saveMark', () => {
++    throw new Error('database busy');
++  });
++  const result = await request('/dictionary', { word: 'retained', context: 'A retained entry' });
++  assert.equal(result.meaning, 'kept');
++  assert.equal(insert.mock.callCount(), 1);
++  assert.ok((await request('/vocab')).items.some(({ word }) => word === 'retained'));
++  assert.deepEqual(await request('/marks'), { marks: [] });
++});
+diff --git a/subtitle-tutor/server/test/video-id-lib.test.js b/subtitle-tutor/server/test/video-id-lib.test.js
+index 86cd5fd9c0943ad1c227d29e08ed5ce11df90983..53613fda90602f697755ec36c8b4741e888ea51d
+--- a/subtitle-tutor/server/test/video-id-lib.test.js
++++ b/subtitle-tutor/server/test/video-id-lib.test.js
+@@ -1,6 +1,6 @@
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+-const { subtitleChannelKey, webVideoId } = require('../../extension/lib/video-id.js');
++const { subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds } = require('../../extension/lib/video-id.js');
+ 
+ const videoId = 'a1b2c3d4e5f';
+ const meta = { videoId, channelId: 'UC-example' };
+@@ -32,3 +32,25 @@
+   assert.equal(webVideoId(url.href), webVideoId(url.href + '&utm_source=test'));
+   assert.notEqual(webVideoId(url.href), webVideoId('http://127.0.0.1:8765/video.html?episode=3'));
+ });
++
++test('capture IDs only conflict when both identify different logical videos', () => {
++  const youtube = 'https://youtu.be/' + videoId;
++  assert.equal(differentVideoIds('', 'yt:' + videoId), false);
++  assert.equal(differentVideoIds('yt:' + videoId, undefined), false);
++  assert.equal(differentVideoIds('unknown', 'yt:' + videoId), false);
++  assert.equal(differentVideoIds('yt:' + videoId, youtube), false);
++  assert.equal(differentVideoIds(youtube, 'yt:different'), true);
++
++  const player = 'chrome-extension://example/player.html';
++  const file = 'file:///D:/Video%20library/episode.mp4';
++  const provisional = fileUrlVideoId(file);
++  const aliases = new Map([[provisional, 'file:abc']]);
++  assert.equal(differentVideoIds('player:none', 'file:abc'), false);
++  assert.equal(differentVideoIds(player + '?h=abc', 'file:abc'), false);
++  assert.equal(differentVideoIds(player + '?h=abc', 'file:def'), true);
++  assert.equal(differentVideoIds(file, provisional), false);
++  assert.equal(differentVideoIds(provisional, 'file:abc'), false);
++  assert.equal(differentVideoIds(file, player + '?h=abc', aliases), false);
++  assert.equal(differentVideoIds('file:def', provisional, aliases), true);
++  assert.equal(differentVideoIds(file, 'file:///D:/other.mp4'), true);
++});
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$report = '"'.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md'
+rg -n '"'^## Fix round 1$|71 passes|Changed 8 source'"' "'$report' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 17ms:
+62:## Fix round 1
+71:- From `subtitle-tutor/server`, `npm test | Select-Object -Last 14` finished with 71 passes, 0 failures, and 0 skips.
+75:Changed 8 source and test files plus this report. All changes are in the working tree.
+
+codex
+**DONE_WITH_CONCERNS** — исправлены все четыре замечания. Изменено 8 файлов и дополнен [отчёт Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md:62).
+
+`npm test` — 71 тест прошёл. Проверка синтаксиса — 8 файлов прошли. Playwright обнаружил 3 теста меток, запуск обновлённых сценариев остаётся за контроллером.
+
+Tab capture сохраняет фактическое время видео. Поправка применяется только при поиске недавней реплики, когда распознавание ещё не дошло до текущей позиции.
+tokens used
+141 206
+**DONE_WITH_CONCERNS** — исправлены все четыре замечания. Изменено 8 файлов и дополнен [отчёт Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md:62).
+
+`npm test` — 71 тест прошёл. Проверка синтаксиса — 8 файлов прошли. Playwright обнаружил 3 теста меток, запуск обновлённых сценариев остаётся за контроллером.
+
+Tab capture сохраняет фактическое время видео. Поправка применяется только при поиске недавней реплики, когда распознавание ещё не дошло до текущей позиции.

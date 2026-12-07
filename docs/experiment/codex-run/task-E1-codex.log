@@ -1,0 +1,4051 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d8a-dba1-7661-ae41-9205fa5fd13c
+--------
+user
+You are implementing Task E1 of the Subtitle Tutor v2 rework, in the git repo at C:\Users\adm\Desktop\subTutorV2 (branch rework-v2, project in subtitle-tutor/).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): wrote C\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-E1-brief.md 31 lines
+2. Global constraints: section "Global constraints" and "Owner decisions" of docs\plans\2026-12-06-rework-v2-impl.md (read ONLY those two sections, not other tasks).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from earlier tasks / controller rulings
+- The panel already stores the server URL in chrome.storage.local key `settings` → `settings.server` (sidepanel.js DEFAULTS.server = 'http://127.0.0.1:8765'). REUSE that instead of a new `serverUrl` key: background.js must read `settings.server` (fallback http://127.0.0.1:8765) instead of the hardcoded URL in postWatchBatches (background.js:70). Other files (assess.js, player.js, tabasr.js) keep their defaults; do not refactor them.
+- background.js already has `flushWatchQueue()` (line ~82) and `postWatchBatches()`; expose `globalThis.__stFlushWatch = flushWatchQueue` (harmless in prod) for e2e.
+- Watch protocol (Task 5): content.js sends `{type:'cs:watch', item}` every 15 s and on pause/visibilitychange/pagehide; items carry id, startedAt, endedAt, seconds, kind, site, channel, lang...; background queues them in chrome.storage.session and POSTs `{items:[...]}` to `/journal/watch`. On a non-YouTube page lang = `<html lang>` 2-letter or 'unknown' — set `<html lang="en">` on the test pages.
+- The muted-TAB check uses chrome.tabs mutedInfo; `video.muted=true` is the element-level mute handled in content (lib/watch.js tick).
+- Playwright is installed in subtitle-tutor/e2e (node_modules present, @playwright/test 1.65.2, bundled Chromium chromium-1255 in %LOCALAPPDATA%\ms-playwright). Controller verified: launchPersistentContext('', {channel:'chromium', headless:true, args:['--disable-extensions-except=<ext>','--load-extension=<ext>']}) loads the extension; service worker URL chrome-extension://kpamggeaafblehkjokfphbglobgbgbgm/background.js. Bundled Chromium has no AAC/H.264 → WebM/Opus media.
+- ffmpeg: you may not be able to run it in your sandbox. If so, write make.js anyway and say so; the controller will run it and commit the webm. Likewise if Chromium cannot start in the sandbox, write the tests fully and report that the controller must run them — do not leave tests as stubs.
+- Server path helper `server/paths.js`: dataDir(), settingsFile(), logsDir(), tunedFile(), tmpDir() — use it for any new data file; never hardcode `__dirname/data`.
+- Test helpers: `server/test/helpers/server.js` startServer({env}) → {url, stop(), dataDir} (spawns a full server with temp ST_DATA_DIR, free port; env ST_SKIP_AUTOTUNE=1 supported). Prefer in-process unit tests: set process.env.ST_DATA_DIR / ST_LEARNING_DB to a fresh temp dir BEFORE requiring server modules (learning/db.js opens the DB at require time).
+- Unit tests: `cd subtitle-tutor\server; npm test` (= node --test "test/*.test.js"). Integration: `npm run test:integration` (test/integration/*.test.js). New unit test files must be named test/<name>.test.js.
+- Your sandbox cannot run the base Python / ffmpeg and .git is read-only; that is expected — the controller re-runs integration tests and commits. Do NOT modify .venv or install runtimes.
+- Extension id (stable, manifest "key"): kpamggeaafblehkjokfphbglobgbgbgm; CORS check in server/cors.js.
+
+## How to work
+- Implement EVERY numbered/bulleted requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs (use temp dirs in tests).
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-E1-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the E1 brief and the requested project constraints, then implement the changes, run the checks, and write the controller report.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content -LiteralPath 'subtitle-tutor/CLAUDE.md'
+Get-Content -LiteralPath '.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-brief.md'
+"'$e1Section = $false
+Get-Content -LiteralPath '"'docs/plans/2026-12-06-rework-v2-impl.md' | ForEach-Object {
+  if ("'$_ -match '"'"'^## '"') { "'$e1Section = $_ -match '"'"'^## (Global constraints|Owner decisions)'"' }
+  if ("'$e1Section) { $_ }
+}
+git status --short --branch' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 231ms:
+# Subtitle Tutor вЂ” Р·Р°РјРµС‚РєРё РґР»СЏ Claude
+
+## Р¦РµР»СЊ v2
+
+Subtitle Tutor v2 вЂ” Р»РёС‡РЅС‹Р№ РёРЅСЃС‚СЂСѓРјРµРЅС‚ РґР»СЏ РёР·СѓС‡РµРЅРёСЏ Р°РЅРіР»РёР№СЃРєРѕРіРѕ РјРµС‚РѕРґРѕРј РїРѕРЅСЏС‚РЅРѕРіРѕ РёРЅРїСѓС‚Р° (comprehensible input). РћРЅ РїРѕРјРѕРіР°РµС‚ СЃРјРѕС‚СЂРµС‚СЊ Рё С‡РёС‚Р°С‚СЊ С‚Рѕ, С‡С‚Рѕ СѓР¶Рµ РёРЅС‚РµСЂРµСЃРЅРѕ, РїРѕРєР°Р·С‹РІР°РµС‚ СЃСѓР±С‚РёС‚СЂС‹, Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РІРµРґС‘С‚ Р¶СѓСЂРЅР°Р» РІСЂРµРјРµРЅРё Рё РїСЂРёРЅРёРјР°РµС‚ РјРµС‚РєРё РґР»СЏ РєРѕСЂРѕС‚РєРѕРіРѕ СЂР°Р·Р±РѕСЂР° РїРѕ Р·Р°РїСЂРѕСЃСѓ.
+
+### РџСЂР°РІРёР»Р° РїСЂРѕС‚РёРІ РґСѓС…РѕС‚С‹
+
+1. **РќРѕР»СЊ РґРµР№СЃС‚РІРёР№ РЅР° СЃС‚Р°СЂС‚.** РљРЅРѕРїРєРё В«РЅР°С‡Р°С‚СЊ СЃРµСЃСЃРёСЋВ» РЅРµС‚. РћС‚РєСЂС‹Р» Р°РЅРіР»РёР№СЃРєРѕРµ РІРёРґРµРѕ РёР»Рё СЃС‚Р°С‚СЊСЋ вЂ” РІСЂРµРјСЏ РїРѕС€Р»Рѕ РІ Р¶СѓСЂРЅР°Р» СЃР°РјРѕ.
+2. **Р’Рѕ РІСЂРµРјСЏ РёРЅРїСѓС‚Р° РЅРѕР»СЊ РѕР±СЏР·Р°С‚РµР»СЊРЅС‹С… РґРµР№СЃС‚РІРёР№.** РњРµС‚РєР° вЂ” РѕРґРЅРѕ РЅР°Р¶Р°С‚РёРµ, Рё РµС‘ РјРѕР¶РЅРѕ РЅРµ СЃС‚Р°РІРёС‚СЊ РІРѕРѕР±С‰Рµ.
+3. **Р Р°Р·Р±РѕСЂ РЅРµ РґР»РёРЅРЅРµРµ 5вЂ“10 РјРёРЅСѓС‚ Рё РЅРµ Р±РѕР»СЊС€Рµ 3 РїСѓРЅРєС‚РѕРІ.** РћСЃС‚Р°Р»СЊРЅС‹Рµ РјРµС‚РєРё СѓС…РѕРґСЏС‚ РІ РїСѓР» Р±РµР· СЂР°Р·Р±РѕСЂР°.
+4. **РќРёРєР°РєРёС… РєР°СЂС‚РѕС‡РµРє, С‚РµСЃС‚РѕРІ, СѓРїСЂР°Р¶РЅРµРЅРёР№ Рё С‚Р°Р±Р»РёС†** РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ.
+5. **Р Р°Р·Р±РѕСЂ РјРѕР¶РЅРѕ РїСЂРѕРїСѓСЃС‚РёС‚СЊ.** РџСЂРѕСЃРјРѕС‚СЂ Р±РµР· СЂР°Р·Р±РѕСЂР° РІСЃС‘ СЂР°РІРЅРѕ Р·Р°СЃС‡РёС‚Р°РЅ.
+6. **РџР»РѕС…РѕР№ РґРµРЅСЊ вЂ” СЂСѓСЃСЃРєРёР№ РґРµРЅСЊ.** РћС‚РєР°С‚ РЅРёС‡РµРіРѕ РЅРµ Р»РѕРјР°РµС‚.
+7. **РњР°С‚РµСЂРёР°Р» Р±СЂРѕСЃР°РµС‚СЃСЏ Р±РµР· РѕР±СЉСЏСЃРЅРµРЅРёР№.** РЎРєСѓС‡РЅРѕ вЂ” Р·Р°РєСЂС‹Р», РІР·СЏР» РґСЂСѓРіРѕРµ.
+8. **Claude РЅРµ С…РІР°Р»РёС‚ Рё РЅРµ РїРѕРґРіРѕРЅСЏРµС‚.** РЎСѓС…Р°СЏ СЃС‚Р°С‚РёСЃС‚РёРєР° Рё РґРІР° РІР°СЂРёР°РЅС‚Р° РЅР° СЃР»РµРґСѓСЋС‰РёР№ СЂР°Р·.
+
+- Р Р°СЃРїРѕР·РЅР°РІР°РЅРёРµ С‚РѕР»СЊРєРѕ Р»РѕРєР°Р»СЊРЅРѕ (Whisper)
+- РћРґРЅР° Р»РѕРєР°Р»СЊРЅР°СЏ РјРѕРґРµР»СЊ LM Studio `gemma-4-12b-it-qat` РґР»СЏ РІСЃРµС… Р·Р°РґР°С‡ (С‡РёСЃС‚РєР°, РїРµСЂРµРІРѕРґ, СЃР»РѕРІР°СЂСЊ, СЂР°Р·Р±РѕСЂ, СЂР°Р·РіРѕРІРѕСЂ).
+- Р”Р»СЏ С‚РµРєСЃС‚РѕРІС‹С… Р·Р°РґР°С‡ РјРѕР¶РЅРѕ РІРµСЂРЅСѓС‚СЊ e4b, СѓРєР°Р·Р°РІ `gemma-4-e4b` РІ `lmstudio.modelMatch`. Claude РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РІС‹РєР»СЋС‡РµРЅ.
+- РЎРЅР°С‡Р°Р»Р° РІС‹РєР»СЋС‡Р°С‚СЊ, РїРѕС‚РѕРј СѓРґР°Р»СЏС‚СЊ
+- Р”Р°РЅРЅС‹Рµ РЅРµ С‚СЂРѕРіР°С‚СЊ
+
+ID СЂР°СЃС€РёСЂРµРЅРёСЏ: kpamggeaafblehkjokfphbglobgbgbgm
+
+РђРєС‚СѓР°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ, С‚РµРєСѓС‰РёРµ Р·Р°РґР°С‡Рё Рё СЂРёСЃРєРё СЃРјРѕС‚СЂРё РІ **HANDOFF.md**.
+
+## РЎС‚РµРє
+- Р Р°СЃС€РёСЂРµРЅРёРµ Chrome MV3 (`extension/`): ES-РјРѕРґСѓР»Рё Р±РµР· СЃР±РѕСЂС‰РёРєР°; `content.js` Рё `yt_main.js` вЂ” РєР»Р°СЃСЃРёС‡РµСЃРєРёРµ СЃРєСЂРёРїС‚С‹.
+- РЎРµСЂРІРµСЂ (`server/`): Node в‰Ґ18 (РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ `node:sqlite`), Express, CommonJS; Python-РІРѕСЂРєРµСЂС‹
+  (faster-whisper, edge-tts) РІ `server/.venv`; Claude С‡РµСЂРµР· Claude Code CLI; Р»РѕРєР°Р»СЊРЅР°СЏ LLM С‡РµСЂРµР· LM Studio.
+- РЎРµСЂРІРµСЂ СЃР»СѓС€Р°РµС‚ `127.0.0.1:8765` (`server/config.json`).
+
+## РљРѕРјР°РЅРґС‹
+- РЈСЃС‚Р°РЅРѕРІРєР°: `powershell -ExecutionPolicy Bypass -File install.ps1`
+- РЎРµСЂРІРµСЂ: `start.bat` (РёР»Рё `cd server; node server.js`)
+- РўРµСЃС‚С‹ РёР· `server/`: `npm test` (СЋРЅРёС‚-С‚РµСЃС‚С‹), `npm run test:integration` (РёРЅС‚РµРіСЂР°С†РёРѕРЅРЅС‹Рµ).
+- РџСЂРѕРІРµСЂРєР° СЃРёРЅС‚Р°РєСЃРёСЃР°: `node --check` РґР»СЏ РєР»Р°СЃСЃРёС‡РµСЃРєРёС… СЃРєСЂРёРїС‚РѕРІ; ES-РјРѕРґСѓР»Рё СЂР°СЃС€РёСЂРµРЅРёСЏ вЂ” РєРѕРїРёРµР№ РІ `.mjs`.
+- Р Р°СЃС€РёСЂРµРЅРёРµ: `chrome://extensions` в†’ Р·Р°РіСЂСѓР·РёС‚СЊ СЂР°СЃРїР°РєРѕРІР°РЅРЅРѕРµ `extension/`; РїРѕСЃР»Рµ РїСЂР°РІРѕРє вџі (Рё F5 РІРєР»Р°РґРєРё РґР»СЏ content-СЃРєСЂРёРїС‚РѕРІ).
+
+## РЎРѕРіР»Р°С€РµРЅРёСЏ
+- Windows, PowerShell 5.1: Р±РµР· `&&`; `.ps1` СЃ РєРёСЂРёР»Р»РёС†РµР№ вЂ” UTF-8 СЃ BOM; `.bat` вЂ” С‚РѕР»СЊРєРѕ ASCII.
+- Р’СЃРµ СЃС‚СЂРѕРєРё UI вЂ” С‡РµСЂРµР· `extension/i18n.js` (РєР»СЋС‡Рё ru Рё en РІРјРµСЃС‚Рµ).
+- РљРѕРјРјРµРЅС‚Р°СЂРёРё РІ РєРѕРґРµ вЂ” РїРѕ-Р°РЅРіР»РёР№СЃРєРё, РєСЂР°С‚РєРѕ; РѕР±С‰РµРЅРёРµ СЃ РїРѕР»СЊР·РѕРІР°С‚РµР»РµРј вЂ” РїРѕ-СЂСѓСЃСЃРєРё.
+- Р’РёРґРµРѕ РІ `D:\mov` вЂ” С„Р°Р№Р»С‹ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ, С‚РѕР»СЊРєРѕ С‡С‚РµРЅРёРµ.
+- РўРµСЃС‚С‹ РЅРµ РґРѕР»Р¶РЅС‹ С‚СЂРѕРіР°С‚СЊ СЂРµР°Р»СЊРЅС‹Р№ РїСЂРѕС„РёР»СЊ `server/data/learning.db`; РїРѕСЃР»Рµ С‚РµСЃС‚РѕРІ РѕСЃС‚Р°РЅР°РІР»РёРІР°С‚СЊ СЃРµСЂРІРµСЂ.
+### Task E1: Playwright harness for the extension
+
+Owner-approved tooling (audit 2026-12-06). Prepares e2e checks for Tasks 5вЂ“7.
+
+- `subtitle-tutor/e2e/` already has `package.json` with `@playwright/test` (do not add other deps).
+  Add `playwright.config.js` (workers 1, timeout 60 s, testDir `tests`), `tests/helpers.js`:
+  `launchWithExtension()` в†’ `{context, sw, extId}` (persistent context in a temp user-data dir,
+  `channel:'chromium'`, headless), and a tiny static HTTP server (node `http`) serving
+  `e2e/pages/` on a free port for the test.
+- `e2e/pages/video.html`: a page with a `<video>` playing a local WebM/Opus file
+  `e2e/pages/media/en-short.webm` (generate it from `server/test/fixtures/en-short.wav` with
+  ffmpeg in a script `e2e/pages/media/make.js`; commit the small webm) through MediaSource (so
+  `mse_tap.js` sees fragments), plus a query flag `?plain=1` for a plain `src=` video.
+- `e2e/tests/fake-server.js`: a fake Subtitle Tutor server on 127.0.0.1 (node `http`) that records
+  every request (method, path, JSON body) and answers `/health`, `/journal/watch`, `/marks`,
+  `/stream/*`, `/translate/lines` with canned JSON. The extension must be pointed at it: add a
+  `chrome.storage.local` key `serverUrl` (default `http://127.0.0.1:8765`) read by background.js
+  and the panel for the server base URL; tests set it via `sw.evaluate`.
+  Make the manifest host permission cover any 127.0.0.1 port (`http://127.0.0.1/*`) and
+  `http://localhost/*`.
+- One smoke test `tests/smoke.spec.js`: extension service worker starts; the id equals
+  `kpamggeaafblehkjokfphbglobgbgbgm`; video.html plays (currentTime advances).
+- `tests/watch.spec.js` (covers Task 5 in a real browser): play video.html ~8 s, force a flush
+  (expose `globalThis.__stFlushWatch()` in background.js for tests and call it via `sw.evaluate`) в†’
+  fake server got `POST /journal/watch` with seconds within В±2 s of real playing time; pause 5 s
+  в†’ flushed seconds don't grow; `video.muted = true` while playing в†’ not counted.
+- Document `cd subtitle-tutor/e2e; npx playwright test` in `subtitle-tutor/CLAUDE.md` В«РљРѕРјР°РЅРґС‹В».
+
+Acceptance: `npx playwright test` passes (or, if the sandbox cannot start Chromium, the report says
+so explicitly and the controller runs it).
+
+## Owner decisions (2026-12-06)
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of
+   channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the
+   side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (СЂР°Р·Р±РѕСЂ) and conversation (СЂР°Р·РіРѕРІРѕСЂ) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
+   (configurable). UPDATE 2026-12-06 (owner): the SAME `gemma-4-12b-it-qat` also does cleanup /
+   translate / dictionary вЂ” one LLM + Whisper, no e4b, no model switching (fields stay configurable
+   to return a light text model later). Claude is not used by
+   default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## Global constraints (apply to every task)
+
+- **Disable, don't delete.** Old features (companion mode, assessment, recheck, quiz, eval, proactive)
+  are switched off by flags in `server/config.json в†’ features`; their code stays until step 12.
+- **Never lose user data.** `learning.db` and `vocab.json` are kept. New tables only via
+  `CREATE TABLE IF NOT EXISTS`; no DROP, no destructive ALTER. Old tables are not deleted.
+- **Anti-boredom rules (roadmap В§4) are product constraints:** zero actions to start; zero mandatory
+  actions during input; no popups, no auto-pauses, no offers, no praise, no streaks, no tests/cards.
+  The tool never pauses the video by itself.
+- **Local only for text work.** Recognition = Whisper only. cleanup / translate / translateLines /
+  segment / dictionary never call Claude. If LM Studio is down: raw Whisper text, translation and
+  dictionary unavailable, one status line says so.
+- **Content scripts never call the server directly** (page-origin CORS). They message
+  `background.js`, which calls `http://127.0.0.1:8765`.
+- **Testable extension logic:** pure logic for content scripts goes into classic-script files under
+  `extension/lib/` that define `globalThis.ST_<Name>` and end with
+  `if (typeof module !== 'undefined') module.exports = ...;` вЂ” loaded before `content.js` in
+  `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
+  exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
+- **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
+  `cd subtitle-tutor/server; npm test` (= `node --test "test/*.test.js"`). Tests use a temp dir via env
+  `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
+  or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
+  with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
+  is down.
+- **Conventions** (from `subtitle-tutor/CLAUDE.md`): Windows; `.ps1` with Cyrillic = UTF-8 BOM;
+  `.bat` ASCII only; all UI strings via `extension/i18n.js` (ru and en keys together); code
+  comments short English; Node в‰Ґ18 CommonJS on the server.
+- **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
+- Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
+  `node_modules`, `models`, logs. Never push.
+- Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+- **MV3 service worker lifetime** (audit 2026-12-06): `background.js` sleeps after ~30 s idle and
+  loses globals. Durable state goes to `chrome.storage.session` / `.local`; periodic work uses
+  `chrome.alarms` (min period 30 s), never long `setInterval`/`setTimeout` in the worker. Streams
+  from content scripts (MSE fragments, time reports) use a long-lived `chrome.runtime.connect` port.
+- **Extension e2e tests** (Playwright, installed in `subtitle-tutor/e2e/`, owner-approved): run with
+  `cd subtitle-tutor/e2e; npx playwright test`. They load the unpacked extension into Playwright's
+  bundled Chromium (`chromium.launchPersistentContext('', {channel:'chromium', args:[
+  '--disable-extensions-except=<ext>', '--load-extension=<ext>']})`) and use LOCAL test pages only
+  (never live YouTube). Bundled Chromium has no AAC/H.264: test media is WebM/Opus. If the Codex
+  sandbox cannot launch Chromium, write the tests anyway and say so вЂ” the controller runs them.
+
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+## rework-v2
+?? "Аудит Автономной Разработки Subtitle Tutor.pdf"
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content -Encoding UTF8 'subtitle-tutor/CLAUDE.md'
+Get-Content -Encoding UTF8 '.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-brief.md'
+rg --files --hidden subtitle-tutor/e2e -g '"'!node_modules'"' -g '"'!.git'"'
+Get-Content subtitle-tutor/extension/manifest.json
+rg -n 'Watch|journal/watch|cs:watch' subtitle-tutor/extension/background.js
+rg -n 'watch|flushWatch' subtitle-tutor/extension/content.js
+rg -n 'app\\.(get|post).*health|translate/lines|/stream/|/marks' subtitle-tutor/server -g '*.js' -g '"'!node_modules'"'
+Get-Command node,npm,ffmpeg -ErrorAction SilentlyContinue | Select-Object Name,Source
+Get-Item subtitle-tutor/server/test/fixtures/en-short.wav
+git status --ignored --short subtitle-tutor/e2e" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 1251ms:
+# Subtitle Tutor — заметки для Claude
+
+## Цель v2
+
+Subtitle Tutor v2 — личный инструмент для изучения английского методом понятного инпута (comprehensible input). Он помогает смотреть и читать то, что уже интересно, показывает субтитры, автоматически ведёт журнал времени и принимает метки для короткого разбора по запросу.
+
+### Правила против духоты
+
+1. **Ноль действий на старт.** Кнопки «начать сессию» нет. Открыл английское видео или статью — время пошло в журнал само.
+2. **Во время инпута ноль обязательных действий.** Метка — одно нажатие, и её можно не ставить вообще.
+3. **Разбор не длиннее 5–10 минут и не больше 3 пунктов.** Остальные метки уходят в пул без разбора.
+4. **Никаких карточек, тестов, упражнений и таблиц** по умолчанию.
+5. **Разбор можно пропустить.** Просмотр без разбора всё равно засчитан.
+6. **Плохой день — русский день.** Откат ничего не ломает.
+7. **Материал бросается без объяснений.** Скучно — закрыл, взял другое.
+8. **Claude не хвалит и не подгоняет.** Сухая статистика и два варианта на следующий раз.
+
+- Распознавание только локально (Whisper)
+- Одна локальная модель LM Studio `gemma-4-12b-it-qat` для всех задач (чистка, перевод, словарь, разбор, разговор).
+- Для текстовых задач можно вернуть e4b, указав `gemma-4-e4b` в `lmstudio.modelMatch`. Claude по умолчанию выключен.
+- Сначала выключать, потом удалять
+- Данные не трогать
+
+ID расширения: kpamggeaafblehkjokfphbglobgbgbgm
+
+Актуальное состояние, текущие задачи и риски смотри в **HANDOFF.md**.
+
+## Стек
+- Расширение Chrome MV3 (`extension/`): ES-модули без сборщика; `content.js` и `yt_main.js` — классические скрипты.
+- Сервер (`server/`): Node ≥18 (используется `node:sqlite`), Express, CommonJS; Python-воркеры
+  (faster-whisper, edge-tts) в `server/.venv`; Claude через Claude Code CLI; локальная LLM через LM Studio.
+- Сервер слушает `127.0.0.1:8765` (`server/config.json`).
+
+## Команды
+- Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+- Сервер: `start.bat` (или `cd server; node server.js`)
+- Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
+- Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+- Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+
+## Соглашения
+- Windows, PowerShell 5.1: без `&&`; `.ps1` с кириллицей — UTF-8 с BOM; `.bat` — только ASCII.
+- Все строки UI — через `extension/i18n.js` (ключи ru и en вместе).
+- Комментарии в коде — по-английски, кратко; общение с пользователем — по-русски.
+- Видео в `D:\mov` — файлы пользователя, только чтение.
+- Тесты не должны трогать реальный профиль `server/data/learning.db`; после тестов останавливать сервер.
+### Task E1: Playwright harness for the extension
+
+Owner-approved tooling (audit 2026-12-06). Prepares e2e checks for Tasks 5–7.
+
+- `subtitle-tutor/e2e/` already has `package.json` with `@playwright/test` (do not add other deps).
+  Add `playwright.config.js` (workers 1, timeout 60 s, testDir `tests`), `tests/helpers.js`:
+  `launchWithExtension()` → `{context, sw, extId}` (persistent context in a temp user-data dir,
+  `channel:'chromium'`, headless), and a tiny static HTTP server (node `http`) serving
+  `e2e/pages/` on a free port for the test.
+- `e2e/pages/video.html`: a page with a `<video>` playing a local WebM/Opus file
+  `e2e/pages/media/en-short.webm` (generate it from `server/test/fixtures/en-short.wav` with
+  ffmpeg in a script `e2e/pages/media/make.js`; commit the small webm) through MediaSource (so
+  `mse_tap.js` sees fragments), plus a query flag `?plain=1` for a plain `src=` video.
+- `e2e/tests/fake-server.js`: a fake Subtitle Tutor server on 127.0.0.1 (node `http`) that records
+  every request (method, path, JSON body) and answers `/health`, `/journal/watch`, `/marks`,
+  `/stream/*`, `/translate/lines` with canned JSON. The extension must be pointed at it: add a
+  `chrome.storage.local` key `serverUrl` (default `http://127.0.0.1:8765`) read by background.js
+  and the panel for the server base URL; tests set it via `sw.evaluate`.
+  Make the manifest host permission cover any 127.0.0.1 port (`http://127.0.0.1/*`) and
+  `http://localhost/*`.
+- One smoke test `tests/smoke.spec.js`: extension service worker starts; the id equals
+  `kpamggeaafblehkjokfphbglobgbgbgm`; video.html plays (currentTime advances).
+- `tests/watch.spec.js` (covers Task 5 in a real browser): play video.html ~8 s, force a flush
+  (expose `globalThis.__stFlushWatch()` in background.js for tests and call it via `sw.evaluate`) →
+  fake server got `POST /journal/watch` with seconds within ±2 s of real playing time; pause 5 s
+  → flushed seconds don't grow; `video.muted = true` while playing → not counted.
+- Document `cd subtitle-tutor/e2e; npx playwright test` in `subtitle-tutor/CLAUDE.md` «Команды».
+
+Acceptance: `npx playwright test` passes (or, if the sandbox cannot start Chromium, the report says
+so explicitly and the controller runs it).
+
+subtitle-tutor/e2e\package.json
+subtitle-tutor/e2e\package-lock.json
+{
+  "manifest_version": 3,
+  "name": "Subtitle Tutor",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqagVaKzp0ybVcQN/sSw3tKzkkTcmQ8HFofXFvJvv80/CEb6jwjXh5iEq5iAlmkRmWp7l3SXyMcjDeEfQMogn9C4+crmgWRV1lzGellEDX2fI2+aoDwZ9Tb0+eU8gWWC0Q7PPv08VVn+mTVmEWOz2xPsutzf62xmTFiP2oepiPoR3C6TzfsvIOyi3mIUt2zSj/6m5MrHlJRqFsqfrlk/wzqmuO0AUaxLRcghXVABztp4sZvcu8QwfFTYlEO3lbQmPXtuF4V7eyQNnspRVX506PebBkURqv6iwg+kMdb2Z1CCzgMTj1x+lXxpLQBXRSkdsXBvRaKM33hSHGHpNedWllwIDAQAB",
+  "description": "Р“РѕР»РѕСЃРѕРІРѕР№ СЃРѕР±РµСЃРµРґРЅРёРє РґР»СЏ РёР·СѓС‡РµРЅРёСЏ Р°РЅРіР»РёР№СЃРєРѕРіРѕ Рё СЂСѓСЃСЃРєРѕРіРѕ РїРѕ РІРёРґРµРѕ РЅР° Р»СЋР±С‹С… СЃР°Р№С‚Р°С… / Voice language tutor for any video",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": {
+    "default_title": "Subtitle Tutor",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "match_about_blank": true,
+      "js": ["lib/watch.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "match_about_blank": true,
+      "js": ["mse_tap.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["yt_main.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ],
+  "commands": {
+    "pause-listen": { "suggested_key": { "default": "Alt+S" }, "description": "РџР°СѓР·Р° Рё СЃР»СѓС€Р°С‚СЊ / Pause and listen" },
+    "seek-back": { "suggested_key": { "default": "Alt+Left" }, "description": "РќР°Р·Р°Рґ 5 СЃ / Back 5 s" },
+    "seek-forward": { "suggested_key": { "default": "Alt+Right" }, "description": "Р’РїРµСЂС‘Рґ 5 СЃ / Forward 5 s" },
+    "replay-line": { "suggested_key": { "default": "Alt+R" }, "description": "РџРѕРІС‚РѕСЂРёС‚СЊ С„СЂР°Р·Сѓ / Replay line" }
+  }
+}
+26:const WATCH_QUEUE = 'journalWatchQueue';
+27:const WATCH_ALARM = 'journalWatchFlush';
+28:const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+29:const { prorateWatchSeconds } = globalThis.ST_Watch;
+33:function serializeWatchStorage(operation) {
+39:function withWatchQueue(operation) {
+40:  return serializeWatchStorage(async () => {
+46:async function enqueueWatch(item, tab) {
+48:  const count = await serializeWatchStorage(async () => {
+52:    const seconds = prorateWatchSeconds(item, {
+63:  if (count >= 10) void flushWatchQueue();
+66:async function postWatchBatches() {
+68:    const batch = await withWatchQueue((items) => items.slice(0, 100));
+70:    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
+78:    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+82:function flushWatchQueue() {
+83:  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+88:  if (name === WATCH_ALARM) void flushWatchQueue();
+99:  serializeWatchStorage(async () => {
+173:  if (msg.type === 'cs:watch') {
+175:    enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+200:  serializeWatchStorage(() => chrome.storage.session.remove(muteKey(tabId))).catch(() => {});
+3:// Panel features use its heartbeat. The watch journal runs independently.
+27:  let watchSession = null;
+28:  const watchFrames = new Map();
+29:  let watchOwner = isTop ? window : null;
+30:  let watchGrantedAt = -Infinity;
+31:  let watchAdvertised = false;
+33:  function watchPlaying() {
+38:    const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
+40:      if (audibleScore || watchAdvertised) {
+41:        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
+42:        watchAdvertised = audibleScore > 0;
+49:    for (const [frame, candidate] of watchFrames) {
+50:      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
+56:    if (owner !== watchOwner && watchOwner !== window) {
+57:      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
+59:    watchOwner = owner;
+60:    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+64:    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
+66:      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
+67:      else watchFrames.delete(source);
+68:    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
+69:      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
+70:      watchTick();
+77:      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
+82:  function flushWatch() {
+83:    if (!watchSession) return;
+84:    const seconds = watchSession.accumulator.drain();
+86:    const { startedAt, sampledAt: endedAt } = watchSession;
+87:    watchSession.startedAt = endedAt;
+88:    watchSession.lastFlush = nowMs;
+92:    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
+97:  function watchTick(nowMs = performance.now()) {
+98:    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
+100:      flushWatch();
+101:      watchSession = null;
+119:    if (watchSession && (watchSession.video !== main || watchSession.src !== main.currentSrc ||
+120:        watchSession.key !== key || watchSession.item.day !== day ||
+121:        (watchSession.item.lang !== 'unknown' && watchSession.item.lang !== lang))) {
+122:      flushWatch();
+123:      watchSession = null;
+125:    watchSession ??= {
+129:    watchSession.item = item;
+130:    watchSession.sampledAt = date.getTime();
+131:    watchSession.accumulator.tick({
+132:      nowMs, playing: watchPlaying(),
+135:    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+149:    flushWatch();
+150:    watchSession = null;
+229:  const watchSampleEvents = ['playing', 'waiting', 'seeking', 'seeked', 'ratechange', 'volumechange', 'loadedmetadata'];
+230:  const watchFlushEvents = ['pause', 'ended'];
+231:  const sampleWatch = () => watchTick();
+233:    watchTick();
+234:    flushWatch();
+239:    for (const ev of watchSampleEvents) v.addEventListener(ev, sampleWatch);
+240:    for (const ev of watchFlushEvents) v.addEventListener(ev, sampleAndFlushWatch);
+249:    for (const ev of watchSampleEvents) v.removeEventListener(ev, sampleWatch);
+250:    for (const ev of watchFlushEvents) v.removeEventListener(ev, sampleAndFlushWatch);
+493:        watchTick();
+524:    watchSession = null;
+525:    watchGrantedAt = -Infinity;
+526:    if (watchAdvertised) {
+527:      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
+528:      watchAdvertised = false;
+546:    watchTick(nowMs);
+subtitle-tutor/server\server.js:166:app.get('/health', (req, res) => res.json({ ok: true, version: VERSION }));
+subtitle-tutor/server\server.js:300:app.post('/stream/push', wrap(async (req, res) => res.json(await streamAsr.push(req.body || {}))));
+subtitle-tutor/server\server.js:301:app.post('/stream/tick', wrap(async (req, res) => res.json(streamAsr.tick(req.body || {}))));
+subtitle-tutor/server\server.js:302:app.post('/stream/stop', wrap(async (req, res) => res.json(streamAsr.stop(req.body || {}))));
+subtitle-tutor/server\server.js:307:app.post('/translate/lines', wrap(async (req, res) => {
+subtitle-tutor/server\local\index.js:145:router.get('/stream/:hash', wrap(async (req, res) => {
+subtitle-tutor/server\test\integration\smoke.test.js:80:  await t.test('POST /stream/push, /stream/tick and /stream/stop recognize fragmented AAC', { skip: skip || false }, async () => {
+subtitle-tutor/server\test\integration\smoke.test.js:86:        const reply = await post(url, '/stream/push', {
+subtitle-tutor/server\test\integration\smoke.test.js:98:        const result = await post(url, '/stream/tick', {
+subtitle-tutor/server\test\integration\smoke.test.js:114:      assert.equal((await post(url, '/stream/stop', { videoId })).ok, true);
+subtitle-tutor/server\test\local-only.test.js:84:    ['/translate', translation], ['/translate/lines', { lines: ['Hello'] }],
+subtitle-tutor/server\test\local-only.test.js:289:    const response = fetch(url + '/translate/lines', {
+subtitle-tutor/server\test\quiet.test.js:149:  const result = await request('/translate/lines', { lines: ['Hello'], from: 'en', to: 'ru' });
+
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+!! subtitle-tutor/e2e/node_modules/
+Name         Source                          
+----         ------                          
+node.exe     C:\Program Files\nodejs\node.exe
+npm.ps1      C:\Program Files\nodejs\npm.ps1 
+en-short.wav                                 
+
+
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content subtitle-tutor/extension/background.js -TotalCount 125
+Get-Content subtitle-tutor/extension/content.js -TotalCount 155
+Get-Content subtitle-tutor/extension/lib/watch.js -TotalCount 125
+Get-Content subtitle-tutor/extension/mse_tap.js -TotalCount 175
+Get-Content subtitle-tutor/e2e/package.json
+rg -n 'ffmpeg' subtitle-tutor/server/config.json subtitle-tutor/server/test/integration/smoke.test.js
+rg -n 'settings.server|chrome.storage.local|/stream/|/translate/lines' subtitle-tutor/extension/sidepanel.js
+rg -n 'return \\{|journal/watch|router.*marks' subtitle-tutor/server/stream-asr.js subtitle-tutor/server/journal -g '*.js'
+Get-Command ffmpeg.exe -All -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath \""'$env:LOCALAPPDATA/Microsoft/WinGet/Packages" -Filter '"'*ffmpeg*' -ErrorAction SilentlyContinue
+Get-ChildItem -Name -Force subtitle-tutor/e2e
+Get-Content .gitignore" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 1138ms:
+// Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+// captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
+importScripts('lib/watch.js');
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  // Right click on the extension icon в†’ open a local video file in our player.
+  chrome.contextMenus.create({ id: 'open-player', title: 'РћС‚РєСЂС‹С‚СЊ РІРёРґРµРѕС„Р°Р№Р»вЂ¦ / Open video fileвЂ¦', contexts: ['action'] }, () => void chrome.runtime.lastError);
+});
+
+const PLAYER_URL = chrome.runtime.getURL('player.html');
+function openPlayer(hash) {
+  return chrome.tabs.create({ url: PLAYER_URL + (hash ? '?h=' + hash : '') });
+}
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId === 'open-player') openPlayer();
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+});
+
+let panelPorts = new Set();
+let captureTabId = null;
+
+// ---------------- watch journal ----------------
+const WATCH_QUEUE = 'journalWatchQueue';
+const WATCH_ALARM = 'journalWatchFlush';
+const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+const { prorateWatchSeconds } = globalThis.ST_Watch;
+let watchStorage = Promise.resolve();
+let watchFlush = null;
+
+function serializeWatchStorage(operation) {
+  const result = watchStorage.then(operation);
+  watchStorage = result.catch(() => {});
+  return result;
+}
+
+function withWatchQueue(operation) {
+  return serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(WATCH_QUEUE);
+    return operation(stored[WATCH_QUEUE] || []);
+  });
+}
+
+async function enqueueWatch(item, tab) {
+  const key = muteKey(tab.id);
+  const count = await serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
+    const items = stored[WATCH_QUEUE] || [];
+    const state = stored[key];
+    const seconds = prorateWatchSeconds(item, {
+      lastMuteChangeAt: state?.lastMuteChangeAt,
+      muted: tab.mutedInfo?.muted || state?.muted,
+    });
+    if (!seconds) return 0;
+    const id = typeof item.id === 'string' && item.id ? item.id : crypto.randomUUID();
+    if (items.some((queued) => queued.id === id)) return items.length;
+    items.push({ ...item, id, seconds });
+    await chrome.storage.session.set({ [WATCH_QUEUE]: items });
+    return items.length;
+  });
+  if (count >= 10) void flushWatchQueue();
+}
+
+async function postWatchBatches() {
+  while (true) {
+    const batch = await withWatchQueue((items) => items.slice(0, 100));
+    if (!batch.length) return;
+    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: batch }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return;
+    // Appends can run during the request. Remove only the prefix the server accepted.
+    await withWatchQueue((items) => chrome.storage.session.set({ [WATCH_QUEUE]: items.slice(batch.length) }));
+  }
+}
+
+function flushWatchQueue() {
+  watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+  return watchFlush;
+}
+
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === WATCH_ALARM) void flushWatchQueue();
+});
+chrome.alarms.get(WATCH_ALARM).then((alarm) => {
+  if (!alarm) return chrome.alarms.create(WATCH_ALARM, { periodInMinutes: 1 });
+}).catch(() => {});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!changeInfo.mutedInfo) return;
+  const muted = changeInfo.mutedInfo.muted;
+  const lastMuteChangeAt = Date.now();
+  const key = muteKey(tabId);
+  serializeWatchStorage(async () => {
+    const stored = await chrome.storage.session.get(key);
+    if (stored[key]?.muted !== muted) {
+      await chrome.storage.session.set({ [key]: { muted, lastMuteChangeAt } });
+    }
+  }).catch(() => {});
+});
+
+// ---------------- hotkeys ----------------
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (panelPorts.size) {
+    chrome.runtime.sendMessage({ type: 'bg:command', command }).catch(() => {});
+    return;
+  }
+  // Panel closed: basic video control still works.
+  const t = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!t) return;
+  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'seek-forward': { cmd: 'seekRel', value: 5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
+  if (cmd && t.url && t.url.startsWith(PLAYER_URL)) chrome.runtime.sendMessage({ type: 'player:cmd', tabId: t.id, ...cmd }).catch(() => {});
+  else if (cmd) chrome.tabs.sendMessage(t.id, { type: 'cmd', ...cmd }).catch(() => {});
+  if (command === 'pause-listen') chrome.sidePanel.open({ tabId: t.id }).catch(() => {});
+});
+
+// ---------------- side panel lifetime ----------------
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'panel') return;
+  panelPorts.add(port);
+// Content script (all frames): finds the main <video>, controls it, reports its state and subtitles
+// (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
+// Panel features use its heartbeat. The watch journal runs independently.
+(() => {
+  if (window.__subtitleTutorCS) return;
+  window.__subtitleTutorCS = true;
+
+  const isTop = window === window.top;
+  let panelSeenAt = 0;          // last heartbeat from the side panel
+  let main = null;              // main video of this frame
+  let lastTime = 0;             // currentTime before a seek
+  let ourSeekUntil = 0;         // seeks we initiated (not the user's)
+  let ourPauseUntil = 0;
+  let duckedFrom = null;        // original volume while ducked
+  let reportTimer = null;
+  let lastDomText = '';
+  let domObserver = null;
+  const sentTracks = new Map(); // track -> cue count sent
+
+  const panelActive = () => Date.now() - panelSeenAt < 20000;
+  const alive = () => !!(chrome.runtime && chrome.runtime.id);
+  const isYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
+  const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
+  const WATCH_PERIOD_MS = 15_000;
+  const pendingWatch = new Map();
+  let ytMeta = null;
+  let watchSession = null;
+  const watchFrames = new Map();
+  let watchOwner = isTop ? window : null;
+  let watchGrantedAt = -Infinity;
+  let watchAdvertised = false;
+
+  function watchPlaying() {
+    return main && !main.paused && !main.ended && !main.seeking && main.readyState >= 3;
+  }
+
+  function updateWatchOwner(score, nowMs) {
+    const audibleScore = watchPlaying() && !main.muted && main.volume > 0 && main.playbackRate > 0 ? score : 0;
+    if (!isTop) {
+      if (audibleScore || watchAdvertised) {
+        window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: audibleScore }, '*');
+        watchAdvertised = audibleScore > 0;
+      }
+      return;
+    }
+
+    let bestScore = audibleScore;
+    let owner = window;
+    for (const [frame, candidate] of watchFrames) {
+      if (nowMs - candidate.seen > 5000) watchFrames.delete(frame);
+      else if (candidate.score > bestScore) {
+        bestScore = candidate.score;
+        owner = frame;
+      }
+    }
+    if (owner !== watchOwner && watchOwner !== window) {
+      watchOwner.postMessage({ __subtitleTutor: 'watch-owner', selected: false }, '*');
+    }
+    watchOwner = owner;
+    if (owner !== window) owner.postMessage({ __subtitleTutor: 'watch-owner', selected: true }, '*');
+  }
+
+  window.addEventListener('message', ({ source, data }) => {
+    if (isTop && source?.top === window && source !== window && data?.__subtitleTutor === 'watch-candidate' &&
+        Number.isFinite(data.score) && data.score >= 0) {
+      if (data.score) watchFrames.set(source, { score: data.score, seen: performance.now() });
+      else watchFrames.delete(source);
+    } else if (!isTop && source === window.top && data?.__subtitleTutor === 'watch-owner') {
+      watchGrantedAt = data.selected === true ? performance.now() : -Infinity;
+      watchTick();
+    }
+  });
+
+  async function deliverWatch(pending, nowMs) {
+    pending.retryAt = nowMs + WATCH_PERIOD_MS;
+    try {
+      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
+      if (ack?.ok === true) pendingWatch.delete(pending.item.id);
+    } catch {}
+  }
+
+  function flushWatch() {
+    if (!watchSession) return;
+    const seconds = watchSession.accumulator.drain();
+    const nowMs = performance.now();
+    const { startedAt, sampledAt: endedAt } = watchSession;
+    watchSession.startedAt = endedAt;
+    watchSession.lastFlush = nowMs;
+    if (!seconds) return;
+    // getRandomValues is also available on HTTP pages.
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
+    pendingWatch.set(id, pending);
+    void deliverWatch(pending, nowMs);
+  }
+
+  function watchTick(nowMs = performance.now()) {
+    const ownsVideo = isTop ? watchOwner === window : nowMs - watchGrantedAt <= 5000;
+    if (!main || !ownsVideo) {
+      flushWatch();
+      watchSession = null;
+      return;
+    }
+
+    const url = new URL(location.href);
+    const urlVideoId = isYouTube && (url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/)?.[1]);
+    const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
+    const videoId = urlVideoId || meta?.videoId || '';
+    const key = videoId || url.pathname + url.search;
+    const site = url.hostname;
+    const date = new Date();
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const lang = classifyLang(isYouTube ? meta || {} : { audioLang: document.documentElement.lang });
+    const item = {
+      kind: 'video', site, channelId: meta?.channelId || site, channel: meta?.channel || site,
+      videoId: lang === 'en' ? videoId : '', title: lang === 'en' ? meta?.title || '' : '', lang, day,
+    };
+
+    if (watchSession && (watchSession.video !== main || watchSession.src !== main.currentSrc ||
+        watchSession.key !== key || watchSession.item.day !== day ||
+        (watchSession.item.lang !== 'unknown' && watchSession.item.lang !== lang))) {
+      flushWatch();
+      watchSession = null;
+    }
+    watchSession ??= {
+      video: main, src: main.currentSrc, key, accumulator: createWatchAccumulator(),
+      lastFlush: nowMs, startedAt: date.getTime(),
+    };
+    watchSession.item = item;
+    watchSession.sampledAt = date.getTime();
+    watchSession.accumulator.tick({
+      nowMs, playing: watchPlaying(),
+      muted: main.muted, volume: main.volume, rate: main.playbackRate, visible: !document.hidden,
+    });
+    if (nowMs - watchSession.lastFlush >= WATCH_PERIOD_MS) flushWatch();
+  }
+
+  function send(msg) {
+    if (!alive()) return stop();
+    if (msg.type === 'cs:event' && !panelActive()) return;
+    try {
+      chrome.runtime.sendMessage(msg).catch(() => {});
+    } catch {
+      stop();
+    }
+  }
+
+  function stop() {
+    flushWatch();
+    watchSession = null;
+    if (!pendingWatch.size) clearInterval(reportTimer);
+    domObserver && domObserver.disconnect();
+  }
+
+  // ---------------- video discovery ----------------
+// Watch accounting shared by the content script and Node tests.
+(() => {
+  function createWatchAccumulator() {
+    let previousMs;
+    let wasPlaying = false;
+    let seconds = 0;
+    return {
+      tick({ nowMs, playing, muted, volume, rate }) {
+        const audible = playing && !muted && volume > 0 && rate > 0;
+        const gap = nowMs - previousMs;
+        if (audible && wasPlaying && gap > 0 && gap <= 5000) seconds += gap / 1000;
+        previousMs = nowMs;
+        wasPlaying = audible;
+      },
+      drain() {
+        const elapsed = seconds;
+        seconds = 0;
+        return elapsed;
+      },
+    };
+  }
+
+  function classifyLang(meta = {}, cfg = {}) {
+    const normalize = (value) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+    const channelId = normalize(meta.channelId);
+    const channel = normalize(meta.channel);
+    const exclusions = cfg.journal?.excludeChannels;
+    if (normalize(meta.category) === 'music' || (Array.isArray(exclusions) && exclusions.some((entry) => {
+      const value = normalize(entry);
+      return value && (value === channelId || value === channel);
+    }))) return 'excluded';
+    const match = /^([a-z]{2})(?:[-_][a-z0-9]+)*$/.exec(normalize(meta.audioLang));
+    return match?.[1] || 'unknown';
+  }
+
+  function prorateWatchSeconds({ seconds, startedAt, endedAt }, { muted, lastMuteChangeAt } = {}) {
+    if (muted || !Number.isFinite(seconds) || seconds <= 0) return 0;
+    if (!Number.isFinite(lastMuteChangeAt) || !Number.isFinite(startedAt) || !Number.isFinite(endedAt) ||
+        endedAt <= startedAt || lastMuteChangeAt < startedAt || lastMuteChangeAt > endedAt) return seconds;
+    return seconds * (endedAt - lastMuteChangeAt) / (endedAt - startedAt);
+  }
+
+  const watch = { createWatchAccumulator, classifyLang, prorateWatchSeconds };
+  globalThis.ST_Watch = watch;
+  if (typeof module !== 'undefined') module.exports = watch;
+})();
+// MAIN world, all frames. Taps the audio that the page's own player has already downloaded and buffered
+// ahead (Media Source Extensions), so the server can recognize speech before it is heard. Nothing is
+// fetched: these are the bytes the player appended to its audio SourceBuffer. Recent fragments are kept
+// in memory; they go out (window.postMessage -> content.js -> side panel -> server) only while the
+// panel asks for them.
+(() => {
+  if (window.__stMseTap || typeof MediaSource === 'undefined' || typeof SourceBuffer === 'undefined') return;
+  window.__stMseTap = true;
+
+  const MAX_BYTES = 4 * 1024 * 1024; // ~4 min of typical AAC audio: more than players buffer ahead
+  const msUrl = new WeakMap(); // MediaSource -> blob: URL it was attached by
+  const meta = new WeakMap(); // audio SourceBuffer -> {id, mime, ms, init}
+  let nextId = 1;
+  let kept = []; // {id, mime, src, start, end, init, data}
+  let bytes = 0;
+  let forward = false;
+
+  const origUrl = URL.createObjectURL;
+  URL.createObjectURL = function (obj) {
+    const url = origUrl.apply(this, arguments);
+    try {
+      if (obj instanceof MediaSource) msUrl.set(obj, url);
+    } catch {}
+    return url;
+  };
+
+  const origAdd = MediaSource.prototype.addSourceBuffer;
+  MediaSource.prototype.addSourceBuffer = function (mime) {
+    const sb = origAdd.apply(this, arguments);
+    // audio-only buffers: a muxed video buffer would mean keeping the whole video
+    if (/^audio\//i.test(String(mime))) meta.set(sb, { id: nextId++, mime: String(mime), ms: this, init: null });
+    return sb;
+  };
+
+  const ranges = (sb) => {
+    const r = [];
+    try {
+      for (let i = 0; i < sb.buffered.length; i++) r.push([sb.buffered.start(i), sb.buffered.end(i)]);
+    } catch {}
+    return r;
+  };
+  // parts of `after` not covered by `before` (the player may evict old data in the same step)
+  function added(before, after) {
+    const out = [];
+    for (let [s, e] of after) {
+      for (const [bs, be] of before) {
+        if (be <= s || bs >= e) continue;
+        if (bs > s) out.push([s, bs]);
+        s = Math.max(s, be);
+      }
+      if (e > s) out.push([s, e]);
+    }
+    return out.filter(([s, e]) => e - s > 0.05);
+  }
+  const isInit = (u8) => {
+    const box = String.fromCharCode(u8[4], u8[5], u8[6], u8[7]);
+    return box === 'ftyp' || box === 'moov' || (u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3);
+  };
+
+  function post(f) {
+    window.postMessage({ __stMse: 'frag', id: f.id, mime: f.mime, src: f.src, start: f.start, end: f.end, init: f.init, data: f.data }, '*');
+  }
+
+  function keep(f) {
+    kept.push(f);
+    bytes += f.data.byteLength;
+    while (bytes > MAX_BYTES && kept.length > 1) bytes -= kept.shift().data.byteLength;
+    if (forward) post(f);
+  }
+
+  const origAppend = SourceBuffer.prototype.appendBuffer;
+  SourceBuffer.prototype.appendBuffer = function (data) {
+    const m = meta.get(this);
+    if (m) {
+      try {
+        const src = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const copy = src.slice().buffer; // the player may reuse its buffer
+        const before = ranges(this);
+        const init = src.length >= 8 && isInit(src);
+        this.addEventListener(
+          'updateend',
+          () => {
+            const parts = added(before, ranges(this));
+            if (!parts.length) {
+              if (init) m.init = copy; // initialization segment: needed to decode the fragments after it
+              return;
+            }
+            // a fragment that carries its own header decodes without the stored one
+            const f = { id: m.id, mime: m.mime, src: msUrl.get(m.ms) || '', start: parts[0][0], end: parts[parts.length - 1][1], init: init ? null : m.init, data: copy };
+            keep(f);
+          },
+          { once: true }
+        );
+      } catch {}
+    }
+    return origAppend.apply(this, arguments);
+  };
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || typeof e.data.__stMse !== 'string') return;
+    if (e.data.__stMse === 'on') {
+      forward = true;
+      // what is still ahead of (or just behind) the playback position of the video it belongs to
+      const pos = new Map();
+      for (const v of document.querySelectorAll('video')) if (v.src) pos.set(v.src, v.currentTime);
+      kept.filter((f) => !pos.has(f.src) || f.end > pos.get(f.src) - 5).forEach(post);
+    } else if (e.data.__stMse === 'off') {
+      forward = false;
+    }
+  });
+})();
+{
+  "name": "subtitle-tutor-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright end-to-end tests for the Subtitle Tutor extension (local test pages, no live sites)",
+  "type": "commonjs",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}
+subtitle-tutor/server/config.json:69:    "ffmpeg": "",
+40:  const { settings } = await chrome.storage.local.get('settings');
+47:  chrome.storage.local.set({ settings: S });
+237:      chrome.storage.local.set({ ['tr:' + videoId]: keep });
+243:  const got = await chrome.storage.local.get(key);
+481:// Look-ahead recognition from the player's own buffer (mse_tap.js -> /stream/*): the text is ready
+503:  api('/stream/stop', { videoId: s.videoId }).catch(() => {});
+512:    .then(() => api('/stream/push', { videoId: s.videoId, sb: m.sb, mime: m.mime, start: m.start, end: m.end, init: m.init, data: m.data }, { timeoutMs: 30000 }))
+524:    const r = await api('/stream/tick', { videoId: s.videoId, t: n ? n.t : null, paused: !n || n.paused, rate: n ? n.rate : 1, since: s.since }, { timeoutMs: 5000 });
+772:  const got = await chrome.storage.local.get(key);
+781:  chatSaveTimer = setTimeout(() => chatVideo && chrome.storage.local.set({ [key]: data }), 500);
+1390:    const r = await api('/translate/lines', { lines: [text], from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
+1439:    const r = await api('/translate/lines', { lines: miss, from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
+1840:  const { recentFiles = [] } = await chrome.storage.local.get('recentFiles');
+1841:  const pos = recentFiles.length ? await chrome.storage.local.get(recentFiles.map((f) => 'pos:' + f.hash)) : {};
+rg: subtitle-tutor/server/journal: Не удается найти указанный файл. (os error 2)
+subtitle-tutor/server/stream-asr.js:78:  if (pcm.length < RATE / 5) return { ok: true, skipped: true };
+subtitle-tutor/server/stream-asr.js:93:  return { ok: true };
+subtitle-tutor/server/stream-asr.js:142:  return { g, len, full };
+subtitle-tutor/server/stream-asr.js:280:  if (!j) return { status: 'none' };
+subtitle-tutor/server/stream-asr.js:294:  return {
+subtitle-tutor/server/stream-asr.js:307:  return { ok: true };
+node_modules
+package-lock.json
+package.json
+# РўСЏР¶С‘Р»РѕРµ Рё РіРµРЅРµСЂРёСЂСѓРµРјРѕРµ (РѕСЃРЅРѕРІРЅС‹Рµ РїСЂР°РІРёР»Р° РїСЂРѕРµРєС‚Р° вЂ” РІ subtitle-tutor/.gitignore)
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+
+# Р›РѕРєР°Р»СЊРЅС‹Рµ РЅР°СЃС‚СЂРѕР№РєРё Рё СЃРµРєСЂРµС‚С‹
+.claude/settings.local.json
+.env
+.env.*
+*.key
+*.pem
+
+# Р’СЂРµРјРµРЅРЅС‹Рµ С„Р°Р№Р»С‹ Р°РіРµРЅС‚РѕРІ (Codex Рё С‚.Рї.)
+.codex-out/
+
+# РњСѓСЃРѕСЂ РћРЎ Рё СЂРµРґР°РєС‚РѕСЂРѕРІ
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.superpowers/
+test-results/
+playwright-report/
+
+exec
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+[скрыто при публикации: касалось файлов и путей вне проекта]
+codex
+The panel already reads `settings.server`. I’ll use that setting for journal uploads and pause the test video after eight seconds so the content script queues its watch time before the test flushes the worker.
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\CLAUDE.md
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\playwright.config.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\background.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\extension\manifest.json
+diff --git a/subtitle-tutor/CLAUDE.md b/subtitle-tutor/CLAUDE.md
+index 9633116f655d4256b6fad3d12c013ba7b2cecb5b..d1d1564f2a57c95bb20261a1ed7fa7cd09054c78
+--- a/subtitle-tutor/CLAUDE.md
++++ b/subtitle-tutor/CLAUDE.md
+@@ -35,6 +35,7 @@
+ - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+ - Сервер: `start.bat` (или `cd server; node server.js`)
+ - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
++- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+ - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+ - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+ 
+diff --git a/subtitle-tutor/e2e/playwright.config.js b/subtitle-tutor/e2e/playwright.config.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4679c4e9621e57f7aa32b86c020eb5d4f2bb2e1c
+--- /dev/null
++++ b/subtitle-tutor/e2e/playwright.config.js
+@@ -0,0 +1,7 @@
++const { defineConfig } = require('@playwright/test');
++
++module.exports = defineConfig({
++  testDir: 'tests',
++  workers: 1,
++  timeout: 60_000,
++});
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f4dbae540ccce9c7aa622ebed9d84da8988b627
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -0,0 +1,108 @@
++const http = require('node:http');
++const os = require('node:os');
++const path = require('node:path');
++const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { chromium, test: base } = require('@playwright/test');
++const { startFakeServer } = require('./fake-server');
++
++const extensionDir = path.resolve(__dirname, '../../extension');
++const pagesDir = path.resolve(__dirname, '../pages');
++const contentTypes = {
++  '.html': 'text/html; charset=utf-8',
++  '.webm': 'audio/webm',
++};
++
++async function launchWithExtension() {
++  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
++  let context;
++  async function close() {
++    try {
++      await context?.close();
++    } finally {
++      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
++    }
++  }
++  try {
++    context = await chromium.launchPersistentContext(profile, {
++      channel: 'chromium',
++      headless: true,
++      args: [
++        '--disable-extensions-except=' + extensionDir,
++        '--load-extension=' + extensionDir,
++      ],
++    });
++    const sw = context.serviceWorkers()[0] ||
++      await context.waitForEvent('serviceworker', { timeout: 15_000 });
++    return { context, sw, extId: new URL(sw.url()).hostname, close };
++  } catch (error) {
++    await close();
++    throw error;
++  }
++}
++
++async function startStaticServer() {
++  const server = http.createServer(async (req, res) => {
++    try {
++      const { pathname } = new URL(req.url, 'http://127.0.0.1');
++      const file = path.resolve(pagesDir, '.' + pathname);
++      const contentType = contentTypes[path.extname(file)];
++      if (!contentType || !file.startsWith(pagesDir + path.sep)) {
++        res.writeHead(404).end();
++        return;
++      }
++      const data = await readFile(file);
++      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length });
++      res.end(data);
++    } catch (error) {
++      res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
++    }
++  });
++  return startLoopbackServer(server);
++}
++
++async function startLoopbackServer(server) {
++  await new Promise((resolve, reject) => {
++    server.once('error', reject);
++    server.listen(0, '127.0.0.1', resolve);
++  });
++  return {
++    url: 'http://127.0.0.1:' + server.address().port,
++    close: () => new Promise((resolve, reject) => {
++      server.close((error) => error ? reject(error) : resolve());
++      server.closeAllConnections();
++    }),
++  };
++}
++
++const test = base.extend({
++  staticServer: async ({}, use) => {
++    const server = await startStaticServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  fakeServer: async ({}, use) => {
++    const server = await startFakeServer(startLoopbackServer);
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  extension: async ({ fakeServer }, use) => {
++    const extension = await launchWithExtension();
++    try {
++      await extension.sw.evaluate(async (server) => {
++        const { settings } = await chrome.storage.local.get('settings');
++        await chrome.storage.local.set({ settings: { ...settings, server } });
++      }, fakeServer.url);
++      await use(extension);
++    } finally {
++      await extension.close();
++    }
++  },
++});
++
++module.exports = { launchWithExtension, startStaticServer, test };
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 75a16d3fa7fd693e249dcf22c5326efe059496ca..1cfda5e6bf8c7be462b280b3a8ae969e82301520
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -25,6 +25,7 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+@@ -67,7 +68,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++    const { settings } = await chrome.storage.local.get('settings');
++    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
++    const response = await fetch(server + '/journal/watch', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ items: batch }),
+@@ -83,6 +86,7 @@
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
++globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+   if (name === WATCH_ALARM) void flushWatchQueue();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 636ced7734a8eb681d858ed5b6f40c9f8f17a331..6ed880ee12217ba4e12295148b62972375a9f8bc
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -6,7 +6,7 @@
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
++  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\pages\media\make.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\pages\video.html
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\fake-server.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\smoke.spec.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\watch.spec.js
+diff --git a/subtitle-tutor/CLAUDE.md b/subtitle-tutor/CLAUDE.md
+index 9633116f655d4256b6fad3d12c013ba7b2cecb5b..d1d1564f2a57c95bb20261a1ed7fa7cd09054c78
+--- a/subtitle-tutor/CLAUDE.md
++++ b/subtitle-tutor/CLAUDE.md
+@@ -35,6 +35,7 @@
+ - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+ - Сервер: `start.bat` (или `cd server; node server.js`)
+ - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
++- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+ - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+ - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+ 
+diff --git a/subtitle-tutor/e2e/pages/media/make.js b/subtitle-tutor/e2e/pages/media/make.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c371a3e6191e8f9ed85bba3375a1a4942a8befb2
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/media/make.js
+@@ -0,0 +1,10 @@
++const { execFileSync } = require('node:child_process');
++const path = require('node:path');
++
++const source = path.resolve(__dirname, '../../../server/test/fixtures/en-short.wav');
++const output = path.join(__dirname, 'en-short.webm');
++execFileSync(process.env.FFMPEG || 'ffmpeg', [
++  '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
++  '-stream_loop', '-1', '-i', source, '-t', '24',
++  '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', output,
++], { stdio: 'inherit' });
+diff --git a/subtitle-tutor/e2e/pages/video.html b/subtitle-tutor/e2e/pages/video.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4d06219bcc5bb503683948a7cb123ea5844038c
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/video.html
+@@ -0,0 +1,38 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Subtitle Tutor test video</title>
++</head>
++<body>
++  <video width="640" height="360" controls></video>
++  <script>
++    const video = document.querySelector('video');
++    const file = 'media/en-short.webm';
++
++    async function setSource() {
++      if (new URLSearchParams(location.search).get('plain') === '1') {
++        video.src = file;
++        return;
++      }
++
++      const response = await fetch(file);
++      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
++      const data = await response.arrayBuffer();
++      const source = new MediaSource();
++      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
++      video.src = URL.createObjectURL(source);
++      await opened;
++      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
++      await new Promise((resolve, reject) => {
++        buffer.addEventListener('updateend', resolve, { once: true });
++        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
++        buffer.appendBuffer(data);
++      });
++      source.endOfStream();
++    }
++
++    window.videoReady = setSource();
++  </script>
++</body>
++</html>
+diff --git a/subtitle-tutor/e2e/playwright.config.js b/subtitle-tutor/e2e/playwright.config.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4679c4e9621e57f7aa32b86c020eb5d4f2bb2e1c
+--- /dev/null
++++ b/subtitle-tutor/e2e/playwright.config.js
+@@ -0,0 +1,7 @@
++const { defineConfig } = require('@playwright/test');
++
++module.exports = defineConfig({
++  testDir: 'tests',
++  workers: 1,
++  timeout: 60_000,
++});
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..03d6499284a3670807b3bf380873023f37b4165f
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -0,0 +1,62 @@
++const http = require('node:http');
++
++async function startLoopbackServer(server) {
++  await new Promise((resolve, reject) => {
++    server.once('error', reject);
++    server.listen(0, '127.0.0.1', resolve);
++  });
++  return {
++    url: 'http://127.0.0.1:' + server.address().port,
++    close: () => new Promise((resolve, reject) => {
++      server.close((error) => error ? reject(error) : resolve());
++      server.closeAllConnections();
++    }),
++  };
++}
++
++async function startFakeServer() {
++  const requests = [];
++  const server = http.createServer(async (req, res) => {
++    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
++    const record = { method: req.method, path, body: null };
++    requests.push(record);
++    res.setHeader('Content-Type', 'application/json');
++    try {
++      const chunks = [];
++      for await (const chunk of req) chunks.push(chunk);
++      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++    } catch {
++      res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
++      return;
++    }
++
++    let response;
++    switch (path) {
++      case '/health':
++        response = { ok: true, version: 'e2e' };
++        break;
++      case '/journal/watch':
++        response = { ok: true };
++        break;
++      case '/marks':
++        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
++        break;
++      case '/stream/tick':
++        response = { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' };
++        break;
++      case '/translate/lines':
++        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
++        break;
++      default:
++        if (path.startsWith('/stream/')) response = { ok: true };
++    }
++    if (!response) {
++      res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
++      return;
++    }
++    res.end(JSON.stringify(response));
++  });
++  return { ...await startLoopbackServer(server), requests };
++}
++
++module.exports = { startFakeServer, startLoopbackServer };
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..094b21527a35cc058a143f5bfa4ac70cb52e8fb7
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -0,0 +1,94 @@
++const http = require('node:http');
++const os = require('node:os');
++const path = require('node:path');
++const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { chromium, test: base } = require('@playwright/test');
++const { startFakeServer, startLoopbackServer } = require('./fake-server');
++
++const extensionDir = path.resolve(__dirname, '../../extension');
++const pagesDir = path.resolve(__dirname, '../pages');
++const contentTypes = {
++  '.html': 'text/html; charset=utf-8',
++  '.webm': 'audio/webm',
++};
++
++async function launchWithExtension() {
++  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
++  let context;
++  async function close() {
++    try {
++      await context?.close();
++    } finally {
++      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
++    }
++  }
++  try {
++    context = await chromium.launchPersistentContext(profile, {
++      channel: 'chromium',
++      headless: true,
++      args: [
++        '--disable-extensions-except=' + extensionDir,
++        '--load-extension=' + extensionDir,
++      ],
++    });
++    const sw = context.serviceWorkers()[0] ||
++      await context.waitForEvent('serviceworker', { timeout: 15_000 });
++    return { context, sw, extId: new URL(sw.url()).hostname, close };
++  } catch (error) {
++    await close();
++    throw error;
++  }
++}
++
++async function startStaticServer() {
++  const server = http.createServer(async (req, res) => {
++    try {
++      const { pathname } = new URL(req.url, 'http://127.0.0.1');
++      const file = path.resolve(pagesDir, '.' + pathname);
++      const contentType = contentTypes[path.extname(file)];
++      if (!contentType || !file.startsWith(pagesDir + path.sep)) {
++        res.writeHead(404).end();
++        return;
++      }
++      const data = await readFile(file);
++      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length });
++      res.end(data);
++    } catch (error) {
++      res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
++    }
++  });
++  return startLoopbackServer(server);
++}
++
++const test = base.extend({
++  staticServer: async ({}, use) => {
++    const server = await startStaticServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  fakeServer: async ({}, use) => {
++    const server = await startFakeServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  extension: async ({ fakeServer }, use) => {
++    const extension = await launchWithExtension();
++    try {
++      await extension.sw.evaluate(async (server) => {
++        const { settings } = await chrome.storage.local.get('settings');
++        await chrome.storage.local.set({ settings: { ...settings, server } });
++      }, fakeServer.url);
++      await use(extension);
++    } finally {
++      await extension.close();
++    }
++  },
++});
++
++module.exports = { launchWithExtension, startStaticServer, test };
+diff --git a/subtitle-tutor/e2e/tests/smoke.spec.js b/subtitle-tutor/e2e/tests/smoke.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a427ee681e8b6663b00b3a36bc6110868e62458
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/smoke.spec.js
+@@ -0,0 +1,38 @@
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('extension worker starts and the local video plays in both modes', async ({ extension, staticServer }) => {
++  const { context, sw, extId } = extension;
++  expect(sw.url()).toBe(`chrome-extension://${extId}/background.js`);
++  expect(extId).toBe('kpamggeaafblehkjokfphbglobgbgbgm');
++  expect(await sw.evaluate(() => chrome.runtime.id)).toBe(extId);
++
++  const page = await context.newPage();
++  await page.addInitScript(() => {
++    window.mseFragment = new Promise((resolve) => {
++      window.addEventListener('message', ({ data }) => {
++        if (data?.__stMse === 'frag') resolve({ mime: data.mime, size: data.data.byteLength, src: data.src });
++      });
++    });
++  });
++  const video = page.locator('video');
++
++  for (const suffix of ['', '?plain=1']) {
++    await page.goto(staticServer.url + '/video.html' + suffix);
++    await page.evaluate(() => window.videoReady);
++    await video.evaluate((element) => element.play());
++    await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.5);
++    const src = await video.evaluate((element) => element.currentSrc);
++    if (suffix) {
++      expect(src).toBe(staticServer.url + '/media/en-short.webm');
++    } else {
++      expect(src).toMatch(/^blob:/);
++      const fragment = await page.evaluate(() => {
++        window.postMessage({ __stMse: 'on' }, '*');
++        return window.mseFragment;
++      });
++      expect(fragment).toEqual({ mime: 'audio/webm; codecs="opus"', size: expect.any(Number), src });
++      expect(fragment.size).toBeGreaterThan(0);
++    }
++  }
++});
+diff --git a/subtitle-tutor/e2e/tests/watch.spec.js b/subtitle-tutor/e2e/tests/watch.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..825f6e64713831f6bfca29a0cbe07304e827d530
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/watch.spec.js
+@@ -0,0 +1,58 @@
++const { setTimeout: delay } = require('node:timers/promises');
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('watch journal counts audible playback and excludes paused and muted time', async ({
++  extension, staticServer, fakeServer,
++}) => {
++  const { context, sw } = extension;
++  const page = await context.newPage();
++  await page.goto(staticServer.url + '/video.html');
++  await page.evaluate(() => window.videoReady);
++  const video = page.locator('video');
++  const watchItems = () => fakeServer.requests
++    .filter(({ method, path, body }) => method === 'POST' && path === '/journal/watch' && body)
++    .flatMap(({ body }) => body.items);
++  const totalSeconds = () => watchItems().reduce((sum, item) => sum + item.seconds, 0);
++  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
++
++  await video.evaluate((element) => element.play());
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
++  const audibleTime = await video.evaluate((element) => {
++    element.pause();
++    return element.currentTime;
++  });
++  await expect.poll(async () => {
++    await flush();
++    return totalSeconds();
++  }).toBeGreaterThanOrEqual(audibleTime - 2);
++  expect(totalSeconds()).toBeLessThanOrEqual(audibleTime + 2);
++  expect(watchItems()).toEqual(expect.arrayContaining([
++    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
++  ]));
++  const baseline = totalSeconds();
++
++  await delay(5000);
++  // Drain any content-side accumulation at the end of the paused interval.
++  await video.evaluate((element) => element.dispatchEvent(new Event('pause')));
++  const assertUnchanged = async () => {
++    // Allow the content script's asynchronous enqueue to reach the worker.
++    for (let attempt = 0; attempt < 4; attempt++) {
++      await delay(250);
++      await flush();
++      expect(totalSeconds()).toBe(baseline);
++    }
++  };
++  await assertUnchanged();
++
++  const mutedStart = await video.evaluate(async (element) => {
++    element.muted = true;
++    const start = element.currentTime;
++    await element.play();
++    return start;
++  });
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
++    .toBeGreaterThanOrEqual(mutedStart + 5);
++  await video.evaluate((element) => element.pause());
++  await assertUnchanged();
++});
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 75a16d3fa7fd693e249dcf22c5326efe059496ca..1cfda5e6bf8c7be462b280b3a8ae969e82301520
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -25,6 +25,7 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+@@ -67,7 +68,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++    const { settings } = await chrome.storage.local.get('settings');
++    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
++    const response = await fetch(server + '/journal/watch', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ items: batch }),
+@@ -83,6 +86,7 @@
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
++globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+   if (name === WATCH_ALARM) void flushWatchQueue();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 636ced7734a8eb681d858ed5b6f40c9f8f17a331..6ed880ee12217ba4e12295148b62972375a9f8bc
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -6,7 +6,7 @@
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
++  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npx.cmd playwright test' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'node pages/media/make.js' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+ exited 1 in 96ms:
+node:child_process:981
+    throw err;
+    ^
+
+<ref *1> Error: spawnSync ffmpeg ENOENT
+    at Object.spawnSync (node:internal/child_process:1160:20)
+    at spawnSync (node:child_process:928:24)
+    at execFileSync (node:child_process:971:15)
+    at Object.<anonymous> (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\pages\media\make.js:6:1)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'spawnSync ffmpeg',
+  path: 'ffmpeg',
+  spawnargs: [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-y',
+    '-stream_loop',
+    '-1',
+    '-i',
+    'C:\\Users\\adm\\Desktop\\subTutorV2\\subtitle-tutor\\server\\test\\fixtures\\en-short.wav',
+    '-t',
+    '24',
+    '-c:a',
+    'libopus',
+    '-b:a',
+    '24k',
+    '-f',
+    'webm',
+    'C:\\Users\\adm\\Desktop\\subTutorV2\\subtitle-tutor\\e2e\\pages\\media\\en-short.webm'
+  ],
+  error: [Circular *1],
+  status: null,
+  signal: null,
+  output: null,
+  pid: 0,
+  stdout: undefined,
+  stderr: undefined
+}
+
+Node.js v24.20.0
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$e1Scripts = @('"'subtitle-tutor/extension/background.js', 'subtitle-tutor/e2e/playwright.config.js', 'subtitle-tutor/e2e/pages/media/make.js') + @(Get-ChildItem subtitle-tutor/e2e/tests -Filter '*.js' | ForEach-Object { "'$_.FullName })
+foreach ($e1Script in $e1Scripts) {
+  node --check $e1Script
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+Write-Output ("Syntax passed for " + $e1Scripts.Count + " JavaScript files")
+node -e "const fs=require('"'node:fs');const vm=require('node:vm'); const html=fs.readFileSync('subtitle-tutor/e2e/pages/video.html','utf8');new vm.Script(html.match(/<script>([\\\\s\\\\S]*?)<\\\\/script>/)[1]);JSON.parse(fs.readFileSync('subtitle-tutor/extension/manifest.json','utf8'));console.log('Inline JavaScript and manifest parsed');\"" in C:\Users\adm\Desktop\subTutorV2
+exec
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content subtitle-tutor/extension/content.js | Select-Object -Skip 440 -First 95
+Get-Content subtitle-tutor/extension/sidepanel.js -TotalCount 68
+rg -n 'app.use.*journal|marks' subtitle-tutor/server -g '"'!node_modules'"' -g '"'!.venv'"' -g '"'!data'"'
+Get-ChildItem 'C:/Program Files/Google/Chrome/Application' -Filter chrome.exe -ErrorAction SilentlyContinue
+Get-ChildItem 'C:/Program Files (x86)/VideoLAN/VLC' -Filter '*ffmpeg*' -ErrorAction SilentlyContinue
+Get-Content -Encoding UTF8 docs/plans/2026-12-06-rework-v2-impl.md | ForEach-Object {
+  if ("'$_ -match '"'"'^## '"') { "'$e1Section = $_ -match '"'"'^## (Global constraints|Owner decisions)'"' }
+  if ("'$e1Section) { $_ }
+}' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 314ms:
+    duckedFrom = null;
+  }
+
+  // ---------------- hotkeys (only while the panel is open) ----------------
+  let pttDown = false;
+  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!panelActive() || !e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!pttDown && !e.repeat) {
+          pttDown = true;
+          send({ type: 'cs:hotkey', key: 'ptt', phase: 'down' });
+        }
+        return;
+      }
+      const key = HOTKEYS[e.code];
+      if (key) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) send({ type: 'cs:hotkey', key, phase: 'down' });
+      }
+    },
+    true
+  );
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (pttDown && (e.code === 'Space' || e.key === 'Alt')) {
+        pttDown = false;
+        e.preventDefault();
+        send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+      }
+    },
+    true
+  );
+  window.addEventListener('blur', () => {
+    if (pttDown) {
+      pttDown = false;
+      send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+    }
+  });
+
+  // ---------------- YouTube metadata and transcript relay ----------------
+  if (isTop && isYouTube) {
+    window.addEventListener('message', (e) => {
+      if (e.source !== window || !e.data) return;
+      if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
+        ytMeta = e.data;
+        watchTick();
+      }
+      if (e.data.__subtitleTutor === 'yt-transcript' && panelActive()) {
+        const { videoId, lang, kind, lines, error } = e.data;
+        send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+      }
+    });
+    window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
+  }
+
+  // ---------------- buffered audio of the player (mse_tap.js, MAIN world -> side panel) ----------------
+  const b64 = (buf) => {
+    const u8 = new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data.__stMse !== 'frag' || !panelActive()) return;
+    const f = e.data;
+    // only the main video's buffer, not an ad player's
+    if (!main || (f.src && main.currentSrc !== f.src)) return;
+    send({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
+  });
+
+  // ---------------- SPA navigation (top frame) ----------------
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) sampleAndFlushWatch();
+  });
+  window.addEventListener('pagehide', () => {
+    sampleAndFlushWatch();
+    watchSession = null;
+    watchGrantedAt = -Infinity;
+    if (watchAdvertised) {
+      window.top.postMessage({ __subtitleTutor: 'watch-candidate', score: 0 }, '*');
+      watchAdvertised = false;
+    }
+  });
+  let lastUrl = location.href;
+  reportTimer = setInterval(() => {
+    const nowMs = performance.now();
+    for (const pending of pendingWatch.values()) {
+      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+// Side panel: the "brain" of the extension. Tracks the main video of the active tab, keeps the
+// transcript tied to video time, records the microphone (push-to-talk / hands-free VAD), talks to
+// the local server (/transcribe, /chat, /tts, /proactive, ...), plays answers with video ducking.
+import { t, setLang, applyI18n } from './i18n.js';
+import { PcmCapture, Vad, encodeWav, Player } from './audio.js';
+import { createLearning } from './learning-panel.js';
+import { createTabAsr } from './tabasr.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ============================================================ settings
+const DEFAULTS = {
+  pair: 'ru-en',
+  uiLang: 'ru',
+  voices: { ru: 'ru-RU-SvetlanaNeural', en: 'en-US-JennyNeural' },
+  rate: 0,
+  mode: 'quiet',
+  questionEveryMin: 5,
+  askOnPause: true,
+  askOnLongLine: true,
+  micMode: 'ptt',
+  userSpeech: 'pause',
+  autoResume: true,
+  autoAsr: true,
+  duckLevel: 0.2,
+  server: 'http://127.0.0.1:8765',
+  profile: 'balance',
+  allLocal: false,
+  routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
+};
+let S = structuredClone(DEFAULTS);
+let features = null;
+let claudeEnabled = false;
+const companion = () => features?.companionMode && S.mode === 'companion';
+const proactiveEnabled = () => features?.proactive && companion();
+const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
+const targetLang = () => (S.pair === 'en-ru' ? 'ru' : 'en');
+
+async function loadSettings() {
+  const { settings } = await chrome.storage.local.get('settings');
+  S = { ...structuredClone(DEFAULTS), ...(settings || {}) };
+  S.voices = { ...DEFAULTS.voices, ...(settings && settings.voices) };
+  S.routing = { ...DEFAULTS.routing, ...(settings && settings.routing) };
+  setLang(S.uiLang);
+}
+function saveSettings() {
+  chrome.storage.local.set({ settings: S });
+}
+// Server-side part of the settings (routing, profile, TTS).
+function pushServerSettings(extra = {}) {
+  const routing = claudeEnabled ? { routing: S.routing, allLocal: S.allLocal } : {};
+  return api('/settings', { ...routing, tts: { voices: S.voices, rate: S.rate }, ...extra }).catch(() => {});
+}
+
+// ============================================================ server API
+const localStatusKey = (error) => {
+  if (error.body?.error === 'local_unavailable') return 'local_down';
+  if (error.body?.error === 'local_busy') return 'local_busy';
+  return null;
+};
+const TRANSLATION_BACKOFF_MS = 30000;
+let localRetryAfter = 0;
+let localNotice = null;
+
+async function api(path, body, { timeoutMs = 120000, raw } = {}) {
+  const server = S.server;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+subtitle-tutor/server\prompts.js:142:    lines.push('[TRANSCRIPT around the current moment; ">>" marks the line at the current time]');
+subtitle-tutor/server\server.js:66:app.use('/journal', journal);
+subtitle-tutor/server\learning\assess.js:412:      // neutral reaction (no right/wrong marks); now and then a useful phrase on the topic
+subtitle-tutor/server\learning\passive.js:3:// questions (Claude marks them in its reply), mistakes in the learner's speech and writing, practice time.
+
+
+    Каталог: C:\Program Files\Google\Chrome\Application
+
+
+Mode                 LastWriteTime         Length Name                                                                 
+----                 -------------         ------ ----                                                                 
+-a----        01.12.2026      4:56        4264600 chrome.exe                                                           
+## Owner decisions (2026-12-06)
+
+1. English input = YouTube audio-track language (from the player response) + an exclusion list of
+   channels in config; YouTube category "Music" is excluded automatically.
+2. Own subtitles are drawn OVER THE VIDEO by `content.js`. Recognition is started by a hotkey without the
+   side panel, off by default, the choice is remembered per channel.
+3. Mark hotkey = `Alt+Right` (command `seek-forward` is replaced by `mark`).
+4. Review (разбор) and conversation (разговор) run on the LOCAL LM Studio model `gemma-4-12b-it-qat`
+   (configurable). UPDATE 2026-12-06 (owner): the SAME `gemma-4-12b-it-qat` also does cleanup /
+   translate / dictionary — one LLM + Whisper, no e4b, no model switching (fields stay configurable
+   to return a light text model later). Claude is not used by
+   default anywhere; `claude.js` stays in the code (disable, don't delete).
+5. Storage stays SQLite (`server/data/learning.db`) + Markdown export.
+
+## Global constraints (apply to every task)
+
+- **Disable, don't delete.** Old features (companion mode, assessment, recheck, quiz, eval, proactive)
+  are switched off by flags in `server/config.json → features`; their code stays until step 12.
+- **Never lose user data.** `learning.db` and `vocab.json` are kept. New tables only via
+  `CREATE TABLE IF NOT EXISTS`; no DROP, no destructive ALTER. Old tables are not deleted.
+- **Anti-boredom rules (roadmap §4) are product constraints:** zero actions to start; zero mandatory
+  actions during input; no popups, no auto-pauses, no offers, no praise, no streaks, no tests/cards.
+  The tool never pauses the video by itself.
+- **Local only for text work.** Recognition = Whisper only. cleanup / translate / translateLines /
+  segment / dictionary never call Claude. If LM Studio is down: raw Whisper text, translation and
+  dictionary unavailable, one status line says so.
+- **Content scripts never call the server directly** (page-origin CORS). They message
+  `background.js`, which calls `http://127.0.0.1:8765`.
+- **Testable extension logic:** pure logic for content scripts goes into classic-script files under
+  `extension/lib/` that define `globalThis.ST_<Name>` and end with
+  `if (typeof module !== 'undefined') module.exports = ...;` — loaded before `content.js` in
+  `manifest.json`, required from node tests. No bundler, no new npm dependencies (only `express`
+  exists; use node built-ins: `node:test`, `node:assert`, `node:sqlite`).
+- **Tests:** `node:test` files in `subtitle-tutor/server/test/*.test.js`, run with
+  `cd subtitle-tutor/server; npm test` (= `node --test "test/*.test.js"`). Tests use a temp dir via env
+  `ST_DATA_DIR` (and `ST_LEARNING_DB` inside it) and never touch `server/data`, `server/settings.json`
+  or `server/logs`. Tests needing GPU/Whisper or LM Studio live in `test/integration/` and are run
+  with `npm run test:integration`; they skip (not fail) with a clear message when the dependency
+  is down.
+- **Conventions** (from `subtitle-tutor/CLAUDE.md`): Windows; `.ps1` with Cyrillic = UTF-8 BOM;
+  `.bat` ASCII only; all UI strings via `extension/i18n.js` (ru and en keys together); code
+  comments short English; Node ≥18 CommonJS on the server.
+- **Server listens on 127.0.0.1 only.** CORS stays restricted to the extension id.
+- Each task ends with ONE OR MORE commits on `rework-v2`; never commit `server/data`, `.venv`,
+  `node_modules`, `models`, logs. Never push.
+- Do not refactor outside the task. `sidepanel.js` is 2000 lines: change only what the task needs.
+- **MV3 service worker lifetime** (audit 2026-12-06): `background.js` sleeps after ~30 s idle and
+  loses globals. Durable state goes to `chrome.storage.session` / `.local`; periodic work uses
+  `chrome.alarms` (min period 30 s), never long `setInterval`/`setTimeout` in the worker. Streams
+  from content scripts (MSE fragments, time reports) use a long-lived `chrome.runtime.connect` port.
+- **Extension e2e tests** (Playwright, installed in `subtitle-tutor/e2e/`, owner-approved): run with
+  `cd subtitle-tutor/e2e; npx playwright test`. They load the unpacked extension into Playwright's
+  bundled Chromium (`chromium.launchPersistentContext('', {channel:'chromium', args:[
+  '--disable-extensions-except=<ext>', '--load-extension=<ext>']})`) and use LOCAL test pages only
+  (never live YouTube). Bundled Chromium has no AAC/H.264: test media is WebM/Opus. If the Codex
+  sandbox cannot launch Chromium, write the tests anyway and say so — the controller runs them.
+
+
+
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'onMessage|sendResponse|case.*state' subtitle-tutor/extension/content.js
+rg -n 'server.*replace|SETTINGS_SERVER|DEFAULT_SERVER' subtitle-tutor/extension/background.js
+git diff --stat
+git diff --check
+Get-Item 'C:/Users/adm/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe' -ErrorAction Continue" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 345ms:
+374:  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+400:      sendResponse({ ok: false, error: 'no video' });
+433:      case 'state':
+436:    sendResponse({ ok: true, state: state() });
+28:const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+72:    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+ subtitle-tutor/CLAUDE.md               | 1 +
+ subtitle-tutor/extension/background.js | 6 +++++-
+ subtitle-tutor/extension/manifest.json | 2 +-
+ 3 files changed, 7 insertions(+), 2 deletions(-)
+Get-Item : Access is denied
+строка:6 знак:1
++ Get-Item 'C:/Users/adm/AppData/Local/ms-playwright/chromium-1255/chro ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : PermissionDenied: (C:\Users\adm\Ap...in64\chrome.exe:String) [Get-Item], UnauthorizedAcc 
+   essException
+    + FullyQualifiedErrorId : ItemExistsUnauthorizedAccessError,Microsoft.PowerShell.Commands.GetItemCommand
+ 
+Get-Item : Не удается найти путь "C:\Users\adm\AppData\Local\ms-playwright\chromium-1255\chrome-win64\chrome.exe", так 
+как он не существует.
+строка:6 знак:1
++ Get-Item 'C:/Users/adm/AppData/Local/ms-playwright/chromium-1255/chro ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\Users\adm\Ap...in64\chrome.exe:String) [Get-Item], ItemNotFoundExcep 
+   tion
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand
+ 
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content subtitle-tutor/extension/content.js | Select-Object -Skip 368 -First 73
+rg -n 'function.*api|https?://' subtitle-tutor/extension/background.js
+git status --short --untracked-files=all" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 271ms:
+    });
+    domObserver.observe(root, { childList: true, subtree: true, characterData: true });
+  }
+
+  // ---------------- commands from the side panel ----------------
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'panel:hello') {
+      const wasActive = panelActive();
+      panelSeenAt = Date.now();
+      if (!wasActive) report();
+      return;
+    }
+    if (msg.type === 'panel:bye') {
+      panelSeenAt = 0;
+      unduck();
+      return;
+    }
+    if (msg.type === 'panel:mse') {
+      window.postMessage({ __stMse: msg.on ? 'on' : 'off' }, '*');
+      return;
+    }
+    if (msg.type === 'yt:refetch' && isTop) {
+      // the panel may ask before its first heartbeat; the answer must not be dropped
+      panelSeenAt = Date.now();
+      window.postMessage({ __subtitleTutor: 'yt-refetch' }, '*');
+      return;
+    }
+    if (msg.type !== 'cmd') return;
+    if (!main) pickMain();
+    const v = main;
+    if (!v) {
+      sendResponse({ ok: false, error: 'no video' });
+      return;
+    }
+    const clamp = (t) => Math.max(0, Math.min(isFinite(v.duration) ? v.duration - 0.1 : t, t));
+    switch (msg.cmd) {
+      case 'play':
+        v.play().catch(() => {});
+        break;
+      case 'pause':
+        ourPauseUntil = Date.now() + 800;
+        v.pause();
+        break;
+      case 'toggle':
+        v.paused ? v.play().catch(() => {}) : v.pause();
+        break;
+      case 'seekRel':
+        ourSeekUntil = Date.now() + 1000;
+        v.currentTime = clamp(v.currentTime + Number(msg.value || 0));
+        break;
+      case 'seekTo':
+        ourSeekUntil = Date.now() + 1000;
+        v.currentTime = clamp(Number(msg.value || 0));
+        break;
+      case 'rate':
+        v.playbackRate = Math.max(0.25, Math.min(2, Number(msg.value) || 1));
+        break;
+      case 'duck':
+        if (duckedFrom == null) duckedFrom = v.volume;
+        v.volume = Math.max(0, Math.min(1, duckedFrom * (msg.value ?? 0.2)));
+        break;
+      case 'unduck':
+        unduck();
+        break;
+      case 'state':
+        break;
+    }
+    sendResponse({ ok: true, state: state() });
+  });
+
+  function unduck() {
+    if (duckedFrom != null && main) main.volume = duckedFrom;
+    duckedFrom = null;
+28:const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/extension/background.js
+ M subtitle-tutor/extension/manifest.json
+?? subtitle-tutor/e2e/pages/media/make.js
+?? subtitle-tutor/e2e/pages/video.html
+?? subtitle-tutor/e2e/playwright.config.js
+?? subtitle-tutor/e2e/tests/fake-server.js
+?? subtitle-tutor/e2e/tests/helpers.js
+?? subtitle-tutor/e2e/tests/smoke.spec.js
+?? subtitle-tutor/e2e/tests/watch.spec.js
+?? "Аудит Автономной Разработки Subtitle Tutor.pdf"
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\smoke.spec.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\watch.spec.js
+diff --git a/subtitle-tutor/CLAUDE.md b/subtitle-tutor/CLAUDE.md
+index 9633116f655d4256b6fad3d12c013ba7b2cecb5b..d1d1564f2a57c95bb20261a1ed7fa7cd09054c78
+--- a/subtitle-tutor/CLAUDE.md
++++ b/subtitle-tutor/CLAUDE.md
+@@ -35,6 +35,7 @@
+ - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+ - Сервер: `start.bat` (или `cd server; node server.js`)
+ - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
++- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+ - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+ - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+ 
+diff --git a/subtitle-tutor/e2e/pages/media/make.js b/subtitle-tutor/e2e/pages/media/make.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c371a3e6191e8f9ed85bba3375a1a4942a8befb2
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/media/make.js
+@@ -0,0 +1,10 @@
++const { execFileSync } = require('node:child_process');
++const path = require('node:path');
++
++const source = path.resolve(__dirname, '../../../server/test/fixtures/en-short.wav');
++const output = path.join(__dirname, 'en-short.webm');
++execFileSync(process.env.FFMPEG || 'ffmpeg', [
++  '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
++  '-stream_loop', '-1', '-i', source, '-t', '24',
++  '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', output,
++], { stdio: 'inherit' });
+diff --git a/subtitle-tutor/e2e/pages/video.html b/subtitle-tutor/e2e/pages/video.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4d06219bcc5bb503683948a7cb123ea5844038c
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/video.html
+@@ -0,0 +1,38 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Subtitle Tutor test video</title>
++</head>
++<body>
++  <video width="640" height="360" controls></video>
++  <script>
++    const video = document.querySelector('video');
++    const file = 'media/en-short.webm';
++
++    async function setSource() {
++      if (new URLSearchParams(location.search).get('plain') === '1') {
++        video.src = file;
++        return;
++      }
++
++      const response = await fetch(file);
++      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
++      const data = await response.arrayBuffer();
++      const source = new MediaSource();
++      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
++      video.src = URL.createObjectURL(source);
++      await opened;
++      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
++      await new Promise((resolve, reject) => {
++        buffer.addEventListener('updateend', resolve, { once: true });
++        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
++        buffer.appendBuffer(data);
++      });
++      source.endOfStream();
++    }
++
++    window.videoReady = setSource();
++  </script>
++</body>
++</html>
+diff --git a/subtitle-tutor/e2e/playwright.config.js b/subtitle-tutor/e2e/playwright.config.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4679c4e9621e57f7aa32b86c020eb5d4f2bb2e1c
+--- /dev/null
++++ b/subtitle-tutor/e2e/playwright.config.js
+@@ -0,0 +1,7 @@
++const { defineConfig } = require('@playwright/test');
++
++module.exports = defineConfig({
++  testDir: 'tests',
++  workers: 1,
++  timeout: 60_000,
++});
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..03d6499284a3670807b3bf380873023f37b4165f
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -0,0 +1,62 @@
++const http = require('node:http');
++
++async function startLoopbackServer(server) {
++  await new Promise((resolve, reject) => {
++    server.once('error', reject);
++    server.listen(0, '127.0.0.1', resolve);
++  });
++  return {
++    url: 'http://127.0.0.1:' + server.address().port,
++    close: () => new Promise((resolve, reject) => {
++      server.close((error) => error ? reject(error) : resolve());
++      server.closeAllConnections();
++    }),
++  };
++}
++
++async function startFakeServer() {
++  const requests = [];
++  const server = http.createServer(async (req, res) => {
++    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
++    const record = { method: req.method, path, body: null };
++    requests.push(record);
++    res.setHeader('Content-Type', 'application/json');
++    try {
++      const chunks = [];
++      for await (const chunk of req) chunks.push(chunk);
++      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++    } catch {
++      res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
++      return;
++    }
++
++    let response;
++    switch (path) {
++      case '/health':
++        response = { ok: true, version: 'e2e' };
++        break;
++      case '/journal/watch':
++        response = { ok: true };
++        break;
++      case '/marks':
++        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
++        break;
++      case '/stream/tick':
++        response = { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' };
++        break;
++      case '/translate/lines':
++        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
++        break;
++      default:
++        if (path.startsWith('/stream/')) response = { ok: true };
++    }
++    if (!response) {
++      res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
++      return;
++    }
++    res.end(JSON.stringify(response));
++  });
++  return { ...await startLoopbackServer(server), requests };
++}
++
++module.exports = { startFakeServer, startLoopbackServer };
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..094b21527a35cc058a143f5bfa4ac70cb52e8fb7
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -0,0 +1,94 @@
++const http = require('node:http');
++const os = require('node:os');
++const path = require('node:path');
++const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { chromium, test: base } = require('@playwright/test');
++const { startFakeServer, startLoopbackServer } = require('./fake-server');
++
++const extensionDir = path.resolve(__dirname, '../../extension');
++const pagesDir = path.resolve(__dirname, '../pages');
++const contentTypes = {
++  '.html': 'text/html; charset=utf-8',
++  '.webm': 'audio/webm',
++};
++
++async function launchWithExtension() {
++  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
++  let context;
++  async function close() {
++    try {
++      await context?.close();
++    } finally {
++      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
++    }
++  }
++  try {
++    context = await chromium.launchPersistentContext(profile, {
++      channel: 'chromium',
++      headless: true,
++      args: [
++        '--disable-extensions-except=' + extensionDir,
++        '--load-extension=' + extensionDir,
++      ],
++    });
++    const sw = context.serviceWorkers()[0] ||
++      await context.waitForEvent('serviceworker', { timeout: 15_000 });
++    return { context, sw, extId: new URL(sw.url()).hostname, close };
++  } catch (error) {
++    await close();
++    throw error;
++  }
++}
++
++async function startStaticServer() {
++  const server = http.createServer(async (req, res) => {
++    try {
++      const { pathname } = new URL(req.url, 'http://127.0.0.1');
++      const file = path.resolve(pagesDir, '.' + pathname);
++      const contentType = contentTypes[path.extname(file)];
++      if (!contentType || !file.startsWith(pagesDir + path.sep)) {
++        res.writeHead(404).end();
++        return;
++      }
++      const data = await readFile(file);
++      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length });
++      res.end(data);
++    } catch (error) {
++      res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
++    }
++  });
++  return startLoopbackServer(server);
++}
++
++const test = base.extend({
++  staticServer: async ({}, use) => {
++    const server = await startStaticServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  fakeServer: async ({}, use) => {
++    const server = await startFakeServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  extension: async ({ fakeServer }, use) => {
++    const extension = await launchWithExtension();
++    try {
++      await extension.sw.evaluate(async (server) => {
++        const { settings } = await chrome.storage.local.get('settings');
++        await chrome.storage.local.set({ settings: { ...settings, server } });
++      }, fakeServer.url);
++      await use(extension);
++    } finally {
++      await extension.close();
++    }
++  },
++});
++
++module.exports = { launchWithExtension, startStaticServer, test };
+diff --git a/subtitle-tutor/e2e/tests/smoke.spec.js b/subtitle-tutor/e2e/tests/smoke.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9da811a2de8ac9050c292b35341e89066902a32
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/smoke.spec.js
+@@ -0,0 +1,35 @@
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('extension worker starts and the local video plays in both modes', async ({ extension, staticServer }) => {
++  const { context, sw, extId } = extension;
++  expect(sw.url()).toBe(`chrome-extension://${extId}/background.js`);
++  expect(extId).toBe('kpamggeaafblehkjokfphbglobgbgbgm');
++  expect(await sw.evaluate(() => chrome.runtime.id)).toBe(extId);
++
++  const page = await context.newPage();
++  await page.addInitScript(() => {
++    window.addEventListener('message', ({ data }) => {
++      if (data?.__stMse === 'frag') {
++        window.mseFragment = { mime: data.mime, size: data.data.byteLength, src: data.src };
++      }
++    });
++  });
++  const video = page.locator('video');
++
++  for (const suffix of ['', '?plain=1']) {
++    await page.goto(staticServer.url + '/video.html' + suffix);
++    await page.evaluate(() => window.videoReady);
++    await video.evaluate((element) => element.play());
++    await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.5);
++    const src = await video.evaluate((element) => element.currentSrc);
++    if (suffix) {
++      expect(src).toBe(staticServer.url + '/media/en-short.webm');
++    } else {
++      expect(src).toMatch(/^blob:/);
++      await page.evaluate(() => window.postMessage({ __stMse: 'on' }, '*'));
++      await expect.poll(() => page.evaluate(() => window.mseFragment))
++        .toEqual({ mime: 'audio/webm; codecs="opus"', size: expect.any(Number), src });
++    }
++  }
++});
+diff --git a/subtitle-tutor/e2e/tests/watch.spec.js b/subtitle-tutor/e2e/tests/watch.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..303a1864ddacaf33592080a83fe4fca028e5eb31
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/watch.spec.js
+@@ -0,0 +1,62 @@
++const { setTimeout: delay } = require('node:timers/promises');
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('watch journal counts audible playback and excludes paused and muted time', async ({
++  extension, staticServer, fakeServer,
++}) => {
++  const { context, sw } = extension;
++  const page = await context.newPage();
++  await page.goto(staticServer.url + '/video.html');
++  await page.evaluate(() => window.videoReady);
++  const video = page.locator('video');
++  await expect.poll(() => sw.evaluate(async (url) => {
++    const [tab] = await chrome.tabs.query({ url });
++    const reply = await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 });
++    return reply?.ok;
++  }, page.url()).catch(() => false)).toBe(true);
++  const watchItems = () => fakeServer.requests
++    .filter(({ method, path, body }) => method === 'POST' && path === '/journal/watch' && body)
++    .flatMap(({ body }) => body.items);
++  const totalSeconds = () => watchItems().reduce((sum, item) => sum + item.seconds, 0);
++  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
++
++  await video.evaluate((element) => element.play());
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
++  const audibleTime = await video.evaluate((element) => {
++    element.pause();
++    return element.currentTime;
++  });
++  await expect.poll(async () => {
++    await flush();
++    return Math.abs(totalSeconds() - audibleTime);
++  }).toBeLessThanOrEqual(2);
++  expect(watchItems()).toEqual(expect.arrayContaining([
++    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
++  ]));
++  const baseline = totalSeconds();
++
++  await delay(5000);
++  // Drain any content-side accumulation at the end of the paused interval.
++  await video.evaluate((element) => element.dispatchEvent(new Event('pause')));
++  const assertUnchanged = async () => {
++    // Allow the content script's asynchronous enqueue to reach the worker.
++    for (let attempt = 0; attempt < 4; attempt++) {
++      await delay(250);
++      await flush();
++      expect(totalSeconds()).toBe(baseline);
++    }
++  };
++  await assertUnchanged();
++
++  const mutedStart = await video.evaluate(async (element) => {
++    element.muted = true;
++    const start = element.currentTime;
++    await element.play();
++    return start;
++  });
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
++    .toBeGreaterThanOrEqual(mutedStart + 5);
++  await video.evaluate((element) => element.pause());
++  await assertUnchanged();
++});
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 75a16d3fa7fd693e249dcf22c5326efe059496ca..1cfda5e6bf8c7be462b280b3a8ae969e82301520
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -25,6 +25,7 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+@@ -67,7 +68,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++    const { settings } = await chrome.storage.local.get('settings');
++    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
++    const response = await fetch(server + '/journal/watch', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ items: batch }),
+@@ -83,6 +86,7 @@
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
++globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+   if (name === WATCH_ALARM) void flushWatchQueue();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 636ced7734a8eb681d858ed5b6f40c9f8f17a331..6ed880ee12217ba4e12295148b62972375a9f8bc
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -6,7 +6,7 @@
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
++  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n -- '--mute-audio|--disable-extensions|--autoplay' subtitle-tutor/e2e/node_modules/playwright-core/lib -g '*.js' | Select-Object -First 16
+Get-ChildItem subtitle-tutor/server/test/integration -Name
+Get-Content subtitle-tutor/server/test/helpers/server.js -TotalCount 125" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 460ms:
+rg: -g: Не удается найти указанный файл. (os error 2)
+rg: *.js: Синтаксическая ошибка в имени файла, имени папки или метке тома. (os error 123)
+subtitle-tutor/e2e/node_modules/playwright-core/lib\server\electron\loader.js:65:  "--disable-extensions",
+subtitle-tutor/e2e/node_modules/playwright-core/lib\coreBundle.js:36594:      "--disable-extensions",
+subtitle-tutor/e2e/node_modules/playwright-core/lib\coreBundle.js:45183:            "--mute-audio",
+subtitle-tutor/e2e/node_modules/playwright-core/lib\coreBundle.js:45388:            "--mute-audio",
+subtitle-tutor/e2e/node_modules/playwright-core/lib\coreBundle.js:76352:      "--disable-extensions",
+smoke.test.js
+'use strict';
+
+const { execFile, spawn } = require('child_process');
+const fs = require('fs/promises');
+const os = require('os');
+const path = require('path');
+const { setTimeout: delay } = require('timers/promises');
+const { promisify } = require('util');
+
+const run = promisify(execFile);
+const serverDir = path.resolve(__dirname, '../..');
+
+async function startServer({ env = {} } = {}) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-smoke-'));
+  const dataDir = path.join(tmp, 'data');
+  const windows = process.platform === 'win32';
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: serverDir,
+    env: {
+      ...process.env,
+      ST_SKIP_AUTOTUNE: '1',
+      ST_MIN_FREE_RAM_GB: '0',
+      ST_MIN_FREE_VRAM_GB: '0',
+      PYTHONDONTWRITEBYTECODE: '1',
+      HF_HUB_OFFLINE: '1',
+      ...env,
+      ST_DATA_DIR: dataDir,
+      ST_LEARNING_DB: path.join(dataDir, 'learning.db'),
+      ST_LOG_DIR: path.join(tmp, 'logs'),
+      ST_PORT: '0',
+    },
+    stdio: windows ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+    detached: !windows,
+    windowsHide: true,
+  });
+  let spawnError;
+  let exited = false;
+  const exit = new Promise((resolve) => {
+    child.once('exit', () => {
+      exited = true;
+      resolve();
+    });
+    child.once('error', (error) => {
+      spawnError = error;
+      if (!child.pid) resolve();
+    });
+  });
+  let stdout = '';
+  let stderr = '';
+  let url;
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdout = (stdout + chunk).slice(-8192);
+    // ST_PORT=0 lets the kernel allocate the port on the actual HTTP listener.
+    url ||= stdout.match(/\[server\] listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+  });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr = (stderr + chunk).slice(-8192); });
+
+  let stopping;
+  function stop() {
+    stopping ||= (async () => {
+      let cleanupError;
+      if (child.pid && windows && !exited) {
+        try {
+          await run('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 10000 });
+        } catch (error) {
+          // Restricted Windows sessions may deny taskkill's process enumeration.
+          if (child.connected) child.disconnect();
+          const stopped = await Promise.race([exit.then(() => true), delay(5000, false, { ref: false })]);
+          if (!stopped) {
+            child.kill();
+            cleanupError = error;
+          }
+        }
+      } else if (child.pid && !windows) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+        }
+      }
+      await exit;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (cleanupError) throw cleanupError;
+    })();
+    return stopping;
+  }
+
+  try {
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      if (spawnError) throw spawnError;
+      if (exited) throw new Error(`Server exited before /health (exit code ${child.exitCode})`);
+      if (url) {
+        const response = await fetch(url + '/health', {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(1000, deadline - Date.now()))),
+        }).catch(() => null);
+        if (response) {
+          await response.body?.cancel();
+          if (response.status === 200) return { url, stop, dataDir };
+        }
+      }
+      await delay(Math.max(0, Math.min(100, deadline - Date.now())));
+    }
+    throw new Error('Timed out after 60 s waiting for /health');
+  } catch (error) {
+    const diagnostics = new Error(`${error.message}\n${stdout}\n${stderr}`, { cause: error });
+    try {
+      await stop();
+    } catch (cleanupError) {
+      throw new AggregateError([diagnostics, cleanupError], 'Server startup and cleanup failed');
+    }
+    throw diagnostics;
+  }
+}
+
+module.exports = { startServer };
+
+codex
+Playwright discovered both tests, but Chromium could not start because the sandbox cannot access its cache. The media generator also stopped because `ffmpeg` is unavailable on `PATH`. I’ll verify the parts that can run here, including both loopback servers and the journal upload path.
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm.cmd test | Select-Object -Last 22
+exit $LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$e1Scripts = @('"'../extension/background.js', 'playwright.config.js', 'pages/media/make.js') + @(Get-ChildItem tests -Filter '*.js' | ForEach-Object { "'$_.FullName })
+foreach ($e1Script in $e1Scripts) {
+  node --check $e1Script
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+Write-Output ("Syntax passed for " + $e1Scripts.Count + " JavaScript files")
+@'"'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { startStaticServer } = require('./tests/helpers');
+const { startFakeServer } = require('./tests/fake-server');
+const html = fs.readFileSync('pages/video.html', 'utf8');
+new vm.Script(html.split('<script>')[1].split('</script>')[0]);
+JSON.parse(fs.readFileSync('../extension/manifest.json', 'utf8'));
+(async () => {
+  const statics = await startStaticServer();
+  const fake = await startFakeServer();
+  try {
+    assert.equal(await (await fetch(statics.url + '/video.html?plain=1')).text(), html);
+    assert.equal((await fetch(statics.url + '/missing.html')).status, 404);
+    assert.deepEqual(await (await fetch(fake.url + '/health')).json(), { ok: true, version: 'e2e' });
+    const data = { items: [{ seconds: 8 }] };
+    let settings = { server: fake.url + '/' };
+    const storage = { journalWatchQueue: data.items };
+    const listener = { addListener() {} };
+    const chrome = {
+      runtime: { getURL: (file) => file, onInstalled: listener, onStartup: listener, onConnect: listener, onMessage: listener },
+      contextMenus: { onClicked: listener },
+      alarms: { onAlarm: listener, get: async () => ({}) },
+      tabs: { onUpdated: listener, onRemoved: listener },
+      commands: { onCommand: listener },
+      storage: {
+        local: { get: async () => ({ settings }) },
+        session: {
+          get: async () => ({ ...storage }),
+          set: async (values) => Object.assign(storage, values),
+        },
+      },
+    };
+    const urls = [];
+    const scope = vm.createContext({
+      chrome, AbortSignal,
+      importScripts(file) {
+        vm.runInContext(fs.readFileSync('../extension/' + file, 'utf8'), scope);
+      },
+      fetch(url, options) {
+        urls.push(url);
+        return url.startsWith(fake.url) ? fetch(url, options) : Promise.resolve({ ok: true });
+      },
+    });
+    vm.runInContext(fs.readFileSync('../extension/background.js', 'utf8'), scope);
+    await scope.__stFlushWatch();
+    assert.deepEqual(fake.requests.at(-1), { method: 'POST', path: '/journal/watch', body: data });
+    assert.equal(storage.journalWatchQueue.length, 0);
+    settings = undefined;
+    storage.journalWatchQueue = data.items;
+    await scope.__stFlushWatch();
+    assert.equal(urls.at(-1), 'http://127.0.0.1:8765/journal/watch');
+    const canned = [
+      ['/marks', {}, { ok: true, id: 1 }],
+      ['/stream/push', {}, { ok: true }],
+      ['/stream/tick', {}, { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' }],
+      ['/stream/stop', {}, { ok: true }],
+      ['/translate/lines', { lines: ['Hello'] }, { lines: ['Test translation'], provider: 'fake', fallback: null }],
+    ];
+    for (const [route, body, expected] of canned) {
+      const response = await fetch(fake.url + route, { method: 'POST', body: JSON.stringify(body) });
+      assert.deepEqual(await response.json(), expected);
+      assert.deepEqual(fake.requests.at(-1), { method: 'POST', path: route, body });
+    }
+    console.log('Inline JavaScript and manifest parsed. HTTP routes and worker flush verified.');
+  } finally {
+    await Promise.all([statics.close(), fake.close()]);
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+'@ | node -
+exit "'$LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npm.cmd run test:integration' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'npx.cmd playwright test' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+ succeeded in 1017ms:
+Syntax passed for 7 JavaScript files
+Inline JavaScript and manifest parsed. HTTP routes and worker flush verified.
+
+ succeeded in 2062ms:
+✔ enabled proactive and assessment flags restore their routes (18.826ms)
+23:51:52.647 INFO  [server] chat [gemma] 2 ms: Let’s keep chatting.
+✔ quiet chat does not log evaluations or open a level check (17.4786ms)
+23:51:52.651 WARN  [router] translate via local failed: test LM Studio unavailable
+✔ single-line translation uses the local model and has no Claude fallback (3.0237ms)
+✔ ignores pause and resumes accounting on the next playback interval (0.8294ms)
+✔ ignores mute and resumes accounting on the next playback interval (0.1716ms)
+✔ ignores volume 0 and resumes accounting on the next playback interval (0.0966ms)
+✔ ignores rate 0 and resumes accounting on the next playback interval (0.0671ms)
+✔ ignores a gap over 5 s, and counts wall time at 1.25× including when hidden (0.8673ms)
+✔ excludes Music and configured channel names and IDs before normalizing languages (0.289ms)
+✔ drops a chunk when the tab is currently muted (0.147ms)
+✔ prorates the seconds after the last tab transition in the chunk when unmuted (0.1002ms)
+✔ keeps unmuted chunks when timestamps are unavailable or the transition is outside the window (0.1352ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 43
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1407.6796
+
+ exited 1 in 2295ms:
+
+Running 2 tests using 1 worker
+
+(node:8616) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes (12ms)
+(node:7348) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time (12ms)
+
+
+  1) tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes ─────
+
+    Error: browserType.launchPersistentContext: Executable doesn't exist at C:\Users\adm\AppData\Local\ms-playwright\chromium-1255\chrome-win64\chrome.exe
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+    ║                                                            ║
+    ║ <3 Playwright Team                                         ║
+    ╚════════════════════════════════════════════════════════════╝
+
+       at helpers.js:26
+
+      24 |   }
+      25 |   try {
+    > 26 |     context = await chromium.launchPersistentContext(profile, {
+         |                              ^
+      27 |       channel: 'chromium',
+      28 |       headless: true,
+      29 |       args: [
+        at launchWithExtension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:26:30)
+        at Object.extension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:81:23)
+
+    Error Context: test-results\smoke-extension-worker-sta-b0c0c-l-video-plays-in-both-modes\error-context.md
+
+  2) tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time 
+
+    Error: browserType.launchPersistentContext: Executable doesn't exist at C:\Users\adm\AppData\Local\ms-playwright\chromium-1255\chrome-win64\chrome.exe
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+    ║                                                            ║
+    ║ <3 Playwright Team                                         ║
+    ╚════════════════════════════════════════════════════════════╝
+
+       at helpers.js:26
+
+      24 |   }
+      25 |   try {
+    > 26 |     context = await chromium.launchPersistentContext(profile, {
+         |                              ^
+      27 |       channel: 'chromium',
+      28 |       headless: true,
+      29 |       args: [
+        at launchWithExtension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:26:30)
+        at Object.extension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:81:23)
+
+    Error Context: test-results\watch-watch-journal-counts-330f9-ludes-paused-and-muted-time\error-context.md
+
+  2 failed
+    tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes ──────
+    tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time 
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'testDir|workers|timeout' subtitle-tutor/e2e/playwright.config.js
+rg -n 'launchWithExtension|mkdtemp|startStaticServer|startLoopbackServer|settings|use\\(extension' subtitle-tutor/e2e/tests/helpers.js
+rg -n 'startFakeServer|record|/health|/journal/watch|/marks|/stream|/translate|127.0.0.1' subtitle-tutor/e2e/tests/fake-server.js
+rg -n 'lang=|video|plain|MediaSource|sourceopen|SourceBuffer|appendBuffer' subtitle-tutor/e2e/pages/video.html
+rg -n 'en-short|ffmpeg|libopus' subtitle-tutor/e2e/pages/media/make.js
+rg -n 'test\\(|expect|delay\\(|flush|element\\.muted' subtitle-tutor/e2e/tests/*.spec.js
+rg -n 'test.*playwright|DEFAULT_SERVER|settings|__stFlushWatch|host_permissions' subtitle-tutor/CLAUDE.md subtitle-tutor/extension/background.js subtitle-tutor/extension/manifest.json
+git diff --check
+git status --short --untracked-files=all" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 147ms:
+4:  testDir: 'tests',
+5:  workers: 1,
+6:  timeout: 60_000,
+4:const { mkdtemp, readFile, rm } = require('node:fs/promises');
+6:const { startFakeServer, startLoopbackServer } = require('./fake-server');
+15:async function launchWithExtension() {
+16:  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
+43:async function startStaticServer() {
+60:  return startLoopbackServer(server);
+65:    const server = await startStaticServer();
+81:    const extension = await launchWithExtension();
+84:        const { settings } = await chrome.storage.local.get('settings');
+85:        await chrome.storage.local.set({ settings: { ...settings, server } });
+87:      await use(extension);
+94:module.exports = { launchWithExtension, startStaticServer, test };
+6:    server.listen(0, '127.0.0.1', resolve);
+9:    url: 'http://127.0.0.1:' + server.address().port,
+17:async function startFakeServer() {
+20:    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+21:    const record = { method: req.method, path, body: null };
+22:    requests.push(record);
+27:      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+35:      case '/health':
+38:      case '/journal/watch':
+41:      case '/marks':
+44:      case '/stream/tick':
+47:      case '/translate/lines':
+48:        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
+51:        if (path.startsWith('/stream/')) response = { ok: true };
+62:module.exports = { startFakeServer, startLoopbackServer };
+2:<html lang="en">
+5:  <title>Subtitle Tutor test video</title>
+8:  <video width="640" height="360" controls></video>
+10:    const video = document.querySelector('video');
+14:      if (new URLSearchParams(location.search).get('plain') === '1') {
+15:        video.src = file;
+22:      const source = new MediaSource();
+23:      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
+24:      video.src = URL.createObjectURL(source);
+26:      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+30:        buffer.appendBuffer(data);
+35:    window.videoReady = setSource();
+4:const source = path.resolve(__dirname, '../../../server/test/fixtures/en-short.wav');
+5:const output = path.join(__dirname, 'en-short.webm');
+6:execFileSync(process.env.FFMPEG || 'ffmpeg', [
+9:  '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', output,
+rg: subtitle-tutor/e2e/tests/*.spec.js: IO error for operation on subtitle-tutor/e2e/tests/*.spec.js: Синтаксическая ошибка в имени файла, имени папки или метке тома. (os error 123)
+subtitle-tutor/extension/manifest.json:9:  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+subtitle-tutor/extension/background.js:28:const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+subtitle-tutor/extension/background.js:71:    const { settings } = await chrome.storage.local.get('settings');
+subtitle-tutor/extension/background.js:72:    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+subtitle-tutor/extension/background.js:89:globalThis.__stFlushWatch = flushWatchQueue;
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/extension/background.js
+ M subtitle-tutor/extension/manifest.json
+?? subtitle-tutor/e2e/pages/media/make.js
+?? subtitle-tutor/e2e/pages/video.html
+?? subtitle-tutor/e2e/playwright.config.js
+?? subtitle-tutor/e2e/tests/fake-server.js
+?? subtitle-tutor/e2e/tests/helpers.js
+?? subtitle-tutor/e2e/tests/smoke.spec.js
+?? subtitle-tutor/e2e/tests/watch.spec.js
+?? "Аудит Автономной Разработки Subtitle Tutor.pdf"
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n -g '*.spec.js' 'test\\(|expect|delay\\(|flush|element\\.muted' subtitle-tutor/e2e/tests
+rg -n 'playwright test' subtitle-tutor/CLAUDE.md
+rg -n 'launchPersistentContext|channel|headless|serviceWorkers' subtitle-tutor/e2e/tests/helpers.js
+git status --porcelain -- subtitle-tutor/server/data subtitle-tutor/server/settings.json subtitle-tutor/server/logs
+Get-Item -ErrorAction SilentlyContinue subtitle-tutor/e2e/pages/media/en-short.webm" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 249ms:
+subtitle-tutor/e2e/tests\watch.spec.js:2:const { expect } = require('@playwright/test');
+subtitle-tutor/e2e/tests\watch.spec.js:5:test('watch journal counts audible playback and excludes paused and muted time', async ({
+subtitle-tutor/e2e/tests\watch.spec.js:13:  await expect.poll(() => sw.evaluate(async (url) => {
+subtitle-tutor/e2e/tests\watch.spec.js:22:  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
+subtitle-tutor/e2e/tests\watch.spec.js:25:  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
+subtitle-tutor/e2e/tests\watch.spec.js:30:  await expect.poll(async () => {
+subtitle-tutor/e2e/tests\watch.spec.js:31:    await flush();
+subtitle-tutor/e2e/tests\watch.spec.js:34:  expect(watchItems()).toEqual(expect.arrayContaining([
+subtitle-tutor/e2e/tests\watch.spec.js:35:    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
+subtitle-tutor/e2e/tests\watch.spec.js:39:  await delay(5000);
+subtitle-tutor/e2e/tests\watch.spec.js:45:      await delay(250);
+subtitle-tutor/e2e/tests\watch.spec.js:46:      await flush();
+subtitle-tutor/e2e/tests\watch.spec.js:47:      expect(totalSeconds()).toBe(baseline);
+subtitle-tutor/e2e/tests\watch.spec.js:53:    element.muted = true;
+subtitle-tutor/e2e/tests\watch.spec.js:58:  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
+subtitle-tutor/e2e/tests\smoke.spec.js:1:const { expect } = require('@playwright/test');
+subtitle-tutor/e2e/tests\smoke.spec.js:4:test('extension worker starts and the local video plays in both modes', async ({ extension, staticServer }) => {
+subtitle-tutor/e2e/tests\smoke.spec.js:6:  expect(sw.url()).toBe(`chrome-extension://${extId}/background.js`);
+subtitle-tutor/e2e/tests\smoke.spec.js:7:  expect(extId).toBe('kpamggeaafblehkjokfphbglobgbgbgm');
+subtitle-tutor/e2e/tests\smoke.spec.js:8:  expect(await sw.evaluate(() => chrome.runtime.id)).toBe(extId);
+subtitle-tutor/e2e/tests\smoke.spec.js:24:    await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.5);
+subtitle-tutor/e2e/tests\smoke.spec.js:27:      expect(src).toBe(staticServer.url + '/media/en-short.webm');
+subtitle-tutor/e2e/tests\smoke.spec.js:29:      expect(src).toMatch(/^blob:/);
+subtitle-tutor/e2e/tests\smoke.spec.js:31:      await expect.poll(() => page.evaluate(() => window.mseFragment))
+subtitle-tutor/e2e/tests\smoke.spec.js:32:        .toEqual({ mime: 'audio/webm; codecs="opus"', size: expect.any(Number), src });
+38:- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+26:    context = await chromium.launchPersistentContext(profile, {
+27:      channel: 'chromium',
+28:      headless: true,
+34:    const sw = context.serviceWorkers()[0] ||
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\watch.spec.js
+diff --git a/subtitle-tutor/CLAUDE.md b/subtitle-tutor/CLAUDE.md
+index 9633116f655d4256b6fad3d12c013ba7b2cecb5b..d1d1564f2a57c95bb20261a1ed7fa7cd09054c78
+--- a/subtitle-tutor/CLAUDE.md
++++ b/subtitle-tutor/CLAUDE.md
+@@ -35,6 +35,7 @@
+ - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+ - Сервер: `start.bat` (или `cd server; node server.js`)
+ - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
++- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+ - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+ - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+ 
+diff --git a/subtitle-tutor/e2e/pages/media/make.js b/subtitle-tutor/e2e/pages/media/make.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c371a3e6191e8f9ed85bba3375a1a4942a8befb2
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/media/make.js
+@@ -0,0 +1,10 @@
++const { execFileSync } = require('node:child_process');
++const path = require('node:path');
++
++const source = path.resolve(__dirname, '../../../server/test/fixtures/en-short.wav');
++const output = path.join(__dirname, 'en-short.webm');
++execFileSync(process.env.FFMPEG || 'ffmpeg', [
++  '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
++  '-stream_loop', '-1', '-i', source, '-t', '24',
++  '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', output,
++], { stdio: 'inherit' });
+diff --git a/subtitle-tutor/e2e/pages/video.html b/subtitle-tutor/e2e/pages/video.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4d06219bcc5bb503683948a7cb123ea5844038c
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/video.html
+@@ -0,0 +1,38 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Subtitle Tutor test video</title>
++</head>
++<body>
++  <video width="640" height="360" controls></video>
++  <script>
++    const video = document.querySelector('video');
++    const file = 'media/en-short.webm';
++
++    async function setSource() {
++      if (new URLSearchParams(location.search).get('plain') === '1') {
++        video.src = file;
++        return;
++      }
++
++      const response = await fetch(file);
++      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
++      const data = await response.arrayBuffer();
++      const source = new MediaSource();
++      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
++      video.src = URL.createObjectURL(source);
++      await opened;
++      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
++      await new Promise((resolve, reject) => {
++        buffer.addEventListener('updateend', resolve, { once: true });
++        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
++        buffer.appendBuffer(data);
++      });
++      source.endOfStream();
++    }
++
++    window.videoReady = setSource();
++  </script>
++</body>
++</html>
+diff --git a/subtitle-tutor/e2e/playwright.config.js b/subtitle-tutor/e2e/playwright.config.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4679c4e9621e57f7aa32b86c020eb5d4f2bb2e1c
+--- /dev/null
++++ b/subtitle-tutor/e2e/playwright.config.js
+@@ -0,0 +1,7 @@
++const { defineConfig } = require('@playwright/test');
++
++module.exports = defineConfig({
++  testDir: 'tests',
++  workers: 1,
++  timeout: 60_000,
++});
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..03d6499284a3670807b3bf380873023f37b4165f
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -0,0 +1,62 @@
++const http = require('node:http');
++
++async function startLoopbackServer(server) {
++  await new Promise((resolve, reject) => {
++    server.once('error', reject);
++    server.listen(0, '127.0.0.1', resolve);
++  });
++  return {
++    url: 'http://127.0.0.1:' + server.address().port,
++    close: () => new Promise((resolve, reject) => {
++      server.close((error) => error ? reject(error) : resolve());
++      server.closeAllConnections();
++    }),
++  };
++}
++
++async function startFakeServer() {
++  const requests = [];
++  const server = http.createServer(async (req, res) => {
++    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
++    const record = { method: req.method, path, body: null };
++    requests.push(record);
++    res.setHeader('Content-Type', 'application/json');
++    try {
++      const chunks = [];
++      for await (const chunk of req) chunks.push(chunk);
++      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++    } catch {
++      res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
++      return;
++    }
++
++    let response;
++    switch (path) {
++      case '/health':
++        response = { ok: true, version: 'e2e' };
++        break;
++      case '/journal/watch':
++        response = { ok: true };
++        break;
++      case '/marks':
++        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
++        break;
++      case '/stream/tick':
++        response = { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' };
++        break;
++      case '/translate/lines':
++        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
++        break;
++      default:
++        if (path.startsWith('/stream/')) response = { ok: true };
++    }
++    if (!response) {
++      res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
++      return;
++    }
++    res.end(JSON.stringify(response));
++  });
++  return { ...await startLoopbackServer(server), requests };
++}
++
++module.exports = { startFakeServer, startLoopbackServer };
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..094b21527a35cc058a143f5bfa4ac70cb52e8fb7
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -0,0 +1,94 @@
++const http = require('node:http');
++const os = require('node:os');
++const path = require('node:path');
++const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { chromium, test: base } = require('@playwright/test');
++const { startFakeServer, startLoopbackServer } = require('./fake-server');
++
++const extensionDir = path.resolve(__dirname, '../../extension');
++const pagesDir = path.resolve(__dirname, '../pages');
++const contentTypes = {
++  '.html': 'text/html; charset=utf-8',
++  '.webm': 'audio/webm',
++};
++
++async function launchWithExtension() {
++  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
++  let context;
++  async function close() {
++    try {
++      await context?.close();
++    } finally {
++      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
++    }
++  }
++  try {
++    context = await chromium.launchPersistentContext(profile, {
++      channel: 'chromium',
++      headless: true,
++      args: [
++        '--disable-extensions-except=' + extensionDir,
++        '--load-extension=' + extensionDir,
++      ],
++    });
++    const sw = context.serviceWorkers()[0] ||
++      await context.waitForEvent('serviceworker', { timeout: 15_000 });
++    return { context, sw, extId: new URL(sw.url()).hostname, close };
++  } catch (error) {
++    await close();
++    throw error;
++  }
++}
++
++async function startStaticServer() {
++  const server = http.createServer(async (req, res) => {
++    try {
++      const { pathname } = new URL(req.url, 'http://127.0.0.1');
++      const file = path.resolve(pagesDir, '.' + pathname);
++      const contentType = contentTypes[path.extname(file)];
++      if (!contentType || !file.startsWith(pagesDir + path.sep)) {
++        res.writeHead(404).end();
++        return;
++      }
++      const data = await readFile(file);
++      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length });
++      res.end(data);
++    } catch (error) {
++      res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
++    }
++  });
++  return startLoopbackServer(server);
++}
++
++const test = base.extend({
++  staticServer: async ({}, use) => {
++    const server = await startStaticServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  fakeServer: async ({}, use) => {
++    const server = await startFakeServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  extension: async ({ fakeServer }, use) => {
++    const extension = await launchWithExtension();
++    try {
++      await extension.sw.evaluate(async (server) => {
++        const { settings } = await chrome.storage.local.get('settings');
++        await chrome.storage.local.set({ settings: { ...settings, server } });
++      }, fakeServer.url);
++      await use(extension);
++    } finally {
++      await extension.close();
++    }
++  },
++});
++
++module.exports = { launchWithExtension, startStaticServer, test };
+diff --git a/subtitle-tutor/e2e/tests/smoke.spec.js b/subtitle-tutor/e2e/tests/smoke.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9da811a2de8ac9050c292b35341e89066902a32
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/smoke.spec.js
+@@ -0,0 +1,35 @@
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('extension worker starts and the local video plays in both modes', async ({ extension, staticServer }) => {
++  const { context, sw, extId } = extension;
++  expect(sw.url()).toBe(`chrome-extension://${extId}/background.js`);
++  expect(extId).toBe('kpamggeaafblehkjokfphbglobgbgbgm');
++  expect(await sw.evaluate(() => chrome.runtime.id)).toBe(extId);
++
++  const page = await context.newPage();
++  await page.addInitScript(() => {
++    window.addEventListener('message', ({ data }) => {
++      if (data?.__stMse === 'frag') {
++        window.mseFragment = { mime: data.mime, size: data.data.byteLength, src: data.src };
++      }
++    });
++  });
++  const video = page.locator('video');
++
++  for (const suffix of ['', '?plain=1']) {
++    await page.goto(staticServer.url + '/video.html' + suffix);
++    await page.evaluate(() => window.videoReady);
++    await video.evaluate((element) => element.play());
++    await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.5);
++    const src = await video.evaluate((element) => element.currentSrc);
++    if (suffix) {
++      expect(src).toBe(staticServer.url + '/media/en-short.webm');
++    } else {
++      expect(src).toMatch(/^blob:/);
++      await page.evaluate(() => window.postMessage({ __stMse: 'on' }, '*'));
++      await expect.poll(() => page.evaluate(() => window.mseFragment))
++        .toEqual({ mime: 'audio/webm; codecs="opus"', size: expect.any(Number), src });
++    }
++  }
++});
+diff --git a/subtitle-tutor/e2e/tests/watch.spec.js b/subtitle-tutor/e2e/tests/watch.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..70f7e3c33e65705933046179c2b71908b454812b
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/watch.spec.js
+@@ -0,0 +1,63 @@
++const { setTimeout: delay } = require('node:timers/promises');
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('watch journal counts audible playback and excludes paused and muted time', async ({
++  extension, staticServer, fakeServer,
++}) => {
++  const { context, sw } = extension;
++  const page = await context.newPage();
++  await page.goto(staticServer.url + '/video.html');
++  await page.evaluate(() => window.videoReady);
++  const video = page.locator('video');
++  await expect.poll(() => sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    if (!tab) return false;
++    const reply = await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 });
++    return reply?.ok;
++  }, page.url()).catch(() => false)).toBe(true);
++  const watchItems = () => fakeServer.requests
++    .filter(({ method, path, body }) => method === 'POST' && path === '/journal/watch' && body)
++    .flatMap(({ body }) => body.items);
++  const totalSeconds = () => watchItems().reduce((sum, item) => sum + item.seconds, 0);
++  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
++
++  await video.evaluate((element) => element.play());
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
++  const audibleTime = await video.evaluate((element) => {
++    element.pause();
++    return element.currentTime;
++  });
++  await expect.poll(async () => {
++    await flush();
++    return Math.abs(totalSeconds() - audibleTime);
++  }).toBeLessThanOrEqual(2);
++  expect(watchItems()).toEqual(expect.arrayContaining([
++    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
++  ]));
++  const baseline = totalSeconds();
++
++  await delay(5000);
++  // Drain any content-side accumulation at the end of the paused interval.
++  await video.evaluate((element) => element.dispatchEvent(new Event('pause')));
++  const assertUnchanged = async () => {
++    // Allow the content script's asynchronous enqueue to reach the worker.
++    for (let attempt = 0; attempt < 4; attempt++) {
++      await delay(250);
++      await flush();
++      expect(totalSeconds()).toBe(baseline);
++    }
++  };
++  await assertUnchanged();
++
++  const mutedStart = await video.evaluate(async (element) => {
++    element.muted = true;
++    const start = element.currentTime;
++    await element.play();
++    return start;
++  });
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
++    .toBeGreaterThanOrEqual(mutedStart + 5);
++  await video.evaluate((element) => element.pause());
++  await assertUnchanged();
++});
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 75a16d3fa7fd693e249dcf22c5326efe059496ca..1cfda5e6bf8c7be462b280b3a8ae969e82301520
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -25,6 +25,7 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+@@ -67,7 +68,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++    const { settings } = await chrome.storage.local.get('settings');
++    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
++    const response = await fetch(server + '/journal/watch', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ items: batch }),
+@@ -83,6 +86,7 @@
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
++globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+   if (name === WATCH_ALARM) void flushWatchQueue();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 636ced7734a8eb681d858ed5b6f40c9f8f17a331..6ed880ee12217ba4e12295148b62972375a9f8bc
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -6,7 +6,7 @@
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
++  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'node --check tests/watch.spec.js
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+npx.cmd playwright test' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "rg -n 'timeout|skip|ST_' subtitle-tutor/server/test/integration/smoke.test.js
+rg -n 'test\\(|expect|delay\\(|flush|element\\.muted' subtitle-tutor/e2e/tests/watch.spec.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 50ms:
+30:async function request(url, route, options = {}, timeout = 5000) {
+31:  const response = await fetch(url + route, { ...options, signal: AbortSignal.timeout(Math.ceil(timeout)) });
+37:function post(url, route, body, timeout) {
+42:  }, timeout);
+66:  const skip = await whisperUnavailable(url);
+67:  await t.test('POST /transcribe recognizes the WAV', { skip: skip || false }, async () => {
+80:  await t.test('POST /stream/push, /stream/tick and /stream/stop recognize fragmented AAC', { skip: skip || false }, async () => {
+91:        assert.equal(reply.skipped, undefined);
+2:const { expect } = require('@playwright/test');
+5:test('watch journal counts audible playback and excludes paused and muted time', async ({
+13:  await expect.poll(() => sw.evaluate(async (url) => {
+23:  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
+26:  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
+31:  await expect.poll(async () => {
+32:    await flush();
+35:  expect(watchItems()).toEqual(expect.arrayContaining([
+36:    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
+40:  await delay(5000);
+46:      await delay(250);
+47:      await flush();
+48:      expect(totalSeconds()).toBe(baseline);
+54:    element.muted = true;
+59:  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
+
+ exited 1 in 2288ms:
+
+Running 2 tests using 1 worker
+
+(node:22496) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes (12ms)
+(node:10320) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time (12ms)
+
+
+  1) tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes ─────
+
+    Error: browserType.launchPersistentContext: Executable doesn't exist at C:\Users\adm\AppData\Local\ms-playwright\chromium-1255\chrome-win64\chrome.exe
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+    ║                                                            ║
+    ║ <3 Playwright Team                                         ║
+    ╚════════════════════════════════════════════════════════════╝
+
+       at helpers.js:26
+
+      24 |   }
+      25 |   try {
+    > 26 |     context = await chromium.launchPersistentContext(profile, {
+         |                              ^
+      27 |       channel: 'chromium',
+      28 |       headless: true,
+      29 |       args: [
+        at launchWithExtension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:26:30)
+        at Object.extension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:81:23)
+
+    Error Context: test-results\smoke-extension-worker-sta-b0c0c-l-video-plays-in-both-modes\error-context.md
+
+  2) tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time 
+
+    Error: browserType.launchPersistentContext: Executable doesn't exist at C:\Users\adm\AppData\Local\ms-playwright\chromium-1255\chrome-win64\chrome.exe
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+    ║                                                            ║
+    ║ <3 Playwright Team                                         ║
+    ╚════════════════════════════════════════════════════════════╝
+
+       at helpers.js:26
+
+      24 |   }
+      25 |   try {
+    > 26 |     context = await chromium.launchPersistentContext(profile, {
+         |                              ^
+      27 |       channel: 'chromium',
+      28 |       headless: true,
+      29 |       args: [
+        at launchWithExtension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:26:30)
+        at Object.extension (C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e\tests\helpers.js:81:23)
+
+    Error Context: test-results\watch-watch-journal-counts-330f9-ludes-paused-and-muted-time\error-context.md
+
+  2 failed
+    tests\smoke.spec.js:4:1 › extension worker starts and the local video plays in both modes ──────
+    tests\watch.spec.js:5:1 › watch journal counts audible playback and excludes paused and muted time 
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content subtitle-tutor/server/test/integration/smoke.test.js -TotalCount 125
+Get-Location' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 241ms:
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { performance } = require('node:perf_hooks');
+const { test } = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
+const { SENTENCE } = require('../fixtures/make-fixtures');
+const { splitMp4 } = require('../helpers/mp4');
+const { startServer } = require('../helpers/server');
+
+const fixtures = path.join(__dirname, '../fixtures');
+const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) || [];
+const expected = words(SENTENCE);
+
+function assertOverlap(text, threshold) {
+  const found = words(text);
+  let matches = 0;
+  for (const word of expected) {
+    const index = found.indexOf(word);
+    if (index >= 0) {
+      matches++;
+      found.splice(index, 1);
+    }
+  }
+  assert.ok(matches / expected.length >= threshold, `${matches}/${expected.length} words matched: ${text}`);
+}
+
+async function request(url, route, options = {}, timeout = 5000) {
+  const response = await fetch(url + route, { ...options, signal: AbortSignal.timeout(Math.ceil(timeout)) });
+  const body = await response.json();
+  assert.equal(response.status, 200, `${route}: ${JSON.stringify(body)}`);
+  return body;
+}
+
+function post(url, route, body, timeout) {
+  return request(url, route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }, timeout);
+}
+
+async function whisperUnavailable(url) {
+  const deadline = performance.now() + 60000;
+  while (performance.now() < deadline) {
+    const { whisper } = await request(url, '/status', {}, Math.max(1, Math.min(5000, deadline - performance.now())));
+    if (whisper.status === 'ready') {
+      return whisper.device === 'cuda' ? null : `CUDA unavailable: Whisper started on ${whisper.device}`;
+    }
+    if (whisper.status === 'error') return `Whisper failed to start: ${whisper.error}`;
+    await delay(Math.max(0, Math.min(250, deadline - performance.now())));
+  }
+  return 'Whisper did not become ready in 60 s';
+}
+
+test('isolated Subtitle Tutor server smoke', async (t) => {
+  const { url, stop } = await startServer();
+  t.after(stop);
+
+  await t.test('GET /health', async () => {
+    assert.equal((await request(url, '/health')).ok, true);
+  });
+
+  const skip = await whisperUnavailable(url);
+  await t.test('POST /transcribe recognizes the WAV', { skip: skip || false }, async () => {
+    const audio = await fs.readFile(path.join(fixtures, 'en-short.wav'));
+    const started = performance.now();
+    const result = await request(url, '/transcribe?source=tab&lang=en', {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: audio,
+    }, 60000);
+    assert.ok(Number.isFinite(result.elapsed_s) && result.elapsed_s >= 0, 'missing Whisper timing');
+    console.log(`/transcribe: Whisper ${Math.round(result.elapsed_s * 1000)} ms, HTTP ${Math.round(performance.now() - started)} ms`);
+    assertOverlap(result.text, 0.7);
+  });
+
+  await t.test('POST /stream/push, /stream/tick and /stream/stop recognize fragmented AAC', { skip: skip || false }, async () => {
+    const { init, fragments, duration } = splitMp4(await fs.readFile(path.join(fixtures, 'en-short.mp4')));
+    const videoId = 'smoke-en-short';
+    const started = performance.now();
+    try {
+      for (const { start, end, data } of fragments) {
+        const reply = await post(url, '/stream/push', {
+          videoId, sb: 1, mime: 'audio/mp4; codecs="mp4a.40.2"', start, end,
+          init: init.toString('base64'), data: data.toString('base64'),
+        }, 30000);
+        assert.equal(reply.ok, true);
+        assert.equal(reply.skipped, undefined);
+      }
+
+      const deadline = performance.now() + 60000;
+      let lines = [];
+      for (let seconds = 0; performance.now() < deadline; seconds++) {
+        const tickAt = performance.now();
+        const result = await post(url, '/stream/tick', {
+          videoId, t: seconds, paused: false, rate: 1, since: 0,
+        }, Math.max(1, Math.min(5000, deadline - tickAt)));
+        assert.notEqual(result.status, 'error', result.error);
+        lines = result.lines || [];
+        if (lines.length) break;
+        await delay(Math.max(0, Math.min(tickAt + 1000, deadline) - performance.now()));
+      }
+      assert.ok(lines.length >= 1, 'No stream line arrived within 60 s of polling');
+      console.log(`/stream: first line in ${Math.round(performance.now() - started)} ms from first push`);
+      for (const { start, end } of lines) {
+        assert.ok(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start && end <= duration + 1,
+          `line [${start}, ${end}] outside [0, ${duration + 1}]`);
+      }
+      assertOverlap(lines.map((line) => line.text).join(' '), 0.5);
+    } finally {
+      assert.equal((await post(url, '/stream/stop', { videoId })).ok, true);
+    }
+  });
+});
+
+Path                           
+----                           
+C:\Users\adm\Desktop\subTutorV2
+
+
+
+ succeeded in 61322ms:
+
+> subtitle-tutor-server@1.0.0 test:integration
+> node --test "test/integration/*.test.js"
+
+▶ isolated Subtitle Tutor server smoke
+  ✔ GET /health (5.5652ms)
+  ﹣ POST /transcribe recognizes the WAV (0.2688ms) # Whisper did not become ready in 60 s
+  ﹣ POST /stream/push, /stream/tick and /stream/stop recognize fragmented AAC (0.0512ms) # Whisper did not become ready in 60 s
+✔ isolated Subtitle Tutor server smoke (60754.2478ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 60829.0328
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-E1-report.md
+diff --git a/.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-report.md b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-report.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..20bd10df15c24eb0c1dbaa1cb6b4e0e8048dff55
+--- /dev/null
++++ b/.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-report.md
+@@ -0,0 +1,69 @@
++# Task E1 report
++
++Status **DONE_WITH_CONCERNS**
++
++## Requirement checklist
++
++Evidence paths below are relative to `subtitle-tutor/`.
++
++- [x] Reuse the installed `@playwright/test` package with no additional dependencies. `e2e/package.json:10` and `e2e/package-lock.json` are unchanged.
++- [x] Set `testDir: 'tests'`, one worker, and a 60-second timeout. `e2e/playwright.config.js:3`
++- [x] Provide `launchWithExtension()` with a temporary user-data directory, headless bundled Chromium, and the unpacked extension. Return `context`, `sw`, and `extId` and provide profile cleanup. `e2e/tests/helpers.js:15`
++- [x] Serve `e2e/pages/` with Node HTTP on a free loopback port and close the listener during fixture teardown. `e2e/tests/helpers.js:43`, `e2e/tests/helpers.js:64`, `e2e/tests/fake-server.js:3`
++- [x] Use an English-language HTML page with a `<video>` element and local WebM/Opus loaded through MediaSource for `mse_tap.js`. `e2e/pages/video.html:2`, `e2e/pages/video.html:8`, `e2e/pages/video.html:19`, `e2e/tests/smoke.spec.js:29`
++- [x] Support `?plain=1` using the file as the video's direct source. `e2e/pages/video.html:14`
++- [x] Provide the FFmpeg script that creates `en-short.webm` from `server/test/fixtures/en-short.wav` using Opus. `e2e/pages/media/make.js:4`
++- [ ] Generate the WebM in the working tree. `node pages/media/make.js` exited with `spawnSync ffmpeg ENOENT`. The sandbox has no accessible FFmpeg on `PATH`.
++- [ ] Commit the generated WebM. The controller owns the local commit under the task instructions, and the sandbox's `.git` is read-only.
++- [x] Run a fake Subtitle Tutor server with Node HTTP on `127.0.0.1` and record every request's method, path, and JSON body. `e2e/tests/fake-server.js:6`, `e2e/tests/fake-server.js:17`
++- [x] Return canned JSON for `/health`. `e2e/tests/fake-server.js:35`
++- [x] Return canned JSON for `/journal/watch`. `e2e/tests/fake-server.js:38`
++- [x] Return canned JSON for `/marks`. `e2e/tests/fake-server.js:41`
++- [x] Return canned JSON for `/stream/*`, including a response shaped for stream polling. `e2e/tests/fake-server.js:44`, `e2e/tests/fake-server.js:51`
++- [x] Return canned JSON for `/translate/lines`. `e2e/tests/fake-server.js:47`
++- [x] Reuse the panel's `chrome.storage.local.settings.server` per the controller ruling, with `http://127.0.0.1:8765` as the background fallback. `extension/sidepanel.js:26`, `extension/sidepanel.js:39`, `extension/background.js:28`, `extension/background.js:71`
++- [x] Set the fake server URL through `sw.evaluate`. `e2e/tests/helpers.js:83`
++- [x] Cover every port on `http://127.0.0.1/*` and `http://localhost/*` in host permissions. `extension/manifest.json:9`
++- [x] Write one smoke test that checks worker startup and extension ID `kpamggeaafblehkjokfphbglobgbgbgm`. `e2e/tests/smoke.spec.js:4`
++- [x] Check that the video's `currentTime` advances in MediaSource and plain modes and that the MediaSource tap captures the append. `e2e/tests/smoke.spec.js:21`
++- [x] Expose `globalThis.__stFlushWatch` and invoke it through `sw.evaluate` in the watch test. `extension/background.js:84`, `e2e/tests/watch.spec.js:23`
++- [x] Test about eight seconds of playback and check that recorded `POST /journal/watch` seconds are within ±2 seconds of media time. `e2e/tests/watch.spec.js:19`, `e2e/tests/watch.spec.js:25`
++- [x] Pause for five seconds and check that flushed watch seconds stay constant. `e2e/tests/watch.spec.js:40`
++- [x] Play with `video.muted = true` and verify that playback advances while flushed watch seconds stay constant. `e2e/tests/watch.spec.js:53`
++- [x] Document `cd subtitle-tutor/e2e; npx playwright test` in «Команды». `CLAUDE.md:38`
++- [x] Attempt the Playwright acceptance run and report the Chromium launch blocker for the controller. Both specs failed during fixture setup before browser assertions ran.
++
++## Tests
++
++| Working directory | Command | Result |
++| --- | --- | --- |
++| `subtitle-tutor/e2e` | `node pages/media/make.js` | Exit 1. `spawnSync ffmpeg ENOENT`. |
++| `subtitle-tutor/e2e` | `npx.cmd playwright test` | 0 passed, 2 failed during `launchPersistentContext`. Playwright reported the Chromium 1255 executable missing. Direct filesystem access to its cache was denied. |
++| `subtitle-tutor/server` | `npm.cmd test \| Select-Object -Last 22` | 43 passed, 0 failed, 0 skipped. |
++| `subtitle-tutor/server` | `npm.cmd run test:integration` | 2 passed, 0 failed, 2 skipped. Whisper did not become ready in 60 seconds. |
++| `subtitle-tutor/e2e` | `node --check` for `../extension/background.js`, `playwright.config.js`, `pages/media/make.js`, and each of the four `tests/*.js` files | All seven passed. The final watch-spec edit was also verified with `node --check tests/watch.spec.js`. |
++| `subtitle-tutor/e2e` | `node -` with an inline Node verification script | Parsed the inline HTML script and manifest, checked the static and fake HTTP endpoints, and verified the worker's configured URL, fallback URL, and queue drain in a Node VM with mocked Chrome APIs. All assertions passed. |
++| Repository root | `git diff --check` | Exit 0. |
++
++## Files changed
++
++Ten project files plus this report.
++
++- `subtitle-tutor/CLAUDE.md`
++- `subtitle-tutor/extension/background.js`
++- `subtitle-tutor/extension/manifest.json`
++- `subtitle-tutor/e2e/playwright.config.js`
++- `subtitle-tutor/e2e/pages/video.html`
++- `subtitle-tutor/e2e/pages/media/make.js`
++- `subtitle-tutor/e2e/tests/helpers.js`
++- `subtitle-tutor/e2e/tests/fake-server.js`
++- `subtitle-tutor/e2e/tests/smoke.spec.js`
++- `subtitle-tutor/e2e/tests/watch.spec.js`
++- `.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-report.md`
++
++Proposed commit message: `test(extension): add Playwright watch journal harness`
++
++## Controller checks
++
++- From `subtitle-tutor/e2e`, run `node pages/media/make.js` with FFmpeg on `PATH` or with `FFMPEG` set to the executable path. Include the resulting `pages/media/en-short.webm` in the local commit.
++- Run `npx playwright test` with access to the bundled Chromium. This verifies playback and fragment capture from the generated WebM and exercises the journal timing, pause, and element mute assertions in the browser.
+diff --git a/subtitle-tutor/CLAUDE.md b/subtitle-tutor/CLAUDE.md
+index 9633116f655d4256b6fad3d12c013ba7b2cecb5b..d1d1564f2a57c95bb20261a1ed7fa7cd09054c78
+--- a/subtitle-tutor/CLAUDE.md
++++ b/subtitle-tutor/CLAUDE.md
+@@ -35,6 +35,7 @@
+ - Установка: `powershell -ExecutionPolicy Bypass -File install.ps1`
+ - Сервер: `start.bat` (или `cd server; node server.js`)
+ - Тесты из `server/`: `npm test` (юнит-тесты), `npm run test:integration` (интеграционные).
++- E2E-тесты расширения: `cd subtitle-tutor/e2e; npx playwright test`.
+ - Проверка синтаксиса: `node --check` для классических скриптов; ES-модули расширения — копией в `.mjs`.
+ - Расширение: `chrome://extensions` → загрузить распакованное `extension/`; после правок ⟳ (и F5 вкладки для content-скриптов).
+ 
+diff --git a/subtitle-tutor/e2e/pages/media/make.js b/subtitle-tutor/e2e/pages/media/make.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c371a3e6191e8f9ed85bba3375a1a4942a8befb2
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/media/make.js
+@@ -0,0 +1,10 @@
++const { execFileSync } = require('node:child_process');
++const path = require('node:path');
++
++const source = path.resolve(__dirname, '../../../server/test/fixtures/en-short.wav');
++const output = path.join(__dirname, 'en-short.webm');
++execFileSync(process.env.FFMPEG || 'ffmpeg', [
++  '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
++  '-stream_loop', '-1', '-i', source, '-t', '24',
++  '-c:a', 'libopus', '-b:a', '24k', '-f', 'webm', output,
++], { stdio: 'inherit' });
+diff --git a/subtitle-tutor/e2e/pages/video.html b/subtitle-tutor/e2e/pages/video.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4d06219bcc5bb503683948a7cb123ea5844038c
+--- /dev/null
++++ b/subtitle-tutor/e2e/pages/video.html
+@@ -0,0 +1,38 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Subtitle Tutor test video</title>
++</head>
++<body>
++  <video width="640" height="360" controls></video>
++  <script>
++    const video = document.querySelector('video');
++    const file = 'media/en-short.webm';
++
++    async function setSource() {
++      if (new URLSearchParams(location.search).get('plain') === '1') {
++        video.src = file;
++        return;
++      }
++
++      const response = await fetch(file);
++      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
++      const data = await response.arrayBuffer();
++      const source = new MediaSource();
++      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
++      video.src = URL.createObjectURL(source);
++      await opened;
++      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
++      await new Promise((resolve, reject) => {
++        buffer.addEventListener('updateend', resolve, { once: true });
++        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
++        buffer.appendBuffer(data);
++      });
++      source.endOfStream();
++    }
++
++    window.videoReady = setSource();
++  </script>
++</body>
++</html>
+diff --git a/subtitle-tutor/e2e/playwright.config.js b/subtitle-tutor/e2e/playwright.config.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4679c4e9621e57f7aa32b86c020eb5d4f2bb2e1c
+--- /dev/null
++++ b/subtitle-tutor/e2e/playwright.config.js
+@@ -0,0 +1,7 @@
++const { defineConfig } = require('@playwright/test');
++
++module.exports = defineConfig({
++  testDir: 'tests',
++  workers: 1,
++  timeout: 60_000,
++});
+diff --git a/subtitle-tutor/e2e/tests/fake-server.js b/subtitle-tutor/e2e/tests/fake-server.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..03d6499284a3670807b3bf380873023f37b4165f
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/fake-server.js
+@@ -0,0 +1,62 @@
++const http = require('node:http');
++
++async function startLoopbackServer(server) {
++  await new Promise((resolve, reject) => {
++    server.once('error', reject);
++    server.listen(0, '127.0.0.1', resolve);
++  });
++  return {
++    url: 'http://127.0.0.1:' + server.address().port,
++    close: () => new Promise((resolve, reject) => {
++      server.close((error) => error ? reject(error) : resolve());
++      server.closeAllConnections();
++    }),
++  };
++}
++
++async function startFakeServer() {
++  const requests = [];
++  const server = http.createServer(async (req, res) => {
++    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
++    const record = { method: req.method, path, body: null };
++    requests.push(record);
++    res.setHeader('Content-Type', 'application/json');
++    try {
++      const chunks = [];
++      for await (const chunk of req) chunks.push(chunk);
++      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++    } catch {
++      res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
++      return;
++    }
++
++    let response;
++    switch (path) {
++      case '/health':
++        response = { ok: true, version: 'e2e' };
++        break;
++      case '/journal/watch':
++        response = { ok: true };
++        break;
++      case '/marks':
++        response = req.method === 'GET' ? { marks: [] } : { ok: true, id: 1 };
++        break;
++      case '/stream/tick':
++        response = { status: 'ok', lines: [], seq: 0, ahead: 0, buffered: 0, lang: 'en' };
++        break;
++      case '/translate/lines':
++        response = { lines: (record.body?.lines || []).map(() => 'Test translation'), provider: 'fake', fallback: null };
++        break;
++      default:
++        if (path.startsWith('/stream/')) response = { ok: true };
++    }
++    if (!response) {
++      res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));
++      return;
++    }
++    res.end(JSON.stringify(response));
++  });
++  return { ...await startLoopbackServer(server), requests };
++}
++
++module.exports = { startFakeServer, startLoopbackServer };
+diff --git a/subtitle-tutor/e2e/tests/helpers.js b/subtitle-tutor/e2e/tests/helpers.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..094b21527a35cc058a143f5bfa4ac70cb52e8fb7
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/helpers.js
+@@ -0,0 +1,94 @@
++const http = require('node:http');
++const os = require('node:os');
++const path = require('node:path');
++const { mkdtemp, readFile, rm } = require('node:fs/promises');
++const { chromium, test: base } = require('@playwright/test');
++const { startFakeServer, startLoopbackServer } = require('./fake-server');
++
++const extensionDir = path.resolve(__dirname, '../../extension');
++const pagesDir = path.resolve(__dirname, '../pages');
++const contentTypes = {
++  '.html': 'text/html; charset=utf-8',
++  '.webm': 'audio/webm',
++};
++
++async function launchWithExtension() {
++  const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
++  let context;
++  async function close() {
++    try {
++      await context?.close();
++    } finally {
++      await rm(profile, { recursive: true, force: true, maxRetries: 5 });
++    }
++  }
++  try {
++    context = await chromium.launchPersistentContext(profile, {
++      channel: 'chromium',
++      headless: true,
++      args: [
++        '--disable-extensions-except=' + extensionDir,
++        '--load-extension=' + extensionDir,
++      ],
++    });
++    const sw = context.serviceWorkers()[0] ||
++      await context.waitForEvent('serviceworker', { timeout: 15_000 });
++    return { context, sw, extId: new URL(sw.url()).hostname, close };
++  } catch (error) {
++    await close();
++    throw error;
++  }
++}
++
++async function startStaticServer() {
++  const server = http.createServer(async (req, res) => {
++    try {
++      const { pathname } = new URL(req.url, 'http://127.0.0.1');
++      const file = path.resolve(pagesDir, '.' + pathname);
++      const contentType = contentTypes[path.extname(file)];
++      if (!contentType || !file.startsWith(pagesDir + path.sep)) {
++        res.writeHead(404).end();
++        return;
++      }
++      const data = await readFile(file);
++      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length });
++      res.end(data);
++    } catch (error) {
++      res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
++    }
++  });
++  return startLoopbackServer(server);
++}
++
++const test = base.extend({
++  staticServer: async ({}, use) => {
++    const server = await startStaticServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  fakeServer: async ({}, use) => {
++    const server = await startFakeServer();
++    try {
++      await use(server);
++    } finally {
++      await server.close();
++    }
++  },
++  extension: async ({ fakeServer }, use) => {
++    const extension = await launchWithExtension();
++    try {
++      await extension.sw.evaluate(async (server) => {
++        const { settings } = await chrome.storage.local.get('settings');
++        await chrome.storage.local.set({ settings: { ...settings, server } });
++      }, fakeServer.url);
++      await use(extension);
++    } finally {
++      await extension.close();
++    }
++  },
++});
++
++module.exports = { launchWithExtension, startStaticServer, test };
+diff --git a/subtitle-tutor/e2e/tests/smoke.spec.js b/subtitle-tutor/e2e/tests/smoke.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9da811a2de8ac9050c292b35341e89066902a32
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/smoke.spec.js
+@@ -0,0 +1,35 @@
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('extension worker starts and the local video plays in both modes', async ({ extension, staticServer }) => {
++  const { context, sw, extId } = extension;
++  expect(sw.url()).toBe(`chrome-extension://${extId}/background.js`);
++  expect(extId).toBe('kpamggeaafblehkjokfphbglobgbgbgm');
++  expect(await sw.evaluate(() => chrome.runtime.id)).toBe(extId);
++
++  const page = await context.newPage();
++  await page.addInitScript(() => {
++    window.addEventListener('message', ({ data }) => {
++      if (data?.__stMse === 'frag') {
++        window.mseFragment = { mime: data.mime, size: data.data.byteLength, src: data.src };
++      }
++    });
++  });
++  const video = page.locator('video');
++
++  for (const suffix of ['', '?plain=1']) {
++    await page.goto(staticServer.url + '/video.html' + suffix);
++    await page.evaluate(() => window.videoReady);
++    await video.evaluate((element) => element.play());
++    await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.5);
++    const src = await video.evaluate((element) => element.currentSrc);
++    if (suffix) {
++      expect(src).toBe(staticServer.url + '/media/en-short.webm');
++    } else {
++      expect(src).toMatch(/^blob:/);
++      await page.evaluate(() => window.postMessage({ __stMse: 'on' }, '*'));
++      await expect.poll(() => page.evaluate(() => window.mseFragment))
++        .toEqual({ mime: 'audio/webm; codecs="opus"', size: expect.any(Number), src });
++    }
++  }
++});
+diff --git a/subtitle-tutor/e2e/tests/watch.spec.js b/subtitle-tutor/e2e/tests/watch.spec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..70f7e3c33e65705933046179c2b71908b454812b
+--- /dev/null
++++ b/subtitle-tutor/e2e/tests/watch.spec.js
+@@ -0,0 +1,63 @@
++const { setTimeout: delay } = require('node:timers/promises');
++const { expect } = require('@playwright/test');
++const { test } = require('./helpers');
++
++test('watch journal counts audible playback and excludes paused and muted time', async ({
++  extension, staticServer, fakeServer,
++}) => {
++  const { context, sw } = extension;
++  const page = await context.newPage();
++  await page.goto(staticServer.url + '/video.html');
++  await page.evaluate(() => window.videoReady);
++  const video = page.locator('video');
++  await expect.poll(() => sw.evaluate(async (url) => {
++    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
++    if (!tab) return false;
++    const reply = await chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd: 'state' }, { frameId: 0 });
++    return reply?.ok;
++  }, page.url()).catch(() => false)).toBe(true);
++  const watchItems = () => fakeServer.requests
++    .filter(({ method, path, body }) => method === 'POST' && path === '/journal/watch' && body)
++    .flatMap(({ body }) => body.items);
++  const totalSeconds = () => watchItems().reduce((sum, item) => sum + item.seconds, 0);
++  const flush = () => sw.evaluate(() => globalThis.__stFlushWatch());
++
++  await video.evaluate((element) => element.play());
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
++  const audibleTime = await video.evaluate((element) => {
++    element.pause();
++    return element.currentTime;
++  });
++  await expect.poll(async () => {
++    await flush();
++    return Math.abs(totalSeconds() - audibleTime);
++  }).toBeLessThanOrEqual(2);
++  expect(watchItems()).toEqual(expect.arrayContaining([
++    expect.objectContaining({ kind: 'video', site: '127.0.0.1', lang: 'en' }),
++  ]));
++  const baseline = totalSeconds();
++
++  await delay(5000);
++  // Drain any content-side accumulation at the end of the paused interval.
++  await video.evaluate((element) => element.dispatchEvent(new Event('pause')));
++  const assertUnchanged = async () => {
++    // Allow the content script's asynchronous enqueue to reach the worker.
++    for (let attempt = 0; attempt < 4; attempt++) {
++      await delay(250);
++      await flush();
++      expect(totalSeconds()).toBe(baseline);
++    }
++  };
++  await assertUnchanged();
++
++  const mutedStart = await video.evaluate(async (element) => {
++    element.muted = true;
++    const start = element.currentTime;
++    await element.play();
++    return start;
++  });
++  await expect.poll(() => video.evaluate((element) => element.currentTime), { timeout: 10_000 })
++    .toBeGreaterThanOrEqual(mutedStart + 5);
++  await video.evaluate((element) => element.pause());
++  await assertUnchanged();
++});
+diff --git a/subtitle-tutor/extension/background.js b/subtitle-tutor/extension/background.js
+index 75a16d3fa7fd693e249dcf22c5326efe059496ca..1cfda5e6bf8c7be462b280b3a8ae969e82301520
+--- a/subtitle-tutor/extension/background.js
++++ b/subtitle-tutor/extension/background.js
+@@ -25,6 +25,7 @@
+ // ---------------- watch journal ----------------
+ const WATCH_QUEUE = 'journalWatchQueue';
+ const WATCH_ALARM = 'journalWatchFlush';
++const DEFAULT_SERVER = 'http://127.0.0.1:8765';
+ const muteKey = (tabId) => 'journalWatchMute:' + tabId;
+ const { prorateWatchSeconds } = globalThis.ST_Watch;
+ let watchStorage = Promise.resolve();
+@@ -67,7 +68,9 @@
+   while (true) {
+     const batch = await withWatchQueue((items) => items.slice(0, 100));
+     if (!batch.length) return;
+-    const response = await fetch('http://127.0.0.1:8765/journal/watch', {
++    const { settings } = await chrome.storage.local.get('settings');
++    const server = (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
++    const response = await fetch(server + '/journal/watch', {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ items: batch }),
+@@ -83,6 +86,7 @@
+   watchFlush ??= postWatchBatches().catch(() => {}).finally(() => { watchFlush = null; });
+   return watchFlush;
+ }
++globalThis.__stFlushWatch = flushWatchQueue;
+ 
+ chrome.alarms.onAlarm.addListener(({ name }) => {
+   if (name === WATCH_ALARM) void flushWatchQueue();
+diff --git a/subtitle-tutor/extension/manifest.json b/subtitle-tutor/extension/manifest.json
+index 636ced7734a8eb681d858ed5b6f40c9f8f17a331..6ed880ee12217ba4e12295148b62972375a9f8bc
+--- a/subtitle-tutor/extension/manifest.json
++++ b/subtitle-tutor/extension/manifest.json
+@@ -6,7 +6,7 @@
+   "description": "Голосовой собеседник для изучения английского и русского по видео на любых сайтах / Voice language tutor for any video",
+   "minimum_chrome_version": "116",
+   "permissions": ["sidePanel", "storage", "tabs", "tabCapture", "offscreen", "activeTab", "scripting", "contextMenus", "alarms"],
+-  "host_permissions": ["<all_urls>", "http://127.0.0.1:8765/*"],
++  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+   "background": { "service_worker": "background.js" },
+   "side_panel": { "default_path": "sidepanel.html" },
+   "action": {
+
+exec
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '$e1Report = Get-Item -LiteralPath '"'.superpowers/sdd/2026-12-06-rework-v2-impl/task-E1-report.md'
+"'$e1Report | Select-Object Name,Length
+rg -c '"'"'^- '"\\[[x ]\\]' "'$e1Report.FullName
+git diff --check
+git status --short --untracked-files=all' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 318ms:
+
+26
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+warning: unable to access 'C:\Users\adm/.config/git/ignore': Permission denied
+ M subtitle-tutor/CLAUDE.md
+ M subtitle-tutor/extension/background.js
+ M subtitle-tutor/extension/manifest.json
+?? subtitle-tutor/e2e/pages/media/make.js
+?? subtitle-tutor/e2e/pages/video.html
+?? subtitle-tutor/e2e/playwright.config.js
+?? subtitle-tutor/e2e/tests/fake-server.js
+?? subtitle-tutor/e2e/tests/helpers.js
+?? subtitle-tutor/e2e/tests/smoke.spec.js
+?? subtitle-tutor/e2e/tests/watch.spec.js
+?? "Аудит Автономной Разработки Subtitle Tutor.pdf"
+Name              Length
+----              ------
+task-E1-report.md   6128
+
+
+
+codex
+**DONE_WITH_CONCERNS** — 10 файлов проекта и [отчёт E1](/abs/path/task-E1-report.md).
+
+Фоновая отправка журнала использует существующую настройку `settings.server`. Написаны оба сценария Playwright.
+
+Проверки: 43 юнит-теста прошли, в интеграционных 2 прошли и 2 пропущены из-за Whisper. Оба E2E-теста остановились при запуске Chromium.
+
+Контроллеру осталось сгенерировать `en-short.webm` через FFmpeg, прогнать E2E в Chromium и сделать локальный коммит.
+tokens used
+64 454
+**DONE_WITH_CONCERNS** — 10 файлов проекта и [отчёт E1](/abs/path/task-E1-report.md).
+
+Фоновая отправка журнала использует существующую настройку `settings.server`. Написаны оба сценария Playwright.
+
+Проверки: 43 юнит-теста прошли, в интеграционных 2 прошли и 2 пропущены из-за Whisper. Оба E2E-теста остановились при запуске Chromium.
+
+Контроллеру осталось сгенерировать `en-short.webm` через FFmpeg, прогнать E2E в Chromium и сделать локальный коммит.

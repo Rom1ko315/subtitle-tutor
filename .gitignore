@@ -5,6 +5,9 @@ node_modules/
 __pycache__/
 *.pyc
 *.log
+# …кроме логов Codex из эксперимента (docs/experiment)
+!docs/experiment/**/*.log
+!docs/ideas/*.log
 
 # Локальные настройки и секреты
 .claude/settings.local.json
