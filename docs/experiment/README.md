@@ -8,6 +8,9 @@ Subtitle Tutor v2 пишется не человеком. Claude Code стави
 |---|---|
 | [codex-report.md](codex-report.md) | Как работал Codex: где «отписывался», сколько раз возвращали задачи, сколько переделывали, какие ошибки дошли до владельца. Цифры по каждой задаче |
 | [superpowers-and-deep-research.md](superpowers-and-deep-research.md) | Что дали плагин Superpowers и deep research (аудит Gemini), на что повлияли и что было бы без них (прогноз) |
+| [fable-report.md](fable-report.md) | Что дало подключение Fable 5.2: вызовы, находки, что исправлено, чего не закрыл; по образцу отчёта о Codex |
+| [2026-12-08-translation-work.md](2026-12-08-translation-work.md) | Живой отчёт о работе 8 декабря: задачи, раунды Codex, ревью, Fable, ошибки Claude, сбои |
+| [claude/decisions.md](claude/decisions.md) | Журнал решений Claude: что, почему, что отклонено, ссылки на коммиты |
 | [owner-decisions.md](owner-decisions.md) | Все решения и корректировки владельца по времени |
 | [models/2026-12-07-gemma-12b-vs-e4b.md](models/2026-12-07-gemma-12b-vs-e4b.md) | Gemma 4 12B против E4B: память, скорость, качество перевода, словаря и чистки на одних и тех же входах, сырые ответы и скрипт |
 | [../ideas/](../ideas/README.md) | Отдельная папка: идеи развития от Codex Astra и разбор похожих проектов, по которым проект будет развиваться дальше, плюс просьбы владельца к этим заданиям |
