@@ -120,6 +120,12 @@ test.describe('translation retry and reset', () => {
         })));
         fakeServer.setTranslationReplies(target, replies);
         const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+        await page.evaluate(() => {
+          window.sentenceTranscriptRequests = [];
+          window.addEventListener('message', ({ data }) => {
+            if (data?.__subtitleTutor === 'yt-translation-request') window.sentenceTranscriptRequests.push(data);
+          });
+        });
         const cdp = await extension.context.newCDPSession(page);
         await cdp.send('DOM.enable', { includeWhitespace: 'all' });
         await page.keyboard.press('Alt+c');
@@ -167,8 +173,115 @@ test.describe('translation retry and reset', () => {
           .toBeGreaterThan(0);
         await expect.poll(() => targetRequests()).toHaveLength(replies.length + 1);
         await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: target, translation: to.toUpperCase() + ': ' + target });
+        expect(await page.evaluate(() => window.sentenceTranscriptRequests)).toEqual([]);
+        expect(fakeServer.requests.filter((r) => r.path === '/translate/sentence')).toHaveLength(0);
       });
     }
+  }
+});
+
+test.describe('YouTube sentence translation with fixture captions', () => {
+  const retryMs = 1000;
+  test.use({ translationRetryMs: retryMs });
+
+  for (const [from, to, kind, texts, original, audio = from, russianTrack = false] of [
+    ['en', 'ru', 'asr', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], streamLines[0].text],
+    ['ru', 'en', 'manual', ['Мы дошли до берега.', 'Паромщик помахал.', '[ __ ]'], 'Мы уже приехали.'],
+    ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.'],
+    ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.', 'ru'],
+    ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.', 'ru', true],
+  ]) {
+    test(`${from}>${to} with ${kind} captions and ${audio} audio${russianTrack ? ' with Russian captions' : ''} uses the overlay language`, async ({
+      extension, staticServer, fakeServer,
+    }) => {
+      const videoId = 'testVideo01';
+      const url = 'https://www.youtube.com/watch?v=' + videoId;
+      const captionReads = [];
+      const badSentence = from === 'en' ? 'The ferry left.' : 'Паром ушёл.';
+      const expectedTexts = [...texts, badSentence];
+      const retryKey = kind === 'asr' ? 'Alt+t' : from === 'ru' ? 'Alt+c' : null;
+      const translated = (text) => to.toUpperCase() + ': ' + text;
+      const guesses = to === 'ru' ? ['Он помахал.', 'Паромщик помахал рукой.'] : ['He waved.', 'The boatman waved.'];
+      fakeServer.setStreamLines(streamLines.map((line, i) => ({ ...line, lang: from, text: i === 0 ? original : line.text })));
+      fakeServer.setTranslationReplies(texts[1], guesses.map((text) => ({ text, unsure: true })));
+      fakeServer.setTranslationReplies(texts[2], [{ text: '', unsure: true }, { text: '', unsure: false }]);
+      fakeServer.setTranslationReplies(badSentence, [{ status: 400 }]);
+      await extension.context.route('https://www.youtube.com/**', async (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        if (pathname === '/api/timedtext') {
+          captionReads.push(searchParams.get('kind'));
+          if (retryKey && captionReads.length === 1) return route.fulfill({ json: { events: [] } });
+          return route.fulfill({ json: { events: expectedTexts.map((utf8, i) => ({
+            tStartMs: 1000 + 1500 * i + (i === 3 ? 1000 : 0), dDurationMs: 1500, segs: [{ utf8 }],
+          })) } });
+        }
+        if (pathname !== '/watch' && pathname !== '/media/en-short.webm') return route.abort();
+        const fixture = pathname === '/watch' ? '/video.html' : pathname;
+        return route.fulfill({ response: await extension.context.request.get(staticServer.url + fixture) });
+      });
+      const captionUrl = 'https://www.youtube.com/api/timedtext?v=' + videoId + '&lang=' + from;
+      const videoDetails = { videoId, channelId: 'test-channel', title: 'The Last Ferry', author: 'River Walks', defaultAudioLanguage: audio };
+      const track = { languageCode: from, baseUrl: captionUrl + '&kind=' + kind, kind: kind === 'asr' ? kind : undefined };
+      const tracks = kind === 'manual' ? [
+        ...(!russianTrack && audio === from ? [{ languageCode: from, kind: 'asr', baseUrl: captionUrl + '&kind=asr' }] : []),
+        track,
+        ...(russianTrack ? [{ languageCode: 'ru', baseUrl: captionUrl + '&kind=ru-manual' }] : []),
+      ] : [track];
+      await extension.context.addInitScript(({ videoDetails, tracks }) => {
+        window.ytInitialPlayerResponse = { videoDetails, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
+        window.translationTranscriptRequests = [];
+        window.translationTranscriptErrors = [];
+        window.addEventListener('message', ({ data }) => {
+          if (data?.__subtitleTutor === 'yt-translation-request') window.translationTranscriptRequests.push(data);
+          if (data?.__subtitleTutor === 'yt-translation-transcript' && data.error) window.translationTranscriptErrors.push(data.error);
+        });
+      }, { videoDetails, tracks });
+
+      const { page, video } = await openVideo(extension, url);
+      const cdp = await extension.context.newCDPSession(page);
+      await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+      const requests = () => fakeServer.requests.filter((r) => r.path === '/translate/sentence' && r.body);
+      await seek(video, 1.2);
+      if (from === 'ru') await page.keyboard.press('Alt+t');
+      await page.keyboard.press('Alt+c');
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: original });
+      if (from === 'en') await page.keyboard.press('Alt+t');
+      if (retryKey) {
+        await expect.poll(() => page.evaluate(() => window.translationTranscriptErrors)).toEqual(['need_cc']);
+        await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: original, translation: translated(original) });
+        expect(await page.evaluate(() => window.translationTranscriptRequests)).toHaveLength(1);
+        expect(requests()).toHaveLength(0);
+        await page.keyboard.press(retryKey);
+        await page.keyboard.press(retryKey);
+      }
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: original, translation: translated(texts[0]) });
+      await expect.poll(() => requests()[3]?.status).toBe(400);
+      const body = { from, to, videoId, title: videoDetails.title, channel: videoDetails.author };
+      const firstContext = [{ text: texts[0], translation: translated(texts[0]) }];
+      expect(requests().slice(0, 4).map((r) => r.body)).toEqual([
+        { ...body, text: texts[0], before: [], after: [texts[1]] },
+        { ...body, text: texts[1], before: firstContext, after: [texts[2]] },
+        { ...body, text: texts[2], before: firstContext, after: [badSentence] },
+        { ...body, text: badSentence, before: [], after: [] },
+      ]);
+      await seek(video, 2.8);
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ translation: guesses[1] });
+      await seek(video, 4.2);
+      await expect.poll(() => requests().filter(({ body }) => body.text === texts[2])).toHaveLength(2);
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ translation: '' });
+      await seek(video, 1.2);
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ translation: translated(texts[0]) });
+      await page.waitForTimeout(retryMs + 200);
+      expect(requests().map(({ body }) => body.text)).toEqual([...expectedTexts, texts[1], texts[2]]);
+
+      await extension.sw.evaluate(() => chrome.storage.local.set({ translationsResetAt: Date.now() }));
+      await expect.poll(() => requests()[6]?.body).toEqual({ ...body, text: texts[0], before: [], after: [texts[1]] });
+      await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: original, translation: translated(texts[0]) });
+      expect(captionReads).toEqual(retryKey ? [kind, kind] : [kind]);
+      const transcriptRequests = await page.evaluate(() => window.translationTranscriptRequests);
+      expect(transcriptRequests).toHaveLength(retryKey ? 2 : 0);
+      if (retryKey) expect(transcriptRequests[1].requestId).not.toBe(transcriptRequests[0].requestId);
+    });
   }
 });
 

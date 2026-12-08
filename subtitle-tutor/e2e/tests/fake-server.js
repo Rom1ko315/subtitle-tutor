@@ -98,6 +98,16 @@ async function startFakeServer() {
         };
         break;
       }
+      case '/translate/sentence': {
+        const { text, to } = record.body;
+        const reply = translationReplies.get(text)?.shift();
+        if (reply?.status) {
+          res.writeHead(reply.status).end(JSON.stringify({ error: 'Sentence request failed' }));
+          return;
+        }
+        response = { translation: reply?.text ?? to.toUpperCase() + ': ' + text, unsure: !!reply?.unsure };
+        break;
+      }
       case '/translate/reset':
         response = { ok: true, lines: 1, sentences: 0 };
         break;

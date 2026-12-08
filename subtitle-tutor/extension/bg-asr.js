@@ -266,10 +266,16 @@
       if (Array.isArray(msg.before)) body.before = msg.before;
       if (Array.isArray(msg.after)) body.after = msg.after;
       result = postLocalJson('/translate/lines', body, 28_000);
+    } else if (msg.type === 'cs:translate-sentence' && sender.tab) {
+      const { text, from, to, videoId, title, channel, before, after } = msg;
+      result = postLocalJson('/translate/sentence', { text, from, to, videoId, title, channel, before, after }, 28_000);
     } else if (msg.type === 'cs:subs-preference' && sender.tab && typeof msg.channel === 'string') {
       result = rememberChannel(msg.channel, msg.enabled === true);
     } else return;
-    result.then(reply, (error) => reply({ ok: false, error: error.body?.error || error.message, reason: error.body?.reason, freeRamGb: error.body?.freeRamGb }));
+    result.then(reply, (error) => reply({
+      ok: false, error: error.body?.error || error.message, reason: error.body?.reason, freeRamGb: error.body?.freeRamGb,
+      ...(msg.type === 'cs:translate-sentence' ? { status: error.status } : {}),
+    }));
     return true;
   });
 

@@ -84,6 +84,30 @@ for (const [lang, fixture] of Object.entries(fixtures)) {
     }
   });
 
+  test(`${lang}: distinguishes counts, single initials and sentence-final words`, () => {
+    const cases = lang === 'en' ? [
+      ['We found approx. 5 samples.'],
+      ['We chose plan B.', 'Then we left.'],
+      ['We met Smith J. Brown.'],
+      ['J. Brown arrived.'],
+      ['We left on the 1st.', 'Then we called.'],
+      // Known limitation: U.S. Army is ambiguous without a dictionary.
+      ['He joined the U.S.', 'Army in 2003'],
+    ] : [
+      ['На площади было 5 тыс. человек.'],
+      ['Билет стоил несколько тыс. рублей.'],
+      ['Там живёт 1 млн. человек и тратится 2 млрд. рублей.'],
+      ['Мы встретились в г. Москве на ул. Ленина.'],
+      ['Мы выбрали план Б.', 'Потом ушли.'],
+      ['Мы нашли запись «Пушкин А. Сергеевич».'],
+      ['А. Пушкин приехал.'],
+      ['Я всё рассказал им.', 'Они ничего не ответили.'],
+    ];
+    for (const expected of cases) {
+      assert.deepEqual(texts(build([{ start: 0, end: 5, text: expected.join(' ') }])), expected);
+    }
+  });
+
   test(`${lang}: unpunctuated speech cuts at a pause of 0.8 seconds and at the 20-word line boundary`, () => {
     const line = (start, end, len) => ({ start, end, text: words.slice(0, len).join(' ') });
     const lines = [

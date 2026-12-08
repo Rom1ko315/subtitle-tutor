@@ -268,23 +268,35 @@
     else post({ videoId, lines: [], error: 'need_cc' });
   }
 
-  async function loadOverlay(videoId, requestId, attempt = 0) {
+  let overlayCaptionRead;
+  async function loadOverlay(videoId, requestId, translation = false, attempt = 0) {
     const reply = (payload) => window.postMessage({
-      __subtitleTutor: 'yt-overlay-transcript', videoId, requestId, lines: [], ...payload,
+      __subtitleTutor: translation ? 'yt-translation-transcript' : 'yt-overlay-transcript',
+      videoId, requestId, lines: [], ...payload,
     }, '*');
     if (currentVideoId() !== videoId) return reply({ error: 'video_changed' });
     const response = playerResponse();
     const tracks = captionTracks(response);
     if ((!response || !tracks.length) && attempt < 8) {
-      setTimeout(() => loadOverlay(videoId, requestId, attempt + 1), 500);
+      setTimeout(() => loadOverlay(videoId, requestId, translation, attempt + 1), 500);
       return;
     }
-    const track = tracks.find((t) => /^en(?:-|$)/i.test(t.languageCode || '') && t.kind !== 'asr');
+    const track = translation ? chooseTrack(tracks, audioLang(response)) :
+      tracks.find((t) => /^en(?:-|$)/i.test(t.languageCode || '') && t.kind !== 'asr');
+    const lang = track?.languageCode?.slice(0, 2).toLowerCase();
+    if (translation && lang !== 'en' && lang !== 'ru') {
+      return reply({ error: track ? 'unsupported_language' : 'no_captions' });
+    }
     if (!track) return reply({ error: 'no_english_author_captions' });
-    const lines = await readTrack(videoId, track).catch(() => []);
+    const key = JSON.stringify([videoId, track.languageCode, track.kind, track.vssId]);
+    // A fallback track can be the same author track the overlay is already loading.
+    const promise = overlayCaptionRead?.key === key ? overlayCaptionRead.promise : readTrack(videoId, track).catch(() => []);
+    if (!translation) overlayCaptionRead = { key, promise };
+    const lines = await promise;
+    if (!lines.length && overlayCaptionRead?.promise === promise) overlayCaptionRead = null;
     if (currentVideoId() !== videoId) return reply({ error: 'video_changed' });
     if (!lines.length) return reply({ error: 'need_cc' });
-    reply({ lang: track.languageCode, kind: track.kind || 'manual', lines });
+    reply({ lang: translation ? lang : track.languageCode, kind: track.kind || 'manual', lines });
   }
 
   window.addEventListener('message', (e) => {
@@ -296,6 +308,9 @@
     }
     if (e.data?.__subtitleTutor === 'yt-overlay-request') {
       void loadOverlay(e.data.videoId, e.data.requestId);
+    }
+    if (e.data?.__subtitleTutor === 'yt-translation-request') {
+      void loadOverlay(e.data.videoId, e.data.requestId, true);
     }
   });
   document.addEventListener('yt-navigate-finish', () => {

@@ -11,14 +11,16 @@
   const isSpeech = (text) => (/\p{L}/u.test(text) && !/^\[[^\[\]]+\]$/u.test(text)) || CENSOR.test(text);
   const BREAK = />>|[.!?…]+["'»”’)\]}]*(?=\s|$|>>)/gu;
   const ABBREVIATIONS = [
-    /(?<!\p{L})(?:e\.\s*g|i\.\s*e|u\.\s*k|mr|mrs|ms|dr|prof|st|sr|jr|vs)\.(?=\s+[\p{L}\p{N}])/giu,
-    /(?<!\p{L})(?:no|ch)\.(?=\s+\p{N})/giu,
-    /(?<!\p{L})(?:т\.\s*[екн]|им|рис|стр|см)\.(?=\s+[\p{L}\p{N}])/giu,
+    /(?<![\p{L}\p{N}])(?:e\.\s*g|i\.\s*e|u\.\s*k|mr|mrs|ms|dr|prof|st|sr|jr|vs)\.(?=\s+[\p{L}\p{N}])/giu,
+    /(?<![\p{L}\p{N}])(?:no|ch|approx)\.(?=\s+\p{N})/giu,
+    /(?<!\p{L})(?:т\.\s*[екн]|рис|стр|см|тыс|млн|млрд)\.(?=\s+[\p{L}\p{N}])/giu,
+    /(?<!\p{L})(?:[гГ]|[уУ][лЛ])\.(?=\s+\p{Lu})/gu,
     /(?<!\p{L})[тТ]\.\s*[дДпП]\.(?=\s+[\p{Ll}\p{N}])|(?<!\p{L})[тТ]\.(?=\s*[дДпП]\.)|\d\s+[гГвВ]\.(?=\s+\p{Ll})/gu,
     /(?:\d[гГ]|(?<!\p{L})[IVXLCDM]+\s+[вВ])\.(?=\s+[\p{L}\p{N}])/gu,
-    /(?<!\p{L})\p{Lu}\.(?:\s*\p{Lu}\.)*(?=\s+\p{Lu}\p{Ll})/gu,
   ];
   const AMBIGUOUS = /(?<!\p{L})(?:u\.\s*s|a\.\s*m|p\.\s*m|etc)\.(?=\s+([\p{L}\p{N}]))/giu;
+  const INITIALS = /(?<![\p{L}\p{N}])\p{Lu}\.(?:\s*\p{Lu}\.)*(?=\s+\p{Lu}\p{Ll})/gu;
+  const BEFORE_INITIAL = /(?:^\s*|(?:[.!?…]|>>)["'»”’)\]}]*\s*|(?:^|[^\p{L}\p{N}])\p{Lu}[\p{L}\p{M}'’\x2D]*\s+)["'«“‘(\[]*$/u;
 
   function readPieces(lines) {
     const cues = lines.filter((line) => Number.isFinite(line.start) && typeof line.text === 'string')
@@ -60,6 +62,10 @@
       for (const match of transcript.matchAll(pattern)) {
         for (const dot of match[0].matchAll(/\./g)) protectedDots.add(match.index + dot.index);
       }
+    }
+    for (const match of transcript.matchAll(INITIALS)) {
+      if (!match[0].slice(0, -1).includes('.') && !BEFORE_INITIAL.test(transcript.slice(0, match.index))) continue;
+      for (const dot of match[0].matchAll(/\./g)) protectedDots.add(match.index + dot.index);
     }
     for (const match of transcript.matchAll(AMBIGUOUS)) {
       for (const dot of match[0].matchAll(/\./g)) protectedDots.add(match.index + dot.index);

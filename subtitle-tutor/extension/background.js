@@ -50,7 +50,9 @@ async function postLocal(route, body, timeout, server) {
 async function postLocalJson(route, body, timeout, server) {
   const response = await postLocal(route, body, timeout, server);
   const json = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json });
+  if (!response.ok) {
+    throw Object.assign(new Error(json.detail || json.error || `HTTP ${response.status}`), { body: json, status: response.status });
+  }
   return json;
 }
 
