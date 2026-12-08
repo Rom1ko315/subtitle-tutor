@@ -27,7 +27,7 @@ ID расширения: kpamggeaafblehkjokfphbglobgbgbgm
 
 ## Стек
 - Расширение Chrome MV3 (`extension/`): ES-модули без сборщика; `content.js` и `yt_main.js` — классические скрипты.
-- Сервер (`server/`): Node ≥18 (используется `node:sqlite`), Express, CommonJS; Python-воркеры
+- Сервер (`server/`): Node ≥20.3 (используется `node:sqlite`), Express, CommonJS; Python-воркеры
   (faster-whisper, edge-tts) в `server/.venv`; Claude через Claude Code CLI; локальная LLM через LM Studio.
 - Сервер слушает `127.0.0.1:8765` (`server/config.json`).
 

@@ -172,6 +172,16 @@ for (const { from, to, source, translated, context, translatedContext, long, unc
     assert.equal(calls.length, 2);
   });
 
+  test(`${from}>${to}: spends retry slots on hard failures before numbers-only answers`, async (t) => {
+    t.mock.method(performance, 'now', () => 0);
+    const calls = model(t, `1. ${noNumber}`, `2. ${x}`, `2. ${y}`, `2. ${z}`);
+    const lines = [owlLine, a, b, c];
+    assert.deepEqual(await request(lines), gemma([noNumber, x, y, z]));
+    assert.deepEqual(calls.map(({ user }) => user), [
+      numbered(lines), numbered([owlLine, a, b]), numbered([a, b, c]), numbered([b, c]),
+    ]);
+  });
+
   test(`${from}>${to}: gives slow retries at most 8 seconds and caches the good lines`, async (t) => {
     let clock = 0;
     t.mock.method(performance, 'now', () => clock);
@@ -199,20 +209,40 @@ for (const { from, to, source, translated, context, translatedContext, long, unc
     const deadline = new AbortController();
     const timeout = AbortSignal.timeout;
     t.mock.method(performance, 'now', () => clock);
-    t.mock.method(AbortSignal, 'timeout', (ms) => ms === 7500 ? deadline.signal : timeout(ms));
+    t.mock.method(AbortSignal, 'timeout', (ms) => ms === 6000 ? deadline.signal : timeout(ms));
     const calls = model(t, () => {
       clock = 20_000;
       return `1. ${x}`;
     }, ({ signal }) => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       queueMicrotask(() => {
-        clock = 27_500;
+        clock = 26_000;
         deadline.abort(new DOMException('Retry budget expired', 'TimeoutError'));
       });
     }));
     assert.deepEqual(await request(source), gemma([x, '', ''], [1, 2]));
-    assert.deepEqual(calls.map(({ timeoutMs }) => timeoutMs), [20_000, 7500]);
+    assert.deepEqual(calls.map(({ timeoutMs }) => timeoutMs), [20_000, 6000]);
     assert.deepEqual(await request([a]), cached([x]));
+  });
+
+  test(`${from}>${to}: uses a completed retry even if its deadline has just passed`, async (t) => {
+    let clock = 0;
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout;
+    t.mock.method(performance, 'now', () => clock);
+    t.mock.method(AbortSignal, 'timeout', (ms) => ms === 6000 ? deadline.signal : timeout(ms));
+    const calls = model(t, () => {
+      clock = 20_000;
+      return `1. ${x}`;
+    }, ({ signal }) => {
+      clock = 26_001;
+      deadline.abort();
+      assert.equal(signal.aborted, true);
+      return `2. ${y}`;
+    });
+    assert.deepEqual(await request(source), gemma([x, y, ''], [2]));
+    assert.deepEqual(await request([a, b]), cached([x, y]));
+    assert.deepEqual(calls.map(({ timeoutMs }) => timeoutMs), [20_000, 6000]);
   });
 
   for (const code of ['local_busy', 'local_failed', 'lmstudio_timeout', 'AbortError']) {

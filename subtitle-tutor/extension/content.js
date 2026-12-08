@@ -1025,11 +1025,20 @@
       end++;
     }
     const batch = lines.slice(index, end).filter(hasSpeech);
-    const texts = (slice) => slice.filter(hasSpeech).map((line) => line.text);
+    const neighbours = (start, step) => {
+      const edge = step < 0 ? batch[0].start : batch.at(-1).start;
+      const context = [];
+      for (let i = start; i >= 0 && i < lines.length && context.length < 2; i += step) {
+        const distance = Math.abs(lines[i].start - edge);
+        if (distance > 10) break;
+        if (distance <= 10 && hasSpeech(lines[i])) context.push(lines[i].text);
+      }
+      return context;
+    };
     const result = await chrome.runtime.sendMessage({
-      type: 'cs:asr-translate', lines: texts(batch), from,
-      before: texts(lines.slice(Math.max(0, index - 2), index)),
-      after: texts(lines.slice(end, end + 2)),
+      type: 'cs:asr-translate', lines: batch.map((line) => line.text), from,
+      before: neighbours(index - 1, -1).reverse(),
+      after: neighbours(end, 1),
     }).catch(() => null);
     translating = false;
     if (generation !== translationGeneration || video !== subVideo) {
@@ -1060,6 +1069,7 @@
         }
       }
       while (translations.size > 1000) translations.delete(translations.keys().next().value);
+      while (translationAttempts.size > 1000) translationAttempts.delete(translationAttempts.keys().next().value);
     } else if (translateOn) {
       // the local model is down or busy: say so once instead of asking again every frame
       translateOn = false;

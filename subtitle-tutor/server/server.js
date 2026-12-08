@@ -310,7 +310,8 @@ app.post('/stream/stop', wrap(async (req, res) => res.json(streamAsr.stop(req.bo
 // Bilingual transcript pane: a batch of subtitle lines at once. Not counted as the learner asking
 // for a translation. Cached, since the pane asks again after a panel reload or a rewind.
 const lineCache = new Map();
-let lineCacheGeneration = 0;
+const sentenceCache = new Map();
+let translationCacheGeneration = 0;
 app.post('/translate/lines', wrap(async (req, res) => {
   const b = req.body || {};
   const from = b.from === 'ru' ? 'ru' : 'en';
@@ -335,7 +336,7 @@ app.post('/translate/lines', wrap(async (req, res) => {
       ...lines.slice(last + 1).filter((_, i) => out[last + 1 + i]),
       ...readContext(b.after),
     ].slice(0, 2);
-    const generation = lineCacheGeneration;
+    const generation = translationCacheGeneration;
     const r = await router.translateLines({
       lines: lines.slice(first, last + 1), before, after, known: out.slice(first, last + 1), from, to, signal: req.modelSignal,
     });
@@ -346,18 +347,49 @@ app.post('/translate/lines', wrap(async (req, res) => {
       if (out[index] || !lines[index].trim()) return;
       out[index] = translation;
       if (rejected.has(i)) unsure.push(index);
-      else if (translation && generation === lineCacheGeneration) lineCache.set(key(lines[index]), translation);
+      else if (translation && generation === translationCacheGeneration) lineCache.set(key(lines[index]), translation);
     });
     while (lineCache.size > 5000) lineCache.delete(lineCache.keys().next().value);
   }
   if (!req.modelSignal.aborted) res.json({ lines: out, provider, fallback, unsure });
 }));
 
+app.post('/translate/sentence', wrap(async (req, res) => {
+  const b = req.body || {};
+  const { text, videoId } = b;
+  if (typeof videoId !== 'string' || !videoId.trim()) throw bad('Нет ID видео');
+  if (typeof text !== 'string' || !text.trim() || text.length > 600) throw bad('Нужно от 1 до 600 символов текста');
+  const from = b.from === 'ru' ? 'ru' : 'en';
+  const to = b.to === 'en' ? 'en' : 'ru';
+  const key = `${videoId}|${from}>${to}|${text}`;
+  if (sentenceCache.has(key)) {
+    return res.json({ translation: sentenceCache.get(key), provider: 'cache', fallback: null, cached: true, unsure: false });
+  }
+
+  const generation = translationCacheGeneration;
+  const contextText = (value) => typeof value === 'string' ? value.trim().slice(0, 600) : '';
+  const before = (Array.isArray(b.before) ? b.before : [])
+    .map((line) => ({ text: contextText(line?.text), translation: contextText(line?.translation) }))
+    .filter((line) => line.text && line.translation).slice(-2);
+  const after = (Array.isArray(b.after) ? b.after : []).map(contextText).filter(Boolean).slice(0, 1);
+  const { result: translation, provider, fallback, unsure } = await router.translateSentence({
+    text, from, to, title: contextText(b.title), channel: contextText(b.channel), before, after, signal: req.modelSignal,
+  });
+  if (req.modelSignal.aborted) return;
+  if (translation && !unsure && generation === translationCacheGeneration) {
+    sentenceCache.set(key, translation);
+    if (sentenceCache.size > 3000) sentenceCache.delete(sentenceCache.keys().next().value);
+  }
+  res.json({ translation, provider, fallback, cached: false, unsure });
+}));
+
 app.post('/translate/reset', (req, res) => {
   const lines = lineCache.size;
-  lineCacheGeneration++;
+  const sentences = sentenceCache.size;
+  translationCacheGeneration++;
   lineCache.clear();
-  res.json({ ok: true, lines, sentences: 0 });
+  sentenceCache.clear();
+  res.json({ ok: true, lines, sentences });
 });
 
 app.post('/dictionary', wrap(async (req, res) => {

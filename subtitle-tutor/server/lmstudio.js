@@ -304,7 +304,7 @@ function stripReasoning(text) {
     .trim();
 }
 
-async function chat(messages, { role = 'text', maxTokens = 400, temperature = 0.3, timeoutMs, signal } = {}) {
+async function chat(messages, { role = 'text', maxTokens = 400, temperature = 0.3, timeoutMs, signal, allowEmpty = false } = {}) {
   const c = cfg();
   timeoutMs = timeoutMs || c.timeoutMs || 10000;
   signal?.throwIfAborted();
@@ -322,7 +322,7 @@ async function chat(messages, { role = 'text', maxTokens = 400, temperature = 0.
     const model = await prepare(role, { manage: c.manageLoading, signal: wait.signal });
     wait.signal.throwIfAborted();
     clearTimeout(timer);
-    return complete(messages, { model, maxTokens, temperature, timeoutMs, signal });
+    return complete(messages, { model, maxTokens, temperature, timeoutMs, signal, allowEmpty });
   });
   try {
     return await new Promise((resolve, reject) => {
@@ -335,7 +335,7 @@ async function chat(messages, { role = 'text', maxTokens = 400, temperature = 0.
   }
 }
 
-async function complete(messages, { model, maxTokens, temperature, timeoutMs, signal }) {
+async function complete(messages, { model, maxTokens, temperature, timeoutMs, signal, allowEmpty }) {
   const t0 = Date.now();
   state.lastUsed = Date.now();
   try {
@@ -357,8 +357,9 @@ async function complete(messages, { model, maxTokens, temperature, timeoutMs, si
       signal
     );
     const ms = Date.now() - t0;
-    const text = stripReasoning(j.choices?.[0]?.message?.content);
-    if (!text) throw new Error('LM Studio вернула пустой ответ');
+    const message = j.choices?.[0]?.message;
+    const text = stripReasoning(message?.content);
+    if (!text && !(allowEmpty && message)) throw new Error('LM Studio вернула пустой ответ');
     const tokens = j.usage && j.usage.completion_tokens;
     if (tokens && ms > 0) state.lastTokPerSec = Math.round((tokens / ms) * 1000 * 10) / 10;
     state.lastOkAt = Date.now();

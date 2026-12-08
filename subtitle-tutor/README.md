@@ -16,7 +16,7 @@ Chrome-расширение (extension/)                    Локальный �
 ## Требования
 
 - Windows 11, Google Chrome 116+
-- Node.js 18+ и Python 3.9+ (проверено на Node 24 и Python 3.14)
+- Node.js с `node:sqlite` и Python 3.9+ (проверено на Node.js 24 и Python 3.14)
 - Видеокарта NVIDIA с актуальным драйвером (без неё Whisper работает на CPU, медленнее)
 - [Claude Code](https://claude.ai/code): команда `claude` в PATH, вход выполнен (`claude` один раз)
 - [LM Studio](https://lmstudio.ai) с моделью Gemma 4 E4B (`gemma-4-e4b-it-qat`, ~6 ГБ; выбирается по `lmstudio.modelMatch` в `config.json`) и включённым сервером (`lms server start`). Без неё все задачи выполняет Claude.

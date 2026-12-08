@@ -1359,7 +1359,7 @@ try {
 } catch {}
 let paneTrans = paneTransPreference ?? false;
 const transCache = new Map(); // `${to}|${text}` -> translation
-const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
+const transRetry = new Map(); // same key -> retry time and best available answer
 const lineTranslations = new Map(); // cue -> pending or visible translation
 let lastTranslationResetAt;
 let transBusy = false;
@@ -1382,15 +1382,18 @@ function transTo(text) {
 function fillTranslations(box) {
   let added = false;
   for (const el of box.querySelectorAll('.ln[data-text]')) {
-    if (el.querySelector('.tr')) continue;
-    const cached = paneTrans && transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
-    const tx = cached || lineTranslations.get(el.dataset.cue)?.text;
+    const key = transTo(el.dataset.text) + '|' + el.dataset.text;
+    const paneText = paneTrans && (transCache.get(key) || transRetry.get(key)?.text);
+    const tx = paneText || lineTranslations.get(el.dataset.cue)?.text;
     if (!tx) continue;
-    const d = document.createElement('div');
-    d.className = cached ? 'tr' : 'tr temporary';
-    d.textContent = tx;
-    el.appendChild(d);
-    added = true;
+    let d = el.querySelector('.tr');
+    if (!d) {
+      d = document.createElement('div');
+      el.appendChild(d);
+      added = true;
+    }
+    d.className = paneText ? 'tr' : 'tr temporary';
+    if (d.textContent !== tx) d.textContent = tx;
   }
   if (added && paneFollow) box.scrollTop = box.scrollHeight;
 }
@@ -1438,7 +1441,7 @@ async function requestTranslations(tr, shown, last) {
     if (!/\p{L}/u.test(text)) continue; // "♪", "[...]"
     const dir = transTo(text);
     const k = dir + '|' + text;
-    if (transCache.has(k) || (transRetry.get(k) || 0) > t0 || miss.includes(text)) continue;
+    if (transCache.has(k) || transRetry.get(k)?.retryAt > t0 || miss.includes(text)) continue;
     if (to && dir !== to) continue; // one direction per request
     to = dir;
     miss.push(text);
@@ -1453,20 +1456,39 @@ async function requestTranslations(tr, shown, last) {
   rejectedTranslationBatch = null;
   const server = S.server;
   const resetAt = lastTranslationResetAt;
-  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + TRANSLATION_BACKOFF_MS);
+  const failed = (key, answer, answered) => {
+    const previous = transRetry.get(key);
+    transRetry.set(key, {
+      text: answer || previous?.text,
+      answered: answered || previous?.answered,
+      retryAt: previous?.answered ? Infinity : Date.now() + TRANSLATION_BACKOFF_MS,
+    });
+  };
   transBusy = true;
   try {
     const r = await api('/translate/lines', { lines: miss, from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
     if (resetAt !== lastTranslationResetAt || server !== S.server) return;
     const unsure = new Set(r.unsure);
-    miss.forEach((text, i) => (r.lines[i] && !unsure.has(i) ? transCache.set(to + '|' + text, r.lines[i]) : failed(text)));
+    miss.forEach((text, i) => {
+      const key = to + '|' + text;
+      if (r.lines[i] && !unsure.has(i)) {
+        transCache.set(key, r.lines[i]);
+        transRetry.delete(key);
+      } else {
+        failed(key, r.lines[i], true);
+      }
+    });
     while (transCache.size > 3000) transCache.delete(transCache.keys().next().value);
     fillTranslations($('subline'));
   } catch (e) {
     if (resetAt !== lastTranslationResetAt || server !== S.server) return;
     // Let explicit actions retry immediately. The pane waits for a new batch.
-    if (e.body?.error === 'local_failed') rejectedTranslationBatch = batch;
-    else miss.forEach(failed);
+    const rejected = e.body?.error === 'local_failed';
+    if (rejected) rejectedTranslationBatch = batch;
+    for (const text of miss) {
+      const key = to + '|' + text;
+      if (!rejected || transRetry.get(key)?.answered) failed(key);
+    }
   } finally {
     transBusy = false;
   }

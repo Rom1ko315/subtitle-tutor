@@ -71,6 +71,9 @@
     "dictionary": "local",
     "chat": "claude"
   },
+  "translation": {
+    "sentenceNext": false
+  },
   "allLocal": false,
   "local": {
     "searchDirs": [],

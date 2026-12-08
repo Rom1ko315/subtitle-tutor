@@ -206,6 +206,10 @@ const local = {
     'Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. ' +
     idiomRule(from, to) + 'Output ONLY lines "N. translation" with the same numbers, one per input line, nothing else.',
 
+  translateSentence: (from, to) =>
+    `You translate ONE sentence of a video's subtitles from ${langName(from)} to ${langName(to)}. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after "Translate:"; if it is a fragment, translate it as a fragment. ` +
+    idiomRule(from, to) + 'Output ONLY the translation of that text.',
+
   cleanup: () =>
     'You fix automatic speech recognition transcripts of a video. Each input line is "[seconds] text". ' +
     'Fix punctuation and capitalization, obvious recognition errors, and join fragments of the same sentence that were split ' +
