@@ -12,7 +12,7 @@ const contentTypes = {
   '.webm': 'audio/webm',
 };
 
-async function launchWithExtension({ skipDeclarativeContentAt } = {}) {
+async function launchWithExtension({ skipDeclarativeContentAt, translationRetryMs } = {}) {
   const profile = await mkdtemp(path.join(os.tmpdir(), 'subtitle-tutor-e2e-'));
   let context;
   async function close() {
@@ -24,14 +24,23 @@ async function launchWithExtension({ skipDeclarativeContentAt } = {}) {
   }
   try {
     let loadedExtension = extensionDir;
-    if (skipDeclarativeContentAt) {
+    if (skipDeclarativeContentAt || translationRetryMs !== undefined) {
       loadedExtension = path.join(profile, 'extension');
       await cp(extensionDir, loadedExtension, { recursive: true });
+    }
+    if (skipDeclarativeContentAt) {
       const file = path.join(loadedExtension, 'manifest.json');
       const manifest = JSON.parse(await readFile(file, 'utf8'));
       const entry = manifest.content_scripts.find(({ js }) => js.includes('content.js'));
       entry.exclude_globs = [skipDeclarativeContentAt];
       await writeFile(file, JSON.stringify(manifest));
+    }
+    if (translationRetryMs !== undefined) {
+      const file = path.join(loadedExtension, 'content.js');
+      const original = await readFile(file, 'utf8');
+      const patched = original.replace(/const TRANSLATION_RETRY_MS = [\d_]+;/, `const TRANSLATION_RETRY_MS = ${translationRetryMs};`);
+      if (patched === original) throw new Error('Could not shorten the overlay translation retry');
+      await writeFile(file, patched);
     }
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
@@ -149,6 +158,7 @@ async function readOverlay(cdp) {
 }
 
 const test = base.extend({
+  translationRetryMs: [undefined, { option: true }],
   staticServer: async ({}, use) => {
     const server = await startStaticServer();
     try {
@@ -165,8 +175,8 @@ const test = base.extend({
       await server.close();
     }
   },
-  extension: async ({ fakeServer }, use) => {
-    const extension = await launchWithExtension();
+  extension: async ({ fakeServer, translationRetryMs }, use) => {
+    const extension = await launchWithExtension({ translationRetryMs });
     try {
       await extension.sw.evaluate(async (server) => {
         const { settings } = await chrome.storage.local.get('settings');

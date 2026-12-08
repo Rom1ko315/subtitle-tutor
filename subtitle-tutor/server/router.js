@@ -6,6 +6,7 @@ const settings = require('./settings');
 const lm = require('./lmstudio');
 const claude = require('./claude');
 const prompts = require('./prompts');
+const { checkOne, suspects } = require('./translate-check');
 const { normalizeSegments, segmentByScript, detectLang } = require('./lang');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
@@ -178,22 +179,71 @@ async function translate({ text, from, to, signal }) {
   }, signal);
 }
 
-// Subtitle lines for the bilingual pane: texts -> translations ('' where the model skipped a line).
-async function translateLines({ lines, from, to, signal }) {
-  const input = lines.map((l, i) => `${i + 1}. ${l.replace(/\s+/g, ' ').trim()}`).join('\n');
-  const parse = (out) => {
-    const res = lines.map(() => '');
-    for (const row of String(out).split('\n')) {
-      const m = row.match(/^\s*(\d+)[.)]\s*(.*)$/);
-      if (m && m[1] - 1 < res.length && m[2].trim()) res[m[1] - 1] = m[2].trim();
-    }
-    return res;
-  };
+// Translate subtitle lines in one numbered window, with bounded retries for suspect answers.
+async function translateLines({ lines, before = [], after = [], known = [], from, to, signal }) {
   const sys = prompts.local.translateLines(from, to);
-  return run('translate', {
-    local: async () => parse(await gemma(sys, input, { maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0, timeoutMs: 20000, signal })),
-    claude: async () => parse(await claude.oneShot(sys, input)),
-  }, signal);
+  const ask = (targets, earlier, later, timeoutMs, signal) => {
+    const input = [...earlier, ...targets, ...later]
+      .map((line, i) => `${i + 1}. ${line.replace(/\s+/g, ' ').trim()}`).join('\n');
+    const parse = (out) => {
+      const translations = targets.map(() => '');
+      for (const row of String(out).split('\n')) {
+        const m = row.match(/^\s*(\d+)[.)]\s*(.*)$/);
+        if (!m) continue;
+        const i = Number(m[1]) - 1 - earlier.length;
+        if (i >= 0 && i < translations.length && m[2].trim()) translations[i] = m[2].trim();
+      }
+      return translations;
+    };
+    return run('translate', {
+      local: async () => parse(await gemma(sys, input, {
+        maxTokens: Math.min(1500, 60 + input.length * 2), temperature: 0, timeoutMs, signal,
+      })),
+      claude: async () => parse(await claude.oneShot(sys, input)),
+    }, signal);
+  };
+
+  const started = performance.now();
+  const { result, provider, fallback } = await ask(lines, before, after, 20_000, signal);
+  for (let i = 0; i < lines.length; i++) if (known[i]) result[i] = known[i];
+  const retry = suspects(lines, result, from, to, { known });
+  if (!retry.length) return { result, provider, fallback, unsure: [] };
+
+  const candidates = result.slice();
+  for (const i of retry) candidates[i] = '';
+  const hardFailures = new Set(suspects(lines, result, from, to, { known, ignoreNumbers: true }));
+  const retryStarted = performance.now();
+  // Leave time to send the answer before the overlay's 28 s request timeout.
+  const deadline = Math.min(retryStarted + 8_000, started + 27_500);
+  const budgetSignal = AbortSignal.timeout(Math.max(0, Math.ceil(deadline - retryStarted)));
+  const retrySignal = signal ? AbortSignal.any([signal, budgetSignal]) : budgetSignal;
+  let attempts = 0;
+  let retryFailed = false;
+  for (const i of retry.slice(0, 3)) {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0 || retrySignal.aborted) break;
+    const previous = i === 0 ? before.slice(-1) : [lines[i - 1]];
+    const next = i + 1 < lines.length ? [lines[i + 1]] : after.slice(0, 1);
+    attempts++;
+    try {
+      const { result: [translation] } = await ask([lines[i]], previous, next, remaining, retrySignal);
+      if (performance.now() > deadline) break;
+      const reason = checkOne(lines[i], translation, from, to);
+      if (!reason || reason === 'numbers') candidates[i] = translation;
+    } catch {
+      retryFailed = true;
+      break;
+    }
+  }
+  if ((!retryFailed && attempts === 3) || budgetSignal.aborted || performance.now() >= deadline) {
+    for (const i of retry) {
+      if (!candidates[i] && !hardFailures.has(i)) candidates[i] = result[i];
+    }
+  }
+  const rejected = new Set(suspects(lines, candidates, from, to, { known, ignoreNumbers: true }));
+  const unsure = retry.filter((i) => rejected.has(i));
+  for (const i of retry) if (!rejected.has(i)) result[i] = candidates[i];
+  return { result, provider, fallback, unsure };
 }
 
 // lines: [{start, text}] -> [{start, text}]

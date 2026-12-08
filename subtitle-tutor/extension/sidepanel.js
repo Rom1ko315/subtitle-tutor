@@ -1361,8 +1361,19 @@ let paneTrans = paneTransPreference ?? false;
 const transCache = new Map(); // `${to}|${text}` -> translation
 const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
 const lineTranslations = new Map(); // cue -> pending or visible translation
+let lastTranslationResetAt;
 let transBusy = false;
 let rejectedTranslationBatch = null;
+
+function clearPanelTranslations(resetAt) {
+  if (lastTranslationResetAt === resetAt) return;
+  lastTranslationResetAt = resetAt;
+  transCache.clear();
+  transRetry.clear();
+  lineTranslations.clear();
+  rejectedTranslationBatch = null;
+  $('subline').querySelectorAll('.tr').forEach((el) => el.remove());
+}
 
 function transTo(text) {
   return (detectLang(text) || videoLang()) === nativeLang() ? targetLang() : nativeLang();
@@ -1394,10 +1405,11 @@ async function translatePaneLine(el) {
   const box = $('subline');
   try {
     const r = await api('/translate/lines', { lines: [text], from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
-    if (server !== S.server || !r.lines?.[0]) return;
+    if (lineTranslations.get(cue) !== pending || server !== S.server || !r.lines?.[0]) return;
     pending.text = r.lines[0];
     fillTranslations(box);
     setTimeout(() => {
+      if (lineTranslations.get(cue) !== pending) return;
       lineTranslations.delete(cue);
       for (const line of box.children) {
         if (line.dataset.cue === cue) line.querySelector('.tr.temporary')?.remove();
@@ -1405,11 +1417,12 @@ async function translatePaneLine(el) {
       fillTranslations(box);
     }, 5000);
   } catch (e) {
-    if (!localStatusKey(e) && server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
+    if (lineTranslations.get(cue) === pending && !localStatusKey(e) &&
+        server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
       addMsg('system', t('error') + e.message);
     }
   } finally {
-    if (!pending.text) lineTranslations.delete(cue);
+    if (!pending.text && lineTranslations.get(cue) === pending) lineTranslations.delete(cue);
   }
 }
 
@@ -1432,22 +1445,25 @@ async function requestTranslations(tr, shown, last) {
     if (miss.length >= 12) break;
   }
   if (!miss.length) return;
-  // in video order: neighbouring lines are context for each other
+  // Panel batches are sorted in video order but can have gaps, so they get no extra context.
   const order = new Map(tr.lines.map((l, i) => [l.text, i]));
   miss.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
   const batch = JSON.stringify([cur()?.videoId, to, miss]);
   if (rejectedTranslationBatch === batch) return;
   rejectedTranslationBatch = null;
   const server = S.server;
+  const resetAt = lastTranslationResetAt;
   const failed = (text) => transRetry.set(to + '|' + text, Date.now() + TRANSLATION_BACKOFF_MS);
   transBusy = true;
   try {
     const r = await api('/translate/lines', { lines: miss, from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
-    miss.forEach((text, i) => (r.lines[i] ? transCache.set(to + '|' + text, r.lines[i]) : failed(text)));
+    if (resetAt !== lastTranslationResetAt || server !== S.server) return;
+    const unsure = new Set(r.unsure);
+    miss.forEach((text, i) => (r.lines[i] && !unsure.has(i) ? transCache.set(to + '|' + text, r.lines[i]) : failed(text)));
     while (transCache.size > 3000) transCache.delete(transCache.keys().next().value);
     fillTranslations($('subline'));
   } catch (e) {
-    if (server !== S.server) return;
+    if (resetAt !== lastTranslationResetAt || server !== S.server) return;
     // Let explicit actions retry immediately. The pane waits for a new batch.
     if (e.body?.error === 'local_failed') rejectedTranslationBatch = batch;
     else miss.forEach(failed);
@@ -1835,6 +1851,26 @@ function bindSettings() {
   );
   on('btnRecalc', 'click', () => {
     api('/autotune', { force: true, profile: S.profile }).then(() => banner('autotune', t('autotune_running'), 'info')).catch((e) => addMsg('system', t('error') + e.message));
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.translationsResetAt) clearPanelTranslations(changes.translationsResetAt.newValue);
+  });
+  on('btnResetTranslations', 'click', async (event) => {
+    const button = event.currentTarget;
+    const status = $('resetTranslationsStatus');
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      const { lines, sentences } = await api('/translate/reset', {}, { timeoutMs: 5000 });
+      const translationsResetAt = Date.now();
+      await chrome.storage.local.set({ translationsResetAt });
+      clearPanelTranslations(translationsResetAt);
+      status.textContent = t('reset_translations_done', { count: lines + sentences });
+    } catch (e) {
+      status.textContent = t('error') + e.message;
+    } finally {
+      button.disabled = false;
+    }
   });
   on('btnSettings', 'click', () => $('settings').classList.remove('hidden'));
   on('btnCloseSettings', 'click', () => $('settings').classList.add('hidden'));

@@ -563,7 +563,11 @@
   let panelConnecting = false;
   let overlay = null;
   let translateOn = false; // Alt+T: a translation under every line until pressed again
-  const translations = new Map(); // translationKey(line) -> translated text ('' when none came back)
+  const translations = new Map(); // translationKey(line) -> translated text
+  const translationAttempts = new Map(); // failed attempts and best available text by key
+  let translationGeneration = 0;
+  let translationCue;
+  let canRetryShownCue = false;
   let translating = false;
   let translationNotice = null; // why the translation mode switched itself off
   let overlayFrame = 0;
@@ -591,6 +595,12 @@
     if (changes.subsByChannel) {
       subChoices = changes.subsByChannel.newValue || {};
       syncSubtitles();
+    }
+    if (changes.translationsResetAt) {
+      translationGeneration++;
+      translations.clear();
+      translationAttempts.clear();
+      renderOverlay();
     }
   });
 
@@ -939,6 +949,11 @@
       if (state === 'offline' || state === 'error') status = state;
       else if (!track.lines.length) status = 'waiting';
     }
+    if (cue !== translationCue) {
+      translationCue = cue;
+      const attempt = cue && translationAttempts.get(translationKey(cue));
+      canRetryShownCue = !!attempt && attempt.retryAt <= Date.now();
+    }
     const translated = enabled && (translationNotice || (translateOn && cue && lineTranslation(track.lines, shown)));
     if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
       if (overlay) overlay.host.hidden = true;
@@ -967,6 +982,7 @@
 
   function clearOverlayForSeek() {
     translationNotice = null;
+    translationCue = undefined;
     if (!overlay) return;
     paintCue(undefined);
     overlay.host.hidden = overlay.markDot.hidden;
@@ -974,33 +990,75 @@
 
   const translationFrom = (line) => (line.lang === 'ru' ? 'ru' : 'en');
   const translationKey = (line) => translationFrom(line) + '|' + line.text;
+  const hasSpeech = (line) => /\p{L}/u.test(line.text) && !/^\[[^\[\]]+\]$/u.test(line.text.trim());
 
-  // The shown line's translation, or '' while it is being fetched. A request takes seconds (2-8 s with
-  // Gemma), as long as a line or two is on screen, so the next lines are fetched well ahead.
   const TRANSLATE_AHEAD = 4;
+  const TRANSLATION_RETRY_MS = 20_000;
   function lineTranslation(lines, index) {
-    let missing;
-    for (let i = index; i <= index + TRANSLATE_AHEAD && missing === undefined; i++) {
-      if (lines[i] && !translations.has(translationKey(lines[i]))) missing = i;
+    const now = Date.now();
+    const playing = !main.paused && !main.ended;
+    for (let i = index; !translating && i < lines.length && i <= index + TRANSLATE_AHEAD; i++) {
+      if (!hasSpeech(lines[i])) continue;
+      const key = translationKey(lines[i]);
+      if (translations.has(key)) continue;
+      const attempt = translationAttempts.get(key);
+      if (attempt && (attempt.retryAt > now || (!playing && !(i === index && canRetryShownCue)))) continue;
+      if (i === index) canRetryShownCue = false;
+      void fetchTranslations(lines, i, now, playing);
+      break;
     }
-    if (missing !== undefined) void fetchTranslations(lines, missing);
-    return translations.get(translationKey(lines[index])) || '';
+    const key = translationKey(lines[index]);
+    return translations.get(key) || translationAttempts.get(key)?.text || '';
   }
 
-  // One request at a time: the line before (context), the missing line and a few after it.
-  async function fetchTranslations(lines, index) {
-    if (translating) return;
+  // Fetch one batch with nearby context, keeping the best answer through retries.
+  async function fetchTranslations(lines, index, now, playing) {
     translating = true;
+    const generation = translationGeneration;
+    const video = subVideo;
     const from = translationFrom(lines[index]);
-    const start = Math.max(0, index - 1);
-    const batch = lines.slice(start, index + 5);
-    const result = await chrome.runtime.sendMessage({ type: 'cs:asr-translate', lines: batch.map((line) => line.text), from })
-      .catch(() => null);
+    let end = index + 1;
+    while (end < lines.length && end <= index + TRANSLATE_AHEAD) {
+      const line = lines[end];
+      const attempt = translationAttempts.get(translationKey(line));
+      if (hasSpeech(line) && (translationFrom(line) !== from || (attempt && (!playing || attempt.retryAt > now)))) break;
+      end++;
+    }
+    const batch = lines.slice(index, end).filter(hasSpeech);
+    const texts = (slice) => slice.filter(hasSpeech).map((line) => line.text);
+    const result = await chrome.runtime.sendMessage({
+      type: 'cs:asr-translate', lines: texts(batch), from,
+      before: texts(lines.slice(Math.max(0, index - 2), index)),
+      after: texts(lines.slice(end, end + 2)),
+    }).catch(() => null);
     translating = false;
+    if (generation !== translationGeneration || video !== subVideo) {
+      renderOverlay();
+      return;
+    }
     if (Array.isArray(result?.lines)) {
+      const retryAt = Date.now() + TRANSLATION_RETRY_MS;
+      const unsure = new Set(result.unsure);
+      const answers = new Map();
       batch.forEach((line, i) => {
-        if (translationFrom(line) === from) translations.set(translationKey(line), result.lines[i] || '');
+        const key = translationKey(line);
+        const text = result.lines[i]?.trim() || '';
+        const good = !!text && !unsure.has(i);
+        if (!answers.has(key) || good || (text && !answers.get(key).text)) answers.set(key, { text, good });
       });
+      for (const [key, { text, good }] of answers) {
+        if (translations.has(key)) continue;
+        if (good) {
+          translations.set(key, text);
+          translationAttempts.delete(key);
+        } else {
+          const previous = translationAttempts.get(key);
+          const count = (previous?.count || 0) + 1;
+          const best = text || previous?.text;
+          const limit = best ? 2 : 3;
+          translationAttempts.set(key, { count, text: best, retryAt: count < limit ? retryAt : Infinity });
+        }
+      }
       while (translations.size > 1000) translations.delete(translations.keys().next().value);
     } else if (translateOn) {
       // the local model is down or busy: say so once instead of asking again every frame

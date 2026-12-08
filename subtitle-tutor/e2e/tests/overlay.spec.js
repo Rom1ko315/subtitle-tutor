@@ -78,7 +78,9 @@ test('Alt+C streams without the panel and selects the cue at the video clock', a
   // Alt+T is a switch: every line gets its translation until it is pressed again
   const failed = byPath('/translate/lines').length;
   await page.keyboard.press('Alt+t');
-  await expect.poll(() => byPath('/translate/lines').at(-1)?.body).toEqual({ lines: streamLines.map((l) => l.text), from: 'en', to: 'ru' });
+  await expect.poll(() => byPath('/translate/lines').at(-1)?.body).toEqual({
+    lines: streamLines.map((l) => l.text), from: 'en', to: 'ru', before: [], after: [],
+  });
   await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: 'RU: ' + streamLines[0].text });
   await page.waitForTimeout(5500);
   expect(await readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: 'RU: ' + streamLines[0].text });
@@ -95,6 +97,79 @@ test('Alt+C streams without the panel and selects the cue at the video clock', a
   await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: '' });
   expect(await extension.sw.evaluate(async () => (await chrome.storage.local.get('subsByChannel')).subsByChannel))
     .toMatchObject({ '127.0.0.1': false });
+});
+
+test.describe('translation retry and reset', () => {
+  const retryMs = 1000;
+  test.use({ translationRetryMs: retryMs });
+
+  for (const [from, to, texts] of [
+    ['en', 'ru', ['We got there.', 'It was cold.', 'We took the train.', '♪', '[Music]', '...', 'It was dark.', 'We ate.', 'We slept.']],
+    ['ru', 'en', ['Мы приехали.', 'Было холодно.', 'Мы сели в поезд.', '♪', '[Музыка]', '...', 'Стало темно.', 'Мы поели.', 'Мы уснули.']],
+  ]) {
+    const target = texts[2];
+    const guesses = to === 'ru' ? ['Мы поехали.', 'Мы поехали поездом.'] : ['We went.', 'We went by train.'];
+    for (const [kind, replies] of [
+      ['empty', [{ text: '' }, { text: '' }, { text: '' }]],
+      ['unsure', guesses.map((text) => ({ text, unsure: true }))],
+    ]) {
+      test(`${from}>${to}: ${kind} replies stop at the attempt limit and reset refetches them`, async ({ extension, staticServer, fakeServer }) => {
+        const times = [0, 0.6, 1.2, 3.6, 4, 4.4, 4.8, 5.2, 5.6, 6];
+        fakeServer.setStreamLines(texts.map((text, i) => ({
+          start: times[i], end: times[i + 1], text, lang: from, seq: i + 1,
+        })));
+        fakeServer.setTranslationReplies(target, replies);
+        const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+        const cdp = await extension.context.newCDPSession(page);
+        await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+        await page.keyboard.press('Alt+c');
+        await seek(video, 1.5);
+        await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: target, translation: '' });
+
+        const requests = () => fakeServer.requests.filter((r) => r.path === '/translate/lines' && r.body);
+        const targetRequests = () => requests().filter(({ body }) => body.lines.includes(target));
+        const showAgain = async () => {
+          await seek(video, 0.9);
+          await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: texts[1] });
+          await seek(video, 1.5);
+        };
+        const body = { lines: [target, texts[6]], from, to, before: texts.slice(0, 2), after: texts.slice(7) };
+        await page.keyboard.press('Alt+t');
+        await expect.poll(() => targetRequests()[0]?.body).toEqual(body);
+        for (const [i, reply] of replies.entries()) {
+          await expect.poll(() => targetRequests()[i]?.status).toBe(200);
+          if (i === 1 && kind === 'empty') await video.evaluate((v) => v.pause());
+          await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: target, translation: reply.text });
+          await page.waitForTimeout(retryMs + 200);
+          expect(targetRequests()).toHaveLength(i + 1);
+          if (i === 0 && kind === 'empty') {
+            await video.evaluate((v) => {
+              v.playbackRate = 0.25;
+              return v.play();
+            });
+          } else {
+            await showAgain();
+          }
+        }
+        await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: target, translation: replies.at(-1).text });
+        await page.waitForTimeout(retryMs + 200);
+        expect(targetRequests()).toHaveLength(replies.length);
+        const sent = requests().flatMap(({ body }) => [...body.lines, ...body.before, ...body.after]);
+        for (const marker of texts.slice(3, 6)) expect(sent).not.toContain(marker);
+
+        const panel = await extension.context.newPage();
+        await panel.goto('chrome-extension://' + extension.extId + '/sidepanel.html');
+        await panel.locator('#btnSettings').click();
+        await panel.locator('#btnResetTranslations').click();
+        await expect(panel.locator('#resetTranslationsStatus')).toContainText('(1)');
+        expect(fakeServer.requests.some((r) => r.path === '/translate/reset' && r.method === 'POST')).toBe(true);
+        expect(await extension.sw.evaluate(async () => (await chrome.storage.local.get('translationsResetAt')).translationsResetAt))
+          .toBeGreaterThan(0);
+        await expect.poll(() => targetRequests()).toHaveLength(replies.length + 1);
+        await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: target, translation: to.toUpperCase() + ': ' + target });
+      });
+    }
+  }
 });
 
 test('the site preference starts the next video and navigation stops the previous stream', async ({ extension, staticServer, fakeServer }) => {

@@ -262,7 +262,10 @@
       });
     } else if (msg.type === 'cs:asr-translate' && sender.tab) {
       const from = msg.from === 'ru' ? 'ru' : 'en';
-      result = postLocalJson('/translate/lines', { lines: msg.lines, from, to: from === 'ru' ? 'en' : 'ru' }, 28_000);
+      const body = { lines: msg.lines, from, to: from === 'ru' ? 'en' : 'ru' };
+      if (Array.isArray(msg.before)) body.before = msg.before;
+      if (Array.isArray(msg.after)) body.after = msg.after;
+      result = postLocalJson('/translate/lines', body, 28_000);
     } else if (msg.type === 'cs:subs-preference' && sender.tab && typeof msg.channel === 'string') {
       result = rememberChannel(msg.channel, msg.enabled === true);
     } else return;

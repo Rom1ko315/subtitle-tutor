@@ -166,17 +166,21 @@ test('tab navigation notifies the iframe that can select its unchanged logical v
   assert.equal(iframe.received.at(-1).active, true);
 });
 
-test('translation batches go to the other language', async () => {
+test('translation batches go to the other language and forward optional context', async () => {
   const requests = [];
   const bg = runWorker({}, async (route, body) => {
     requests.push({ route, body });
     return { lines: ['translated'] };
   }, { now: 10_000 });
   for (const [from, to] of [['ru', 'en'], ['en', 'ru']]) {
-    const lines = ['before', 'current', 'after'];
+    const lines = [from === 'ru' ? 'Сейчас' : 'Now'];
     await bg.content({ type: 'cs:asr-translate', lines, from });
     const { route, body } = requests.at(-1);
     assert.equal(route, '/translate/lines');
     assert.deepEqual({ ...body }, { lines, from, to });
+    const before = [from === 'ru' ? 'До' : 'Before'];
+    const after = [from === 'ru' ? 'После' : 'After'];
+    await bg.content({ type: 'cs:asr-translate', lines, from, before, after });
+    assert.deepEqual({ ...requests.at(-1).body }, { lines, from, to, before, after });
   }
 });

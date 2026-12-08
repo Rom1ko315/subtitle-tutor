@@ -200,9 +200,11 @@ const local = {
 
   translateLines: (from, to) =>
     `You translate consecutive subtitle lines of a video from ${langName(from)} to ${langName(to)}. ` +
-    'Each input line is "N. text"; a sentence may continue on the next line, so use the neighbours as context, ' +
-    'but translate each line on its own line. Keep it short and natural, like real subtitles. ' + idiomRule(from, to) +
-    'Output ONLY lines "N. translation" with the same numbers, one per input line, nothing else.',
+    'Each input line is "N. text". The lines are cut by time, so a line may start or end in the middle of a sentence. ' +
+    'Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ' +
+    "ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. " +
+    'Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. ' +
+    idiomRule(from, to) + 'Output ONLY lines "N. translation" with the same numbers, one per input line, nothing else.',
 
   cleanup: () =>
     'You fix automatic speech recognition transcripts of a video. Each input line is "[seconds] text". ' +

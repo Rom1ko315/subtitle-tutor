@@ -24,6 +24,8 @@ async function startFakeServer() {
   const requests = [];
   const streamJobs = new Map();
   const unavailable = new Set();
+  const translationReplies = new Map();
+  let cues = streamLines;
   let nextMarkId = 1;
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
@@ -74,8 +76,8 @@ async function startFakeServer() {
         const { videoId, t, since = 0 } = record.body;
         const end = streamJobs.get(videoId);
         response = end === undefined ? { status: 'none' } : {
-          status: 'ok', error: null, lines: streamLines.filter((line) => line.seq > since),
-          seq: streamLines.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: 'en',
+          status: 'ok', error: null, lines: cues.filter((line) => line.seq > since),
+          seq: cues.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: cues[0].lang,
         };
         break;
       }
@@ -83,8 +85,21 @@ async function startFakeServer() {
         streamJobs.delete(record.body.videoId);
         response = { ok: true };
         break;
-      case '/translate/lines':
-        response = { lines: (record.body?.lines || []).map((line) => 'RU: ' + line), provider: 'fake', fallback: null };
+      case '/translate/lines': {
+        const unsure = [];
+        response = {
+          lines: (record.body?.lines || []).map((line, i) => {
+            const reply = translationReplies.get(line)?.shift();
+            if (!reply) return record.body.to.toUpperCase() + ': ' + line;
+            if (reply.unsure) unsure.push(i);
+            return reply.text;
+          }),
+          provider: 'fake', fallback: null, unsure,
+        };
+        break;
+      }
+      case '/translate/reset':
+        response = { ok: true, lines: 1, sentences: 0 };
         break;
     }
     if (!response) {
@@ -95,6 +110,8 @@ async function startFakeServer() {
   });
   return {
     ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
+    setStreamLines(lines) { cues = lines; },
+    setTranslationReplies(text, replies) { translationReplies.set(text, replies.slice()); },
     setUnavailable(path, down) {
       if (down) unavailable.add(path);
       else unavailable.delete(path);

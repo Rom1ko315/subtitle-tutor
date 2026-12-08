@@ -310,6 +310,7 @@ app.post('/stream/stop', wrap(async (req, res) => res.json(streamAsr.stop(req.bo
 // Bilingual transcript pane: a batch of subtitle lines at once. Not counted as the learner asking
 // for a translation. Cached, since the pane asks again after a panel reload or a rewind.
 const lineCache = new Map();
+let lineCacheGeneration = 0;
 app.post('/translate/lines', wrap(async (req, res) => {
   const b = req.body || {};
   const from = b.from === 'ru' ? 'ru' : 'en';
@@ -318,18 +319,46 @@ app.post('/translate/lines', wrap(async (req, res) => {
   if (!lines.length) throw bad('Нет строк');
   const key = (l) => `${from}>${to}|${l}`;
   const out = lines.map((l) => lineCache.get(key(l)) || '');
-  const missing = lines.filter((l, i) => !out[i] && l.trim());
+  const first = lines.findIndex((l, i) => !out[i] && l.trim());
   let provider = 'cache';
   let fallback = null;
-  if (missing.length) {
-    const r = await router.translateLines({ lines: missing, from, to, signal: req.modelSignal });
+  const unsure = [];
+  if (first !== -1) {
+    const last = lines.findLastIndex((l, i) => !out[i] && l.trim());
+    const readContext = (value) => (Array.isArray(value) ? value : [])
+      .filter((l) => typeof l === 'string' && l.trim()).map((l) => l.slice(0, 400));
+    const before = [
+      ...readContext(b.before),
+      ...lines.slice(0, first).filter((_, i) => out[i]),
+    ].slice(-2);
+    const after = [
+      ...lines.slice(last + 1).filter((_, i) => out[last + 1 + i]),
+      ...readContext(b.after),
+    ].slice(0, 2);
+    const generation = lineCacheGeneration;
+    const r = await router.translateLines({
+      lines: lines.slice(first, last + 1), before, after, known: out.slice(first, last + 1), from, to, signal: req.modelSignal,
+    });
     ({ provider, fallback } = r);
-    missing.forEach((l, i) => r.result[i] && lineCache.set(key(l), r.result[i]));
-    lines.forEach((l, i) => (out[i] = out[i] || lineCache.get(key(l)) || ''));
+    const rejected = new Set(r.unsure);
+    r.result.forEach((translation, i) => {
+      const index = first + i;
+      if (out[index] || !lines[index].trim()) return;
+      out[index] = translation;
+      if (rejected.has(i)) unsure.push(index);
+      else if (translation && generation === lineCacheGeneration) lineCache.set(key(lines[index]), translation);
+    });
     while (lineCache.size > 5000) lineCache.delete(lineCache.keys().next().value);
   }
-  res.json({ lines: out, provider, fallback });
+  if (!req.modelSignal.aborted) res.json({ lines: out, provider, fallback, unsure });
 }));
+
+app.post('/translate/reset', (req, res) => {
+  const lines = lineCache.size;
+  lineCacheGeneration++;
+  lineCache.clear();
+  res.json({ ok: true, lines, sentences: 0 });
+});
 
 app.post('/dictionary', wrap(async (req, res) => {
   const b = req.body || {};
