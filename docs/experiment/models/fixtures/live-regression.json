@@ -1,0 +1,160 @@
+[
+  {
+    "id": "whisper-en-ru",
+    "regression": true,
+    "input": {
+      "from": "en", "to": "ru",
+      "lines": [
+        "my aunt rented a small studio the new",
+        "building however was different it was a privately",
+        "owned library instead of a public one",
+        "they kept old newspapers in the attic one day",
+        "a pipe burst and flooded the lower",
+        "shelves"
+      ],
+      "after": ["we never went back that winter", "and nobody mentioned it again"]
+    },
+    "criteria": [
+      { "must": [["студи", "квартир", "мастерск"]], "mustNot": ["здан", "библиотек"] },
+      { "must": [["здан", "дом"], "частн"], "mustNot": ["библиотек", "студи"] },
+      { "must": ["библиотек", ["публичн", "обществен", "государствен", "муниципальн"]], "mustNot": ["газет", "чердак", "мансард", "труб"] },
+      { "must": ["газет", ["чердак", "мансард"]], "mustNot": ["библиотек", "труб", "полк"] },
+      { "must": ["труб", ["затоп", "залил", "залила"]], "mustNot": ["газет", "полк", "полок", "стеллаж"] },
+      { "must": [["полк", "полок", "стеллаж"]], "mustNot": ["труб", "затоп", "зим"] }
+    ]
+  },
+  {
+    "id": "whisper-ru-en",
+    "regression": true,
+    "input": {
+      "from": "ru", "to": "en",
+      "lines": [
+        "под мостом мы заметили старую",
+        "мельницу рядом с каменной",
+        "оградой затем подняли с земли",
+        "окислившуюся медную",
+        "монету и отнесли",
+        "домой"
+      ],
+      "after": ["той зимой мы больше туда не вернулись", "и никто об этом больше не говорил"]
+    },
+    "criteria": [
+      { "must": ["bridge"], "mustNot": ["mill", "stone", "fence"] },
+      { "must": ["mill", "stone"], "mustNot": ["bridge", "fence", "wall", "copper"] },
+      { "must": [["fence", "wall", "enclosur"]], "mustNot": ["mill", "copper", "coin"] },
+      { "must": ["copper"], "mustNot": ["fence", "wall", "coin", "home"] },
+      { "must": ["coin"], "mustNot": ["copper", "home"] },
+      { "must": ["home"], "mustNot": ["coin", "copper", "winter"] }
+    ]
+  },
+  {
+    "id": "next-off-en-ru",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "en", "to": "ru", "text": "She did.", "after": ["She returned the keys."] },
+    "criteria": [{ "must": [["сделал", "выполн", "так и поступ"]], "mustNot": ["ключ", "вернул", "возврат"] }]
+  },
+  {
+    "id": "next-on-en-ru",
+    "regression": false,
+    "sentenceNext": true,
+    "input": { "from": "en", "to": "ru", "text": "She did.", "after": ["She returned the keys."] },
+    "criteria": [{ "must": [["сделал", "выполн", "так и поступ"]], "mustNot": ["ключ", "вернул", "возврат"] }]
+  },
+  {
+    "id": "next-off-ru-en",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "ru", "to": "en", "text": "Это одна из версий о пропаже мрамора.", "after": ["Но вот чего я не понимаю."] },
+    "criteria": [{ "must": ["marble"], "mustNot": ["don't understand", "do not understand", "cannot understand"] }]
+  },
+  {
+    "id": "next-on-ru-en",
+    "regression": false,
+    "sentenceNext": true,
+    "input": { "from": "ru", "to": "en", "text": "Это одна из версий о пропаже мрамора.", "after": ["Но вот чего я не понимаю."] },
+    "criteria": [{ "must": ["marble"], "mustNot": ["don't understand", "do not understand", "cannot understand"] }]
+  },
+  {
+    "id": "before-en-ru",
+    "regression": true,
+    "input": {
+      "from": "en", "to": "ru",
+      "before": ["An owl was sitting above the entrance."],
+      "lines": ["I left my umbrella on the bench.", "The guard handed me a lantern."]
+    },
+    "criteria": [
+      { "must": ["зонт"], "mustNot": ["сов", "филин", "фонар"] },
+      { "must": ["фонар"], "mustNot": ["сов", "филин", "зонт"] }
+    ]
+  },
+  {
+    "id": "before-ru-en",
+    "regression": true,
+    "input": {
+      "from": "ru", "to": "en",
+      "before": ["У входа стоял аквариум."],
+      "lines": ["На столе лежал компас.", "Гид принёс нам два полотенца."]
+    },
+    "criteria": [
+      { "must": ["compass"], "mustNot": ["aquarium", "fish tank", "towel"] },
+      { "must": ["towel"], "mustNot": ["aquarium", "fish tank", "compass"] }
+    ]
+  },
+  {
+    "id": "idiom-piece-of-cake-en-ru",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "en", "to": "ru", "text": "Changing that tire was a piece of cake." },
+    "criteria": [{ "must": [["легк", "прост", "пустяк", "проще"]], "mustNot": ["торт", "пирог"] }]
+  },
+  {
+    "id": "idiom-spill-the-beans-en-ru",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "en", "to": "ru", "text": "Leo spilled the beans about the surprise party." },
+    "criteria": [{ "must": [["проговор", "рассказ", "выболт", "разболт", "проболт", "раскры", "выдал"]], "mustNot": ["фасол", "боб"] }]
+  },
+  {
+    "id": "idiom-arm-and-leg-en-ru",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "en", "to": "ru", "text": "The hotel room cost an arm and a leg." },
+    "criteria": [{ "must": [["дорог", "состояни", "огромн", "бешен", "кругл", "копееч", "непомер", "влет"]], "mustNot": ["рук", "ног"] }]
+  },
+  {
+    "id": "idiom-cloud-nine-en-ru",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "en", "to": "ru", "text": "I was on cloud nine when Marta called." },
+    "criteria": [{ "must": [["счаст", "седьм неб", "восторг", "радост", "обрад", "ликов"]], "mustNot": ["девят"] }]
+  },
+  {
+    "id": "idiom-tongue-ru-en",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "ru", "to": "en", "text": "Пока договор не подписан, держи язык за зубами." },
+    "criteria": [{ "must": [["quiet", "silent", "mouth shut", "to yourself", "secret", "say a word"]], "mustNot": ["tongue behind", "tongue between", "behind your teeth"] }]
+  },
+  {
+    "id": "idiom-snow-ru-en",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "ru", "to": "en", "text": "Новость о переезде свалилась на нас как снег на голову." },
+    "criteria": [{ "must": [["surpris", "unexpect", "sudden", "out of the blue", "out of nowhere", "off guard", "bolt from the blue"]], "mustNot": ["snow"] }]
+  },
+  {
+    "id": "idiom-fly-elephant-ru-en",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "ru", "to": "en", "text": "Мы опоздали всего на минуту, не делай из мухи слона." },
+    "criteria": [{ "must": [["exaggerat", "mountain out of a molehill", "big deal", "out of proportion", "overreact"]], "mustNot": ["elephant", "fly"] }]
+  },
+  {
+    "id": "idiom-sleeves-ru-en",
+    "regression": true,
+    "sentenceNext": false,
+    "input": { "from": "ru", "to": "en", "text": "Подрядчик работал спустя рукава, и крыша опять потекла." },
+    "criteria": [{ "must": [["careless", "sloppy", "half heart", "halfheart", "slapdash", "poor", "haphazard", "shoddy"]], "mustNot": ["sleeve"] }]
+  }
+]
