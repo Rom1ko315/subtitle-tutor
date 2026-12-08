@@ -597,6 +597,19 @@ Spec: rework plan step 7.
 > NOT git-tracked: `server/tutor/private/` is git-ignored and its content never printed (roadmap §10; the
 > repo is public). Mark density stays never a reason to call a video too hard (plan rule; the roadmap's
 > «warn on high density» is replaced — question for C1).
+>
+> **Prompt tuned by Claude on E4B (2026-12-08, `docs/experiment/models/2026-12-08-review-prompt.md`) — these
+> replace the matching lines below:** `server/tutor/review.md` is committed and is the prompt. NO
+> `response_format: json_schema`: ask for plain JSON, parse tolerantly (strip a code fence, `parseJsonLoose`),
+> validate the shape on the server, one retry on invalid JSON, then a short error. `max_tokens` ≈ 900.
+> The server sets `suspect: true` on a mark whose `alt_text` differs from `text` (word overlap low) — such
+> marks must come back as `unclear` (server enforces: a suspect mark the model explained becomes `unclear`).
+> Recommendation context goes to the model as `context.facts` (ready Russian phrases), `context.channels`,
+> `conversationAllowed`, `afterPause`; `reason` must be one of the facts (server checks, else replaces with
+> the closest fact). The model does not get `previous`; the UI shows the older own scene under the item
+> («Раньше: «line» — title»). The server drops `example` from `unclear` items. Live regression: add a runner
+> for `docs/experiment/models/fixtures/live-regression-review.json` (cases written by Claude) to
+> `live-regression.js` and keep it green on E4B.
 
 Spec: rework plan step 6, roadmap §9.
 
