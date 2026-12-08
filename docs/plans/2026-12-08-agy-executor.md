@@ -8,6 +8,7 @@
   `--print-timeout`, `--sandbox`, `--mode accept-edits|auto|plan`, `--settings <json or file>` (session-only, never saved),
   `--model`, `--effort`, `--log-file`, `--add-dir`, `--disable-slash-commands`; also `--dangerously-skip-permissions` (FORBIDDEN here).
 - `agy models` lists Gemini 4 Neon / Carbon / Hydrogen (low…xhigh), orchestrators, and Claude Opus/Sonnet 5.5.
+  Owner (2026-12-08): Carbon is strong, roughly at Fable 5.2's level — first candidate for the probe (`gemini-4-carbon-high`).
 - Known issue (GitHub google-antigravity/antigravity-cli #76, #318; forum): in print mode without a TTY (pipe, redirect,
   subprocess) stdout can be empty with exit 0, or the process hangs on Windows 11; print mode on Windows may also
   auto-deny shell commands intermittently. Official docs (antigravity.google/docs/cli/headless) do not mention it.
