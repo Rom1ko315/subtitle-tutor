@@ -28,3 +28,6 @@ desktop.ini
 .superpowers/
 test-results/
 playwright-report/
+
+# git worktrees for parallel streams
+.worktrees/
