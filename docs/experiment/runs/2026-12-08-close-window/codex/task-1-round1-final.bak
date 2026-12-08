@@ -1,0 +1,7 @@
+**DONE_WITH_CONCERNS** — 6 files changed, including the report.
+
+Tests passed: 239 unit tests, including 9 close-window tests. All 5 changed JavaScript files passed `node --check`.
+
+The controller still needs to verify Windows console close and confirm with `lms ps` that preloaded models stay loaded. A model whose instance IDs arrive after the shutdown deadline may remain loaded.
+
+[Task 1 report](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-close-window/task-1-report.md)

@@ -1,0 +1,7 @@
+**DONE_WITH_CONCERNS** — Task 7b и e2e-проверка K1 готовы на `wave-c`. Изменено 16 файлов, включая отчёт.
+
+**Тесты** — 252 юнит-теста и 27 Playwright-сценариев прошли, 1 сценарий пропущен. В интеграции 2 прошли, 2 завершились ошибкой из-за отсутствия FFmpeg, 2 пропущены по тайм-ауту Whisper.
+
+**C1** — замер на живом YouTube остаётся за контроллером. `marks.lateTextViaPlayer` по умолчанию выключен.
+
+[Полный отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7b-report.md)

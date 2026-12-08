@@ -1,0 +1,812 @@
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.174.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: high
+reasoning summaries: none
+session id: 01a25602-5aa9-78b3-b1dc-7de5e317f2af
+--------
+user
+You are implementing Task 3 of the plan docs\plans\2026-12-08-translation-context.md (overlay translation by Alt+T), in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-brief.md
+2. In docs\plans\2026-12-08-translation-context.md: the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+State: Tasks 1 and 2 are done (Task 2 may still be uncommitted in the working tree when you start — build on the working tree as it is). Read the current `ST_Sentences` API in extension/lib/sentences.js and the `[путь вне проекта]` route in server/server.js before writing code; use them as they ARE (names/semantics may have been refined: sentenceAt gap rules, no Next).
+
+Controller decisions and facts for Task 3:
+- Do NOT send `after` for sentences: the server ignores it by default (`translation.sentenceNext: false`), because on E4B the Next context made the model translate the next sentence instead of the target (measured). Send `before` = up to 2 previous sentences WITH their translations (only those already translated), plus `title`/`channel` of this video.
+- An answer of '' (e.g. a no-speech source like "[ __ ]" alone) means "nothing to show": store it as done, show nothing, do not retry.
+- `unsure: true` → show it, re-ask at most once 20 s later (same policy as line mode), then final until a reset.
+- Sentence mode must work for BOTH directions: English videos (transcript en → translation ru) and Russian videos (transcript ru → translation en). The spoken-language track may be manual OR auto (`kind: 'asr'`): the reported English video has ONLY auto-captions; YouTube's current English auto-captions are punctuated. Russian manual captions observed are punctuated too.
+- The overlay's ORIGINAL line source stays as it is (English manual captions, else Whisper). Only the translation under it switches to sentence mode. So on the reported video the original line is Whisper's while the translation comes from YouTube's auto-caption sentences — that is intended.
+- The `readTrack` PO-token fallback in yt_main.js may switch the player's captions on and back; reuse it as loadOverlay does; do not add new player-visible side effects.
+- Measured speed (E4B): ~1.0 s per English sentence, ~0.8 s per Russian one; ~20 sentences per 83 s of speech → about 20 s of model time per 83 s of video, so 60 s of prefetch keeps ahead even at 1.5×. Still keep one request at a time.
+- Hidden tab: no prefetch requests while document.hidden; resume on visibilitychange.
+- Keep the existing notices (local_busy / low_memory / down) for a failure of the FIRST sentence request the same way line mode does; do not turn Alt+T off for an `unsure` answer.
+- Add to the report a precise checklist of what must be verified live on real YouTube (EN auto-captions video, RU manual-captions video, seek, SPA navigation to the next video, translation toggled before/after subtitles on, panel reset button).
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the Task 3 brief and the current sentence API first, then implement the overlay changes and run the requested checks.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$p=Get-Content -Encoding UTF8 subtitle-tutor/extension/yt_main.js; $p[202..($p.Length-1)]' in C:\Users\adm\Desktop\subTutorV2
+exec
+"[путь вне проекта]" -Command '$p=Get-Content -Encoding UTF8 subtitle-tutor/extension/content.js; $p[550..748]' in C:\Users\adm\Desktop\subTutorV2
+exec
+"[путь вне проекта]" -Command '$p=Get-Content -Encoding UTF8 subtitle-tutor/extension/content.js; $p[1220..($p.Length-1)]; rg -n '"'function (ownsSubtitleVideo|paintOverlay|clearTranslation|syncSubtitles)|lastTranslation|raf|animationFrame|teardown' subtitle-tutor/extension/content.js" in C:\Users\adm\Desktop\subTutorV2
+exec
+"[путь вне проекта]" -Command '$p=Get-Content -Encoding UTF8 subtitle-tutor/extension/content.js; $p[910..1094]' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 228ms:
+      return parseAny(await r.text());
+    } catch {
+      return [];
+    }
+  }
+
+  // Serialize player-assisted requests so the panel and overlay cannot switch each other's track.
+  function fetchThroughPlayer(videoId, track) {
+    const run = playerRequests.then(() => new Promise((resolve) => {
+      const p = player();
+      if (playerResponse()?.videoDetails?.videoId !== videoId || !p?.setOption) return resolve([]);
+      let previous;
+      try { previous = p.getOption?.('captions', 'track'); } catch {}
+      const timer = setTimeout(() => finish([]), 8000);
+      function finish(lines) {
+        clearTimeout(timer);
+        waiting = null;
+        if (playerResponse()?.videoDetails?.videoId === videoId) {
+          try {
+            if (previous?.languageCode) p.setOption('captions', 'track', previous);
+            else p.unloadModule?.('captions');
+          } catch {}
+        }
+        resolve(lines);
+      }
+      waiting = { videoId, track, finish };
+      try {
+        p.loadModule?.('captions');
+        p.setOption('captions', 'track', { languageCode: track.languageCode, kind: track.kind });
+      } catch {
+        finish([]);
+      }
+    }));
+    playerRequests = run.catch(() => []);
+    return run;
+  }
+
+  async function readTrack(videoId, track) {
+    const lines = await fetchTrack(track);
+    return lines.length ? lines : fetchThroughPlayer(videoId, track);
+  }
+
+  let retryTimer = null;
+  async function load(force, attempt = 0) {
+    clearTimeout(retryTimer);
+    const pr = playerResponse();
+    const videoId = pr && pr.videoDetails && pr.videoDetails.videoId;
+    // the player has not switched to the new video yet (SPA navigation, an ad): try again shortly
+    if (!videoId) {
+      if (attempt < 15) retryTimer = setTimeout(() => load(force, attempt + 1), 1000);
+      return;
+    }
+    if (!force && videoId === lastVideo) return;
+    const tracks = captionTracks(pr);
+    if (!tracks.length) {
+      // captions may arrive a bit later than the rest of the player response
+      if (attempt < 3) retryTimer = setTimeout(() => load(force, attempt + 1), 2000);
+      else post({ videoId, lines: [], error: 'no_captions' });
+      return;
+    }
+    lastVideo = videoId;
+    const track = chooseTrack(tracks, audioLang(pr));
+    const lang = (track.languageCode || '').slice(0, 2);
+    const lines = await readTrack(videoId, track);
+    if (lines.length) post({ videoId, lang, kind: track.kind || 'manual', lines });
+    else post({ videoId, lines: [], error: 'need_cc' });
+  }
+
+  async function loadOverlay(videoId, requestId, attempt = 0) {
+    const reply = (payload) => window.postMessage({
+      __subtitleTutor: 'yt-overlay-transcript', videoId, requestId, lines: [], ...payload,
+    }, '*');
+    if (currentVideoId() !== videoId) return reply({ error: 'video_changed' });
+    const response = playerResponse();
+    const tracks = captionTracks(response);
+    if ((!response || !tracks.length) && attempt < 8) {
+      setTimeout(() => loadOverlay(videoId, requestId, attempt + 1), 500);
+      return;
+    }
+    const track = tracks.find((t) => /^en(?:-|$)/i.test(t.languageCode || '') && t.kind !== 'asr');
+    if (!track) return reply({ error: 'no_english_author_captions' });
+    const lines = await readTrack(videoId, track).catch(() => []);
+    if (currentVideoId() !== videoId) return reply({ error: 'video_changed' });
+    if (!lines.length) return reply({ error: 'need_cc' });
+    reply({ lang: track.languageCode, kind: track.kind || 'manual', lines });
+  }
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== window) return;
+    if (e.data?.__subtitleTutor === 'yt-meta-request') publishMeta();
+    if (e.data?.__subtitleTutor === 'yt-refetch') {
+      active = true;
+      load(true);
+    }
+    if (e.data?.__subtitleTutor === 'yt-overlay-request') {
+      void loadOverlay(e.data.videoId, e.data.requestId);
+    }
+  });
+  document.addEventListener('yt-navigate-finish', () => {
+    publishMeta();
+    if (active) setTimeout(() => load(false), 800);
+  });
+  publishMeta();
+})();
+
+ succeeded in 235ms:
+    if (duckedFrom != null && main) main.volume = duckedFrom;
+    duckedFrom = null;
+  }
+
+  // ---------------- subtitles over the video ----------------
+  const { createCueTrack, cueIndex, markNeighbours, mergeCueLines, replaceCueLines } = globalThis.ST_Cues;
+  const emptyTrack = createCueTrack([]);
+  let subVideo = null;
+  let subChoices = {};
+  let preferencesReady = false;
+  let asrPort = null;
+  let bgAsrOn = false;
+  let panelConnecting = false;
+  let overlay = null;
+  let translateOn = false; // Alt+T: a translation under every line until pressed again
+  const translations = new Map(); // translationKey(line) -> translated text
+  const translationAttempts = new Map(); // failed attempts and best available text by key
+  let translationGeneration = 0;
+  let translationCue;
+  let canRetryShownCue = false;
+  let translating = false;
+  let translationNotice = null; // why the translation mode switched itself off
+  let overlayFrame = 0;
+  let overlayStrings = null;
+  let overlayLang = 'ru';
+  let markDotTimer = 0;
+  const acceptMarkKey = globalThis.ST_MarkKey.createMarkKeyFilter();
+  let observedPlayer = null;
+  let adWasShowing = false;
+  const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
+
+  chrome.storage.local.get(['subsByChannel', 'settings']).then(({ subsByChannel, settings }) => {
+    subChoices = subsByChannel || {};
+    overlayLang = settings?.uiLang || 'ru';
+    preferencesReady = true;
+    syncSubtitles();
+  }).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes.settings) {
+      overlayLang = changes.settings.newValue?.uiLang || 'ru';
+      overlayStrings?.setLang(overlayLang);
+      if (overlay) labelOverlay();
+    }
+    if (changes.subsByChannel) {
+      subChoices = changes.subsByChannel.newValue || {};
+      syncSubtitles();
+    }
+    if (changes.translationsResetAt) {
+      translationGeneration++;
+      translations.clear();
+      translationAttempts.clear();
+      renderOverlay();
+    }
+  });
+
+  function ownsSubtitleVideo() {
+    return isTop ? subtitleOwner === null : performance.now() - subtitleGrantedAt <= FRAME_LEASE_MS;
+  }
+
+  function editableFocus(event) {
+    const editable = (el) => el instanceof HTMLElement &&
+      (el.matches('input, textarea, select, [role="textbox"]') || el.isContentEditable);
+    return document.designMode === 'on' || editable(document.activeElement) || event?.composedPath().some(editable);
+  }
+
+  function forwardOwnerKey(key, repeat) {
+    if (!isTop || !subtitleOwner) return false;
+    const now = performance.now();
+    const candidate = watchFrames.get(subtitleOwner.frameId);
+    if (candidate?.frame !== subtitleOwner || now - candidate.seen > FRAME_LEASE_MS) {
+      updateFrameOwners(mainScore, now);
+      if (!subtitleOwner) return false;
+    }
+    if (!repeat) send({ type: 'cs:owner-key', frame: subtitleOwner, key });
+    return true;
+  }
+
+  function routeSubtitleKey(key, repeat = false) {
+    if (forwardOwnerKey(key, repeat)) return true;
+    if (!main && !repeat) pickMain();
+    if (!main || !ownsSubtitleVideo()) return false;
+    if (!repeat) handleSubtitleKey(key);
+    return true;
+  }
+
+  function handleSubtitleKey(key) {
+    if (!main || !ownsSubtitleVideo()) return;
+    syncSubtitles();
+    if (key === 'KeyC') {
+      subVideo.choice = !subVideo.enabled;
+      syncSubtitles();
+    } else if (key === 'KeyT') {
+      translateOn = !translateOn;
+      translationNotice = null;
+      renderOverlay();
+    }
+  }
+
+  function makeTrack(lines) {
+    return createCueTrack(lines.filter((l) => Number.isFinite(l.start) && typeof l.text === 'string' && l.text.trim())
+      .sort((a, b) => a.start - b.start));
+  }
+
+  function isYouTubeAd() {
+    return isYouTube && !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
+  }
+
+  function updateYouTubeAd() {
+    const adShowing = isYouTubeAd();
+    if (adShowing === adWasShowing) return;
+    adWasShowing = adShowing;
+    if (adShowing) {
+      clearOverlayForSeek();
+      return;
+    }
+    if (bgAsrOn) setMseForwarding(true, true);
+    reportSubtitleTime();
+    renderOverlay();
+  }
+
+  function observeYouTubeAd() {
+    if (!adObserver) return;
+    const player = document.getElementById('movie_player');
+    if (player === observedPlayer) return;
+    adObserver.disconnect();
+    observedPlayer = player;
+    if (player) adObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+    updateYouTubeAd();
+  }
+
+  function followSubtitleVideo() {
+    if (subVideo.video === main) return;
+    subVideo.video = main;
+    subVideo.capture = null;
+    hideMarkDot();
+    clearOverlayForSeek();
+    if (overlay) {
+      overlay.resize.disconnect();
+      if (main) overlay.resize.observe(main);
+    }
+  }
+
+  function updateSubtitleSource(url, key) {
+    if (subVideo?.key === key) {
+      followSubtitleVideo();
+      return;
+    }
+
+    if (subVideo) {
+      portSend({ type: 'cs:asr-leave' });
+      setMseForwarding(false);
+    }
+    subVideo = main ? {
+      video: null, key, youtubeId: isYouTube ? youtubeId(url) : null,
+      source: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      enabled: false, stream: emptyTrack,
+    } : null;
+    if (subVideo) followSubtitleVideo();
+    else clearOverlayForSeek();
+  }
+
+  function syncSubtitles() {
+    const url = new URL(location.href);
+    const key = webVideoId(url.href);
+    updateSubtitleSource(url, key);
+    observeYouTubeAd();
+    const s = subVideo;
+    if (!s || !alive()) return;
+    const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
+    if (s.choice !== undefined && channel && preferencesReady) {
+      const enabled = s.choice;
+      subChoices = { ...subChoices, [channel]: enabled };
+      s.choice = undefined;
+      send({ type: 'cs:subs-preference', channel, enabled });
+    }
+    if (!main || !ownsSubtitleVideo()) {
+      s.enabled = false;
+      selectSubtitleStream(false);
+      renderOverlay();
+      return;
+    }
+    const enabled = s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true);
+    if (s.enabled && !enabled) clearOverlayForSeek();
+    s.enabled = !!enabled;
+    if (s.enabled && s.youtubeId && !s.captionRequest) {
+      s.captionRequest = s.source;
+      s.captionDeadline = Date.now() + 25_000;
+      window.postMessage({ __subtitleTutor: 'yt-overlay-request', videoId: s.youtubeId, requestId: s.captionRequest }, '*');
+    }
+    const waitingForAuthor = s.youtubeId && s.author === undefined && Date.now() < s.captionDeadline;
+    selectSubtitleStream(s.enabled && !s.author?.lines.length && !waitingForAuthor);
+    renderOverlay();
+    if (s.enabled) positionOverlay();
+  }
+
+  function portSend(message) {
+    if (!asrPort || !subVideo) return;
+    try { asrPort.postMessage({ ...message, source: subVideo.source }); } catch {}
+
+ succeeded in 492ms:
+        return;
+      }
+      const key = HOTKEYS[e.code];
+      if (key) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) send({ type: 'cs:hotkey', key, phase: 'down' });
+      }
+    },
+    true
+  );
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (pttDown && (e.code === 'Space' || e.key === 'Alt')) {
+        pttDown = false;
+        e.preventDefault();
+        send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+      }
+    },
+    true
+  );
+  window.addEventListener('blur', () => {
+    if (pttDown) {
+      pttDown = false;
+      send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+    }
+  });
+
+  // ---------------- YouTube metadata and transcript relay ----------------
+  if (isYouTube) {
+    window.addEventListener('message', (e) => {
+      if (e.source !== window || !e.data) return;
+      if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
+        ytMeta = e.data;
+        ytMetaPage = webVideoId(location.href);
+        watchTick();
+        syncSubtitles();
+      }
+      if (e.data.__subtitleTutor === 'yt-transcript' && isTop && panelActive()) {
+        const { videoId, lang, kind, lines, error } = e.data;
+        send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+      }
+      if (e.data.__subtitleTutor === 'yt-overlay-transcript' && subVideo &&
+          e.data.videoId === subVideo.youtubeId && e.data.requestId === subVideo.captionRequest) {
+        const { lang, kind, lines } = e.data;
+        subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
+          ? makeTrack(lines) : null;
+        subVideo.authorLang = lang;
+        syncSubtitles();
+      }
+    });
+    window.postMessage({ __subtitleTutor: 'yt-meta-request' }, '*');
+  }
+
+  // ---------------- buffered audio of the player (mse_tap.js -> background port) ----------------
+  const b64 = (buf) => {
+    const u8 = new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data.__stMse !== 'frag' || !bgAsrOn || !asrPort) return;
+    const f = e.data;
+    // only the main video's buffer, not an ad player's
+    if (!main || isYouTubeAd() || (f.src && main.currentSrc !== f.src)) return;
+    if (!(f.data instanceof ArrayBuffer) || (f.init && !(f.init instanceof ArrayBuffer))) return;
+    portSend({ type: 'cs:mse', sb: f.id, mime: f.mime, start: f.start, end: f.end, init: f.init ? b64(f.init) : null, data: b64(f.data) });
+  });
+
+  // ---------------- diagnostics heartbeat (top frame, once a minute; see server/diag.js) ----------------
+  // performance.memory is the page's JS heap only (Chrome refreshes it coarsely); media buffers are not in it.
+  const DIAG_MS = 60_000;
+  let diagAt = 0;
+  let mseStats = null;
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data && e.data.__stMse === 'stats-r') mseStats = e.data;
+  });
+  function diagTick() {
+    if (!isTop || Date.now() - diagAt < DIAG_MS || (!isYouTube && !videos.length)) return;
+    diagAt = Date.now();
+    const MB = 1024 * 1024;
+    const mem = performance.memory;
+    let aheadSec;
+    try {
+      const b = main && main.buffered;
+      for (let i = 0; b && i < b.length; i++) if (b.start(i) <= main.currentTime && b.end(i) >= main.currentTime) aheadSec = b.end(i) - main.currentTime;
+    } catch {}
+    send({ type: 'cs:diag', body: {
+      source: 'tab', host: location.hostname, videoId: (isYouTube && youtubeId(new URL(location.href))) || undefined,
+      hidden: document.hidden, focused: document.hasFocus(), playing: !!(main && !main.paused && !main.ended),
+      heapMb: mem ? mem.usedJSHeapSize / MB : undefined, heapTotalMb: mem ? mem.totalJSHeapSize / MB : undefined,
+      heapLimitMb: mem ? mem.jsHeapSizeLimit / MB : undefined, videos: videos.length, translations: translations.size,
+      asr: bgAsrOn, overlay: !!overlay, aheadSec, mseKb: mseStats ? mseStats.keptBytes / 1024 : undefined,
+      splitKb: mseStats ? mseStats.splitBytes / 1024 : undefined, uptimeMin: performance.now() / 60000,
+    } });
+    window.postMessage({ __stMse: 'stats' }, '*'); // the answer goes out with the next heartbeat
+  }
+
+  // ---------------- SPA navigation (top frame) ----------------
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) sampleAndFlushWatch();
+  });
+  window.addEventListener('pagehide', () => {
+    clearTimeout(reportTimer);
+    clearTimeout(videoScanTimer);
+    videoObserver.disconnect();
+    sampleAndFlushWatch();
+    watchSession = null;
+    watchGrantedAt = -Infinity;
+    subtitleGrantedAt = -Infinity;
+    portSend({ type: 'cs:asr-leave' });
+    closeSubtitlePort();
+    subVideo = null;
+    hideMarkDot();
+    clearOverlayForSeek();
+    if (watchAdvertised) {
+      send({ type: 'cs:frame-candidate', score: 0, subtitleScore: 0 });
+      watchAdvertised = false;
+    }
+  });
+  let lastUrl = location.href;
+  function reportTick() {
+    clearTimeout(reportTimer);
+    reportTimer = null;
+    if (!alive()) return stop();
+    const nowMs = performance.now();
+    for (const pending of pendingWatch.values()) {
+      if (nowMs >= pending.retryAt) void deliverWatch(pending, nowMs);
+    }
+    if (isTop && location.href !== lastUrl) {
+      lastUrl = location.href;
+      sentTracks.clear();
+      lastDomText = '';
+      if (panelActive()) send({ type: 'cs:nav', url: location.href });
+    }
+    const score = pickMain();
+    updateFrameOwners(score, nowMs);
+    watchTick(nowMs);
+    syncSubtitles();
+    reportSubtitleTime();
+    report(score);
+    diagTick();
+    // Safety: never leave the video ducked if the panel disappeared.
+    if (!panelActive() && duckedFrom != null) unduck();
+    reportTimer = setTimeout(reportTick, main ? 1000 : VIDEO_SCAN_MS);
+  }
+
+  function startReporting() {
+    lastVideoScan = -Infinity;
+    videoObserver.observe(document, { childList: true, subtree: true });
+    reportTick();
+  }
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) startReporting();
+  });
+  startReporting();
+})();
+607:  function ownsSubtitleVideo() {
+713:  function syncSubtitles() {
+
+ succeeded in 413ms:
+    }
+    const rect = main.getBoundingClientRect();
+    host.style.setProperty('--st-left', rect.left + 'px');
+    host.style.setProperty('--st-top', rect.bottom - rect.height * 0.1 + 'px');
+    host.style.setProperty('--st-width', rect.width + 'px');
+    host.style.setProperty('--st-mark-bottom', rect.height * 0.9 - 21 + 'px');
+    host.style.setProperty('--st-font-size', Math.max(14, Math.min(42, rect.height * 0.049)) + 'px');
+  }
+
+  function paintCue(text) {
+    const { line } = overlay;
+    if (overlay.text === text) return;
+    overlay.text = text;
+    line.hidden = !text;
+    const words = (text || '').split(/([\p{L}\p{M}\p{N}]+(?:['’\u002D][\p{L}\p{M}\p{N}]+)*)/u);
+    line.replaceChildren(...words.map((word, i) => {
+      if (i % 2 === 0) return document.createTextNode(word);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'word';
+      button.textContent = button.dataset.word = word;
+      return button;
+    }));
+  }
+
+  function overlayTrack() {
+    if (!subVideo?.enabled) return emptyTrack;
+    return subVideo.author?.lines.length ? subVideo.author : subVideo.wantsStream ? subVideo.stream : emptyTrack;
+  }
+
+  function renderOverlay() {
+    const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
+    const track = enabled ? overlayTrack() : emptyTrack;
+    const shown = cueIndex(track, main?.currentTime);
+    const cue = track.lines[shown];
+    let status = '';
+    if (enabled && subVideo.wantsStream && bgAsrOn) {
+      const state = subVideo.streamStatus;
+      if (state === 'offline' || state === 'error') status = state;
+      else if (!track.lines.length) status = 'waiting';
+    }
+    if (cue !== translationCue) {
+      translationCue = cue;
+      const attempt = cue && translationAttempts.get(translationKey(cue));
+      canRetryShownCue = !!attempt && attempt.retryAt <= Date.now();
+    }
+    const translated = enabled && (translationNotice || (translateOn && cue && lineTranslation(track.lines, shown)));
+    if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
+      if (overlay) overlay.host.hidden = true;
+    } else {
+      if (!overlay) createOverlay();
+      const wasHidden = overlay.host.hidden;
+      paintCue(cue?.text);
+      overlay.status.hidden = !status || (status === 'waiting' && !!translated);
+      if (overlay.status.dataset.state !== status) {
+        overlay.status.dataset.state = status;
+        labelOverlay();
+      }
+      if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
+      overlay.translated.hidden = !translated;
+      overlay.line.classList.toggle('with-translation', !!translated);
+      overlay.host.hidden = false;
+      if (wasHidden) positionOverlay();
+    }
+    if (enabled && !main.paused && !main.ended && !overlayFrame) {
+      overlayFrame = requestAnimationFrame(() => {
+        overlayFrame = 0;
+        renderOverlay();
+      });
+    }
+  }
+
+  function clearOverlayForSeek() {
+    translationNotice = null;
+    translationCue = undefined;
+    if (!overlay) return;
+    paintCue(undefined);
+    overlay.host.hidden = overlay.markDot.hidden;
+  }
+
+  const translationFrom = (line) => (line.lang === 'ru' ? 'ru' : 'en');
+  const translationKey = (line) => translationFrom(line) + '|' + line.text;
+  const hasSpeech = (line) => /\p{L}/u.test(line.text) && !/^\[[^\[\]]+\]$/u.test(line.text.trim());
+
+  const TRANSLATE_AHEAD = 4;
+  const TRANSLATION_RETRY_MS = 20_000;
+  function lineTranslation(lines, index) {
+    const now = Date.now();
+    const playing = !main.paused && !main.ended;
+    for (let i = index; !translating && i < lines.length && i <= index + TRANSLATE_AHEAD; i++) {
+      if (!hasSpeech(lines[i])) continue;
+      const key = translationKey(lines[i]);
+      if (translations.has(key)) continue;
+      const attempt = translationAttempts.get(key);
+      if (attempt && (attempt.retryAt > now || (!playing && !(i === index && canRetryShownCue)))) continue;
+      if (i === index) canRetryShownCue = false;
+      void fetchTranslations(lines, i, now, playing);
+      break;
+    }
+    const key = translationKey(lines[index]);
+    return translations.get(key) || translationAttempts.get(key)?.text || '';
+  }
+
+  // Fetch one batch with nearby context, keeping the best answer through retries.
+  async function fetchTranslations(lines, index, now, playing) {
+    translating = true;
+    const generation = translationGeneration;
+    const video = subVideo;
+    const from = translationFrom(lines[index]);
+    let end = index + 1;
+    while (end < lines.length && end <= index + TRANSLATE_AHEAD) {
+      const line = lines[end];
+      const attempt = translationAttempts.get(translationKey(line));
+      if (hasSpeech(line) && (translationFrom(line) !== from || (attempt && (!playing || attempt.retryAt > now)))) break;
+      end++;
+    }
+    const batch = lines.slice(index, end).filter(hasSpeech);
+    const neighbours = (start, step) => {
+      const edge = step < 0 ? batch[0].start : batch.at(-1).start;
+      const context = [];
+      for (let i = start; i >= 0 && i < lines.length && context.length < 2; i += step) {
+        const distance = Math.abs(lines[i].start - edge);
+        if (distance > 10) break;
+        if (distance <= 10 && hasSpeech(lines[i])) context.push(lines[i].text);
+      }
+      return context;
+    };
+    const result = await chrome.runtime.sendMessage({
+      type: 'cs:asr-translate', lines: batch.map((line) => line.text), from,
+      before: neighbours(index - 1, -1).reverse(),
+      after: neighbours(end, 1),
+    }).catch(() => null);
+    translating = false;
+    if (generation !== translationGeneration || video !== subVideo) {
+      renderOverlay();
+      return;
+    }
+    if (Array.isArray(result?.lines)) {
+      const retryAt = Date.now() + TRANSLATION_RETRY_MS;
+      const unsure = new Set(result.unsure);
+      const answers = new Map();
+      batch.forEach((line, i) => {
+        const key = translationKey(line);
+        const text = result.lines[i]?.trim() || '';
+        const good = !!text && !unsure.has(i);
+        if (!answers.has(key) || good || (text && !answers.get(key).text)) answers.set(key, { text, good });
+      });
+      for (const [key, { text, good }] of answers) {
+        if (translations.has(key)) continue;
+        if (good) {
+          translations.set(key, text);
+          translationAttempts.delete(key);
+        } else {
+          const previous = translationAttempts.get(key);
+          const count = (previous?.count || 0) + 1;
+          const best = text || previous?.text;
+          const limit = best ? 2 : 3;
+          translationAttempts.set(key, { count, text: best, retryAt: count < limit ? retryAt : Infinity });
+        }
+      }
+      while (translations.size > 1000) translations.delete(translations.keys().next().value);
+      while (translationAttempts.size > 1000) translationAttempts.delete(translationAttempts.keys().next().value);
+    } else if (translateOn) {
+      // the local model is down or busy: say so once instead of asking again every frame
+      translateOn = false;
+      const key = result?.error === 'local_busy' ? 'local_busy' : result?.reason === 'low_memory' ? 'local_low_memory' : 'local_down';
+      const notice = translationNotice = overlayStrings?.t(key, { gb: result?.freeRamGb ?? '?' }) || null;
+      setTimeout(() => {
+        if (translationNotice !== notice) return;
+        translationNotice = null;
+        renderOverlay();
+      }, 5000);
+    }
+    renderOverlay();
+  }
+
+  window.addEventListener('scroll', positionOverlay, true);
+  window.addEventListener('resize', positionOverlay);
+  document.addEventListener('fullscreenchange', positionOverlay);
+
+  // ---------------- marks ----------------
+  function markMetadata() {
+    const url = location.href;
+    const videoId = webVideoId(url);
+    const id = isYouTube ? youtubeId(new URL(url)) : null;
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "rg -n 'btnResetTranslations|translationsResetAt' subtitle-tutor/extension/sidepanel.js subtitle-tutor/extension/sidepanel.html; rg -n '"'^test'"\\(|"'^'"\\s*test\\(' subtitle-tutor/server/test/sentences-lib.test.js; rg -n 'function (renderOverlay|isCurrentSubtitleVideo|requestSentenceMode|sentenceTranslation|fetchSentenceTranslation|showTranslationFailure)|if \\(enabled && translateOn\\)|function handleSubtitleKey|function syncSubtitles|sendMessage\\(' subtitle-tutor/extension/content.js | Select-Object -Last 23; Test-Path .superpowers/sdd/2026-12-08-translation-context/task-3-report.md" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 265ms:
+subtitle-tutor/extension/sidepanel.html:132:    <button id="btnResetTranslations" class="wide" data-i18n="reset_translations"
+subtitle-tutor/extension/sidepanel.js:1878:    if (area === 'local' && changes.translationsResetAt) clearPanelTranslations(changes.translationsResetAt.newValue);
+subtitle-tutor/extension/sidepanel.js:1880:  on('btnResetTranslations', 'click', async (event) => {
+subtitle-tutor/extension/sidepanel.js:1887:      const translationsResetAt = Date.now();
+subtitle-tutor/extension/sidepanel.js:1888:      await chrome.storage.local.set({ translationsResetAt });
+subtitle-tutor/extension/sidepanel.js:1889:      clearPanelTranslations(translationsResetAt);
+39:  test(`${lang}: rolls overlapping JSON3 cues into sentences with interpolated times`, () => {
+56:  test(`${lang}: speaker marks force cuts without surviving in the text`, () => {
+62:  test(`${lang}: keeps abbreviations, decimals and initials and includes punctuation closers`, () => {
+69:  test(`${lang}: distinguishes extra abbreviations from sentence endings`, () => {
+87:  test(`${lang}: unpunctuated speech cuts at a pause of 0.8 seconds and at the 20-word line boundary`, () => {
+100:  test(`${lang}: a pause cuts even after fewer than four words and time cuts respect 12 seconds`, () => {
+108:  test(`${lang}: a terminal cue at 12 seconds does not erase the pause from 4 to 6 seconds`, () => {
+118:  test(`${lang}: waits for the 20-word cue boundary in unpunctuated speech`, () => {
+124:  test(`${lang}: fits four words before the duration cap when a cue boundary is too early`, () => {
+132:  test(`${lang}: distant punctuation does not disable the 20-word cut in a 60-word sentence`, () => {
+147:  test(`${lang}: nearby terminal punctuation permits the language-specific word cap`, () => {
+164:  test(`${lang}: preserves text and positive spans when cues have duplicate starts`, () => {
+172:  test(`${lang}: breaks an oversized single cue without losing text`, () => {
+180:  test(`${lang}: skips non-speech cues and keeps standalone and embedded censored words`, () => {
+191:  test(`${lang}: finds the active sentence at the boundaries and after seeks`, () => {
+199:  test(`${lang}: holds through short gaps and only 0.5 seconds into long gaps`, () => {
+216:  test(`${lang}: prefetch starts at playback, skips done sentences and respects the horizon`, () => {
+77:      const ack = await chrome.runtime.sendMessage({ type: 'cs:watch', item: pending.item });
+142:      chrome.runtime.sendMessage(msg).catch(() => {});
+640:  function handleSubtitleKey(key) {
+716:  function syncSubtitles() {
+946:  function renderOverlay() {
+963:    if (enabled && translateOn) requestSentenceMode(subVideo);
+1011:  function isCurrentSubtitleVideo(video) {
+1015:  function requestSentenceMode(video) {
+1034:  function sentenceTranslation(video, mode) {
+1045:  async function fetchSentenceTranslation(video, mode, index) {
+1057:    const result = await chrome.runtime.sendMessage({
+1116:    const result = await chrome.runtime.sendMessage({
+1157:  function showTranslationFailure(result) {
+1244:    const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
+1255:    const queued = await chrome.runtime.sendMessage({
+1259:    const result = await chrome.runtime.sendMessage({ type: 'cs:dictionary', body: {
+False
+
+exec
+"[путь вне проекта]" -Command "rg --files subtitle-tutor/server/test/integration; rg -n 'ST_DATA_DIR|ST_LOG_DIR|ST_LEARNING_DB|settings\\.json|tuned\\.json|ST_PORT|\\.venv|spawn' subtitle-tutor/server/test/integration" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 47ms:
+subtitle-tutor/server/test/integration\smoke.test.js
+subtitle-tutor/server/test/integration\mse-units.test.js
+subtitle-tutor/server/test/integration\mse-units.test.js:7:const { spawnSync } = require('node:child_process');
+subtitle-tutor/server/test/integration\mse-units.test.js:22:  const r = spawnSync(media.ffmpeg(), ['-nostdin', '-hide_banner', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true, maxBuffer: 64 << 20 });
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$report = Get-Content -Encoding UTF8 .superpowers/sdd/2026-12-08-translation-context/task-3-report.md; ($report | Select-String -Pattern '"'"'^- '"\\[x\\]').Count; ("'$report | Select-String -Pattern '"'"'^- '"\\[ \\]').Count; git diff --check" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 328ms:
+28
+8
+
+codex
+**DONE_WITH_CONCERNS**
+
+**Files changed:** 6, including the [Task 3 report](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-3-report.md).
+
+**Tests:** 201 unit tests and 14 Playwright overlay tests passed. All five JavaScript syntax checks passed.
+
+**Concerns:** Live YouTube verification is pending, including PO-token fallback and SPA navigation. The sentence endpoint rejects source text longer than 600 UTF-16 code units. Sentence translations can wrap beyond two lines so the full answer stays visible.
+tokens used
+124 558
+**DONE_WITH_CONCERNS**
+
+**Files changed:** 6, including the [Task 3 report](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-3-report.md).
+
+**Tests:** 201 unit tests and 14 Playwright overlay tests passed. All five JavaScript syntax checks passed.
+
+**Concerns:** Live YouTube verification is pending, including PO-token fallback and SPA navigation. The sentence endpoint rejects source text longer than 600 UTF-16 code units. Sentence translations can wrap beyond two lines so the full answer stays visible.

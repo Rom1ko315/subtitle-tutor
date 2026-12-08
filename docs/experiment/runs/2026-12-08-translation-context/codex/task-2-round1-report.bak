@@ -1,0 +1,114 @@
+# Task 2. Предложения из транскрипта и контекстный перевод
+
+Статус **DONE_WITH_CONCERNS**. Ветка `diag-memory`, базовый коммит `6fcb7c8`. Изменения оставлены в рабочем дереве.
+
+## Чек-лист требований
+
+- [x] `sentences.js` загружается как классический скрипт перед `content.js` и экспортирует один API через `globalThis.ST_Sentences` и `module.exports`. `subtitle-tutor/extension/lib/sentences.js:195`, `subtitle-tutor/extension/manifest.json:24`.
+- [x] `buildSentences(lines, { lang })` возвращает отсортированные неперекрывающиеся интервалы `{ start, end, text }` в секундах. `subtitle-tutor/extension/lib/sentences.js:19`, `subtitle-tutor/extension/lib/sentences.js:124`.
+- [x] Синтетические EN и RU фикстуры имитируют перекрывающиеся события JSON3 и проверяют `min(end, next.start)` и интерполяцию обеих границ по символам внутри строки. `subtitle-tutor/server/test/sentences-lib.test.js:8`, `subtitle-tutor/server/test/sentences-lib.test.js:35`.
+- [x] `>>` принудительно завершает предложение и удаляется из текста. Тесты покрывают отдельную реплику и смену говорящего внутри строки. `subtitle-tutor/extension/lib/sentences.js:60`, `subtitle-tutor/server/test/sentences-lib.test.js:52`.
+- [x] Сокращения `Mr.`, `U.S.`, `e.g.`, «т. е.», «и т. д.», «1990 г.», десятичные числа и инициалы не режутся внутри. Тесты также проверяют сокращения на стыке строк, «…», «?!» и закрывающие кавычки и скобки. `subtitle-tutor/extension/lib/sentences.js:11`, `subtitle-tutor/server/test/sentences-lib.test.js:58`.
+- [x] Текст без пунктуации разделяется на паузах от 0,8 с и на границе строки при достижении 20 слов. Пауза после менее чем четырёх слов откладывается. `subtitle-tutor/extension/lib/sentences.js:143`, `subtitle-tutor/server/test/sentences-lib.test.js:65`, `subtitle-tutor/server/test/sentences-lib.test.js:86`.
+- [x] Длительность ограничена 12 с, а при жёсткой границе добираются слова из следующей строки, если они помещаются в интервал. Последний фрагмент может быть короче четырёх слов. `subtitle-tutor/extension/lib/sentences.js:112`, `subtitle-tutor/extension/lib/sentences.js:140`, `subtitle-tutor/server/test/sentences-lib.test.js:78`, `subtitle-tutor/server/test/sentences-lib.test.js:92`.
+- [ ] Абсолютный минимум в четыре слова при несовместимых входных таймкодах. Например, если после одного слова наступает двадцатисекундная пауза, его нельзя объединить со следующими тремя словами в одном интервале до 12 с с сохранением их тайминга. В таком случае сохраняются тайминг и ограничение длительности. Обязательная граница `>>` также может завершить короткую реплику. `subtitle-tutor/extension/lib/sentences.js:60`, `subtitle-tutor/extension/lib/sentences.js:140`.
+- [x] Предложение из 60 слов режется по границам строк до 30 слов для EN и 25 для RU и до 12 с в обоих языках. Отдельная слишком длинная строка режется по границам слов с сохранением текста. `subtitle-tutor/extension/lib/sentences.js:84`, `subtitle-tutor/extension/lib/sentences.js:126`, `subtitle-tutor/server/test/sentences-lib.test.js:100`, `subtitle-tutor/server/test/sentences-lib.test.js:115`.
+- [x] Музыкальные и другие неречевые строки пропускаются, включая `[Music]`, `[Музыка]` и `♪`. `[ __ ]` сохраняется внутри текста и в отдельной строке. `subtitle-tutor/extension/lib/sentences.js:8`, `subtitle-tutor/server/test/sentences-lib.test.js:123`.
+- [x] `sentenceAt` находит предложение внутри интервала, за 0,1 с до начала и до 0,5 с после конца. В момент начала следующего предложения предыдущее уступает ему. В середине паузы и при пустом списке возвращается `-1`. Поиск работает после перемотки в обе стороны. `subtitle-tutor/extension/lib/sentences.js:177`, `subtitle-tutor/server/test/sentences-lib.test.js:133`.
+- [x] `nextToTranslate` начинает с текущего предложения, идёт вперёд по порядку, пропускает готовые, включает границу горизонта и возвращает `-1` при исчерпании кандидатов. Горизонт по умолчанию 60 с. Перемотка пересчитывает начальный индекс. `subtitle-tutor/extension/lib/sentences.js:184`, `subtitle-tutor/server/test/sentences-lib.test.js:142`.
+- [x] Библиотека проверена в последовательности «тест упал без модуля, модуль добавлен, тесты прошли». Результаты команд ниже. `subtitle-tutor/server/test/sentences-lib.test.js:5`.
+- [x] `prompts.local.translateSentence(from, to)` использует дословный системный текст контроллера, включая перевод только после `Translate:`, обработку фрагментов, пояснение о контексте, `idiomRule` и требование вывести только перевод. `subtitle-tutor/server/prompts.js:209`, `subtitle-tutor/server/test/translate-sentence.test.js:85`.
+- [x] Сообщение модели собирается в порядке `Video: канал — название`, `Earlier:` с `- текст => перевод`, `Next:` с `- текст`, затем `Translate: текст`. Пустые блоки пропускаются. Если известен только канал или только заголовок, передаётся доступное поле без разделителя. `subtitle-tutor/server/router.js:258`, `subtitle-tutor/server/test/translate-sentence.test.js:85`, `subtitle-tutor/server/test/translate-sentence.test.js:105`.
+- [x] У предложения `temperature: 0` и `maxTokens: min(600, 60 + 2 * text.length)`. `subtitle-tutor/server/router.js:263`, `subtitle-tutor/server/test/translate-sentence.test.js:85`, `subtitle-tutor/server/test/translate-sentence.test.js:105`.
+- [x] `router.translateSentence` принимает поля из интерфейса и `signal`, использует локальный маршрут `translate` и возвращает `{ result, provider, fallback, unsure }`. `subtitle-tutor/server/router.js:255`.
+- [x] После первого ответа вызывается `checkOne`. При подозрении выполняется один дополнительный запрос с `Earlier:` и `Translate:`, без `Video:` и `Next:`. Повторный подозрительный ответ возвращается с `unsure: true`. `subtitle-tutor/server/router.js:272`, `subtitle-tutor/server/test/translate-sentence.test.js:122`.
+- [x] Пустой ответ LM Studio доходит до проверки перевода. Для запросов перевода строк и предложений добавлена опция `allowEmpty`. Остальные вызовы по умолчанию считают пустой ответ ошибкой. `subtitle-tutor/server/lmstudio.js:307`, `subtitle-tutor/server/lmstudio.js:360`, `subtitle-tutor/server/test/translate-sentence.test.js:135`.
+- [x] `POST [путь вне проекта]` принимает текст и языки, обязательный строковый `videoId`, опциональные поля заголовка и канала, до двух валидных предыдущих пар и до одного следующего текста. Отсутствие ID или текст вне 1–600 символов дают HTTP 400. `subtitle-tutor/server/server.js:357`, `subtitle-tutor/server/test/translate-sentence.test.js:105`.
+- [x] Ответ маршрута содержит `translation`, `provider`, `fallback`, `cached` и `unsure` при попадании в кеш и при обращении к модели. `subtitle-tutor/server/server.js:365`, `subtitle-tutor/server/server.js:383`.
+- [x] Ключ кеша предложений имеет вид `videoId|from>to|text`. При превышении 3000 записей удаляется самая старая. Ответы с `unsure` не кешируются. `subtitle-tutor/server/server.js:364`, `subtitle-tutor/server/server.js:379`.
+- [x] `[путь вне проекта]` очищает оба кеша, возвращает оба фактических счётчика и увеличивает общее поколение запросов. Ответы, начатые до сброса, не наполняют кеш снова. `subtitle-tutor/server/server.js:339`, `subtitle-tutor/server/server.js:369`, `subtitle-tutor/server/server.js:386`, `subtitle-tutor/server/test/translate-sentence.test.js:190`, `subtitle-tutor/server/test/translate-lines.test.js:265`.
+- [x] Тесты HTTP с подставной моделью проверяют точный порядок контекста и опциональный `Video:`, попадание в кеш на том же ID и тексте, промах для другого видео и сброс в обоих направлениях. `subtitle-tutor/server/test/translate-sentence.test.js:69`, `subtitle-tutor/server/test/translate-sentence.test.js:85`.
+- [x] Тесты HTTP проверяют слишком длинный ответ, один повтор с сокращённым контекстом, отсутствие `unsure` в кеше и кеширование исправившегося перевода. `subtitle-tutor/server/test/translate-sentence.test.js:122`, `subtitle-tutor/server/test/translate-sentence.test.js:135`.
+- [x] Для строк крайний срок повторов равен 26 с от входа в `translateLines`. На повторы по-прежнему выделяется максимум 8 с и максимум три запроса. `subtitle-tutor/server/router.js:184`, `subtitle-tutor/server/router.js:194`, `subtitle-tutor/server/router.js:229`, `subtitle-tutor/server/test/translate-lines.test.js:185`, `subtitle-tutor/server/test/translate-lines.test.js:207`.
+- [x] Жёсткие ошибки строк, включая пустой, длинный, короткий и дублирующийся ответ, имеют приоритет перед ошибками только по числам. `subtitle-tutor/server/router.js:224`, `subtitle-tutor/server/test/translate-lines.test.js:175`.
+- [x] Успевший вернуться успешный повтор используется, даже если проверка времени уже показывает больше 26 с. Следующий повтор после дедлайна не запускается. Прерванный запрос сохраняет первый ответ. `subtitle-tutor/server/router.js:229`, `subtitle-tutor/server/test/translate-lines.test.js:207`, `subtitle-tutor/server/test/translate-lines.test.js:228`.
+- [x] Повтор предложения использует тот же бюджет до 26 с от начала запроса. Тесты проверяют и отмену зависшего повтора, и использование уже вернувшегося ответа. `subtitle-tutor/server/router.js:184`, `subtitle-tutor/server/router.js:255`, `subtitle-tutor/server/router.js:275`, `subtitle-tutor/server/test/translate-sentence.test.js:159`.
+- [x] Оверлей выбирает до двух речевых соседей с каждой стороны после отсеивания неречевых строк. `translationAttempts` ограничен 1000 записями, как `translations`. `subtitle-tutor/extension/content.js:1028`, `subtitle-tutor/extension/content.js:1068`, `subtitle-tutor/server/test/overlay-translation.test.js:26`.
+- [x] Билингвальная панель отображает лучший доступный `unsure` и автоматически запрашивает строку повторно максимум один раз. После ответа DOM показывает новую версию. `subtitle-tutor/extension/sidepanel.js:1382`, `subtitle-tutor/extension/sidepanel.js:1441`, `subtitle-tutor/extension/sidepanel.js:1459`, `subtitle-tutor/server/test/overlay-translation.test.js:55`.
+- [x] Тесты используют встроенные модули Node и временные данные. Сервер в тесте слушает `127.0.0.1` на выделенном порту. Синтаксис проверен для каждого изменённого JS, полный набор юнит-тестов прошёл. `subtitle-tutor/server/test/translate-sentence.test.js:5`, `subtitle-tutor/server/test/translate-sentence.test.js:24`, `subtitle-tutor/server/package.json:8`.
+- [x] Предложение для сообщения коммита приведено ниже. `.superpowers/sdd/2026-12-08-translation-context/task-2-report.md:107`.
+
+## Тесты
+
+Команды из `subtitle-tutor/server`.
+
+```powershell
+node --test test/sentences-lib.test.js
+node --test test/sentences-lib.test.js test/translate-sentence.test.js test/translate-lines.test.js test/overlay-translation.test.js
+npm test
+```
+
+| Запуск | Прошло | Упало | Пропущено |
+| --- | ---: | ---: | ---: |
+| Тест библиотеки до реализации, ожидаемый `MODULE_NOT_FOUND` | 0 | 1 | 0 |
+| Тест библиотеки после первой реализации | 20 | 0 | 0 |
+| Целевые тесты до дополнения пограничных сценариев | 72 | 0 | 0 |
+| Целевые тесты после дополнений | 78 | 0 | 0 |
+| Полный `npm test` | 185 | 0 | 0 |
+
+Проверки синтаксиса из корня репозитория. Все 11 завершились с кодом 0.
+
+```powershell
+node --check subtitle-tutor/extension/content.js
+node --check subtitle-tutor/extension/lib/sentences.js
+node --check subtitle-tutor/server/prompts.js
+node --check subtitle-tutor/server/router.js
+node --check subtitle-tutor/server/server.js
+node --check subtitle-tutor/server/lmstudio.js
+node --check subtitle-tutor/server/test/sentences-lib.test.js
+node --check subtitle-tutor/server/test/translate-sentence.test.js
+node --check subtitle-tutor/server/test/translate-lines.test.js
+node --check subtitle-tutor/server/test/overlay-translation.test.js
+$temp = Join-Path (Get-Location) ('.sidepanel-check-' + [guid]::NewGuid().ToString('N') + '.mjs')
+try {
+  Copy-Item -ErrorAction Stop -LiteralPath 'subtitle-tutor/extension/sidepanel.js' -Destination $temp
+  node --check $temp
+} finally {
+  Remove-Item -LiteralPath $temp
+}
+```
+
+Также прошли проверка порядка скриптов в манифесте и `git diff --check`.
+
+```powershell
+node -e "const scripts = require('./subtitle-tutor/extension/manifest.json').content_scripts.find(({js}) => js.includes('content.js')).js; if (!scripts.includes('lib/sentences.js') || scripts.indexOf('lib/sentences.js') >= scripts.indexOf('content.js')) process.exit(1)"
+git diff --check
+```
+
+## Изменённые файлы
+
+- `subtitle-tutor/extension/lib/sentences.js`
+- `subtitle-tutor/extension/manifest.json`
+- `subtitle-tutor/extension/content.js`
+- `subtitle-tutor/extension/sidepanel.js`
+- `subtitle-tutor/server/prompts.js`
+- `subtitle-tutor/server/router.js`
+- `subtitle-tutor/server/server.js`
+- `subtitle-tutor/server/lmstudio.js`
+- `subtitle-tutor/server/test/sentences-lib.test.js`
+- `subtitle-tutor/server/test/translate-sentence.test.js`
+- `subtitle-tutor/server/test/translate-lines.test.js`
+- `subtitle-tutor/server/test/overlay-translation.test.js`
+- `.superpowers/sdd/2026-12-08-translation-context/task-2-report.md`
+
+**Сообщение коммита**
+
+```text
+Перевод по Alt+T: предложения из транскрипта, контекстный запрос и ограничение повторов
+```
+
+## Проверки в браузере
+
+- В Chromium проверить, что музыкальные строки между репликами не уменьшают контекст Alt+T. В билингвальной панели проверить, что `unsure` виден сразу, остаётся при прокрутке, обновляется после одного автоматического повтора и исчезает после сброса переводов.
+- После подключения Task 3 проверить переключение с потоковых реплик на транскрипт YouTube и поиск предложения после перемотки в обе стороны. Для роликов EN и RU с авто-субтитрами проверить переходы внутри строки, метки говорящего и аббревиатуры на стыках. Тайминг внутри строки интерполируется по символам.
+- Браузер и живая модель в этом запуске не проверялись. Серверные тесты использовали заглушки модели, включая один тест на входе HTTP-адаптера LM Studio в каждом направлении.

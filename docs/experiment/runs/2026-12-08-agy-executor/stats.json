@@ -1,0 +1,19 @@
+{
+  "codex": [
+    {
+      "task": "task-1",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 121686,
+      "wallTimeMs": 284644,
+      "wallTimeSource": "log",
+      "finalStatus": "**DONE_WITH_CONCERNS** — 7 файлов, включая [отчёт задачи](.superpowers/sdd/2026-12-08-agy-executor/task-1-report.md)."
+    }
+  ],
+  "claude": {
+    "subagents": [],
+    "sessions": []
+  }
+}

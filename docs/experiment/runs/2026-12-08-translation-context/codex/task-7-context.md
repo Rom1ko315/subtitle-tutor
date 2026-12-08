@@ -1,0 +1,4 @@
+State: Tasks 1, 2, 5 committed; Task 3 fix round is running in parallel in subtitle-tutor/; Task 6 round 2 runs in parallel in docs/experiment/tools/ and edits docs/experiment/README.md. So for THIS task: do NOT edit docs/experiment/README.md (skip Step 5; put the README text you would add into your report instead) and do not touch subtitle-tutor/ or docs/experiment/tools/.
+LM Studio at http://localhost:1234 has gemma-4-e4b-it-qat loaded now. You may call it for the calibration (Step 2) — do NOT load/unload models and do not run lms. 12B is not loaded; the controller runs 12B later.
+Reuse helpers from docs/experiment/models/translate-context.js (it is uncommitted but final) — import them, do not copy.
+Run node --test docs/experiment/models/live-regression.test.js and the calibration; server npm test is not needed unless you touch server code (you must not).

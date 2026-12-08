@@ -1,0 +1,1 @@
+Parallel work: other changes are uncommitted in subtitle-tutor/ and docs/experiment/models/ — do not touch them. Only create/modify files under docs/experiment/tools/ and the README section in docs/experiment/README.md. npm test of the server is NOT needed for this task; run only node --test docs/experiment/tools/publish-run.test.js and node --check.

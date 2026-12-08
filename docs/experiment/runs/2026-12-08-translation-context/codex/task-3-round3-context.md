@@ -1,0 +1,5 @@
+## Task 3 is committed. This is the LAST allowed round (3 of 3): three small fixes from a re-check by Fable 5.2. Touch only extension/lib/sentences.js, extension/content.js and their tests. Others run in parallel in docs/experiment/ — do not touch it.
+R1 (regression): «Это было в 1990 г. Потом всё изменилось.» and «Весит 5 г. Потом…» must be TWO sentences again (they were at the previous commit). The «г.» rule `г\.(?=\s+\p{Lu})` (sentences.js ~17) must not apply after a number: a number + «г.» + capitalised word = boundary; a number + «г.» + lowercase = not a boundary; «в г. Москве» (no number before) = not a boundary. Tests.
+R2: «тыс.», «млн.», «млрд.» are not boundaries only when followed by a lowercase letter or a digit; followed by a capitalised word → boundary («Собрали 5 тыс. Потом ещё.» = two sentences). Tests.
+R3: content.js sentence mode — a sentence that already shows a non-empty (unsure) translation must keep it when its retry returns '', fails, or gets a 400: never overwrite a non-empty `done` value with ''. Test (unit-level or e2e, as the existing tests do).
+Run npm test (server) and node --check. Report with a "Fix round 3" section.

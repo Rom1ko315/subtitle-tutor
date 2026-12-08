@@ -1,0 +1,7 @@
+**BLOCKED** — Task 1 реализована и проверена на `rework-v2`. Коммитов нет: `.git` доступен только для чтения, поэтому `git add` не смог создать `index.lock`. HEAD остаётся на `520ae71`.
+
+**Тесты** — `node --test test/`: 5 прошли, 0 упали. `node --check` прошёл для всех четырёх изменённых JS-файлов.
+
+В Chrome осталось проверить ID `kpamggeaafblehkjokfphbglobgbgbgm` и запрос расширения к локальному серверу. Интеграционный скрипт в текущей ветке отсутствует.
+
+[Полный отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-1-report.md)

@@ -1,0 +1,79 @@
+# Task 3 — Alt+T sentence translation on YouTube
+
+## Requirement checklist
+
+- [x] Handle `yt-translation-request {videoId, requestId}` and reply with `yt-translation-transcript {videoId, requestId, lang, kind, lines, error?}`. `subtitle-tutor/extension/yt_main.js:271`, `subtitle-tutor/extension/yt_main.js:307`
+- [x] Pick the spoken-language track through `chooseTrack(tracks, audioLang(response))`, preferring manual captions in the selected language and accepting English and Russian manual or ASR tracks. `subtitle-tutor/extension/yt_main.js:176`, `subtitle-tutor/extension/yt_main.js:283`
+- [x] Use the overlay's player-response retry schedule of eight retries at 500 ms and reuse `readTrack`, including its serialized PO-token fallback and caption restoration. `subtitle-tutor/extension/yt_main.js:209`, `subtitle-tutor/extension/yt_main.js:240`, `subtitle-tutor/extension/yt_main.js:279`, `subtitle-tutor/extension/yt_main.js:290`
+- [x] Keep `requestId`, `lang`, `sentences`, `done`, `retryAt`, and `busy` on each video's `sentenceMode`. `subtitle-tutor/extension/content.js:710`, `subtitle-tutor/extension/content.js:1021`
+- [x] Start sentence mode on YouTube once per video after both subtitles and Alt+T are enabled, in either toggle order. `subtitle-tutor/extension/content.js:640`, `subtitle-tutor/extension/content.js:716`, `subtitle-tutor/extension/content.js:963`, `subtitle-tutor/extension/content.js:1015`
+- [x] Reuse an existing author transcript when its language matches, and let an eligible pending author request supply it. `subtitle-tutor/extension/content.js:1017`, `subtitle-tutor/extension/content.js:1345`, `subtitle-tutor/e2e/tests/overlay.spec.js:259`
+- [x] Ignore a transcript reply for a different video or request ID and duplicate replies after the pending request has resolved. `subtitle-tutor/extension/content.js:1354`
+- [x] Keep line mode available while the transcript is pending or when it fails, is empty, or yields no sentences, with no transcript error notice in the overlay. `subtitle-tutor/extension/content.js:964`, `subtitle-tutor/extension/content.js:1358`
+- [x] Prefetch from the current playback time through `nextToTranslate` with a 60-second horizon, skipping completed and retry-pending sentences. `subtitle-tutor/extension/content.js:1034`
+- [x] Allow one translation request in flight per overlay across line and sentence modes, including a seek or SPA transition while a request is pending. `subtitle-tutor/extension/content.js:572`, `subtitle-tutor/extension/content.js:1037`, `subtitle-tutor/extension/content.js:1045`, `subtitle-tutor/extension/content.js:1078`
+- [x] Select up to two immediately preceding sentences with nonempty stored translations, keep chronological order, and include the matching video's title and channel when available. `subtitle-tutor/extension/content.js:1051`, `subtitle-tutor/extension/content.js:1056`
+- [x] Omit `after` from the sentence payload per the controller's decision. `subtitle-tutor/extension/content.js:1057`, `subtitle-tutor/extension/bg-asr.js:269`
+- [x] Send EN→RU and RU→EN using the transcript language and the opposite target language. `subtitle-tutor/extension/content.js:1057`, `subtitle-tutor/e2e/tests/overlay.spec.js:186`
+- [x] Relay `cs:translate-sentence` from a content tab to the loopback `[путь вне проекта]` route with a 28-second timeout. `subtitle-tutor/extension/bg-asr.js:269`
+- [x] Store empty answers as complete and display no text for them, including when marked unsure. `subtitle-tutor/extension/content.js:1042`, `subtitle-tutor/extension/content.js:1064`, `subtitle-tutor/e2e/tests/overlay.spec.js:250`
+- [x] Show a nonempty unsure answer with Alt+T still on, schedule one retry at 20 seconds, and make the result final until reset. `subtitle-tutor/extension/content.js:1009`, `subtitle-tutor/extension/content.js:1038`, `subtitle-tutor/extension/content.js:1049`, `subtitle-tutor/extension/content.js:1064`
+- [x] Reuse the existing localized local-busy, low-memory, and down notices and timeline on a first sentence request failure. The same failure path applies to later sentence requests. `subtitle-tutor/extension/content.js:1068`, `subtitle-tutor/extension/content.js:1157`
+- [x] Pick using the new time after a seek, retain the in-flight answer for the same video, and render cached text immediately when seeking back. `subtitle-tutor/extension/content.js:269`, `subtitle-tutor/extension/content.js:1034`, `subtitle-tutor/extension/content.js:1063`, `subtitle-tutor/e2e/tests/overlay.spec.js:248`
+- [x] Stop issuing sentence prefetch when Alt+T or subtitles are off, ownership is lost, the tab is hidden, or the video changes. Resume on visibility change. `subtitle-tutor/extension/content.js:946`, `subtitle-tutor/extension/content.js:968`, `subtitle-tutor/extension/content.js:1037`, `subtitle-tutor/extension/content.js:1417`
+- [x] Draw the translation for `sentenceAt(sentences, currentTime)`, with no translation while that answer is pending or in a gap where the timing API returns no sentence. `subtitle-tutor/extension/content.js:1034`, `subtitle-tutor/extension/content.js:1042`, `subtitle-tutor/extension/lib/sentences.js:211`
+- [x] Keep the original English manual subtitle or Whisper source independent from sentence translation, and let sentence translations wrap beyond the original line's two-line limit. `subtitle-tutor/extension/yt_main.js:285`, `subtitle-tutor/extension/content.js:735`, `subtitle-tutor/extension/content.js:854`, `subtitle-tutor/extension/content.js:941`
+- [x] Clear sentence translations and retry times on `translationsResetAt` and discard any pre-reset in-flight result. `subtitle-tutor/extension/content.js:600`, `subtitle-tutor/extension/content.js:1063`, `subtitle-tutor/e2e/tests/overlay.spec.js:255`
+- [x] Drop sentence state on a new SPA video, ignore late responses from the previous video, and retain the existing Alt+T switch across navigation. `subtitle-tutor/extension/content.js:569`, `subtitle-tutor/extension/content.js:697`, `subtitle-tutor/extension/content.js:1011`, `subtitle-tutor/extension/content.js:1063`, `subtitle-tutor/extension/content.js:1358`
+- [x] Use the existing Task 2 sentence helpers and their bilingual unit tests. Task 3 adds no pure logic to `lib/sentences.js`, so the conditional new unit file is unnecessary. `subtitle-tutor/extension/content.js:557`, `subtitle-tutor/server/test/sentences-lib.test.js:191`
+- [x] Verify Alt+T line translation on non-YouTube `video.html` in both directions, including context, retries, and reset, with zero sentence transcript or translation requests. `subtitle-tutor/e2e/tests/overlay.spec.js:103`, `subtitle-tutor/e2e/tests/overlay.spec.js:176`
+- [x] Verify both sentence translation directions with fixture caption tracks, including English ASR, Russian manual, and English manual reuse. `subtitle-tutor/e2e/tests/overlay.spec.js:183`, `subtitle-tutor/e2e/tests/fake-server.js:101`
+- [x] Run the unit suite and syntax-check every changed classic JavaScript file. See test results below. `subtitle-tutor/server/package.json:10`
+- [x] Provide a live verification checklist. `.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:64`
+
+## Tests
+
+| Working directory | Exact command | Result |
+| --- | --- | --- |
+| `subtitle-tutor/server` | `npm test` | Final run 201 passed, 0 failed, 0 skipped. The first run had 197 passed and 4 failures because the existing VM test slice excluded the new video guard. The guard was moved into the slice. |
+| `subtitle-tutor/server` | `node --test test/overlay-translation.test.js` | 8 passed, 0 failed after fixing the slice. |
+| `subtitle-tutor/e2e` | `npm test -- overlay.spec.js` | Initial run 11 setup failures because the default Chromium cache lacked the executable. |
+| `subtitle-tutor/e2e` | `[путь вне проекта]) 'node_modules/.cache/ms-playwright'; node node_modules/@playwright/test/cli.js install chromium --no-shell` | Exit 0. Playwright's browser binaries were downloaded under ignored `node_modules` inside the repository. |
+| `subtitle-tutor/e2e` | `[путь вне проекта]) 'node_modules/.cache/ms-playwright'; npm test -- overlay.spec.js` | 11 passed before the sentence fixtures were added and 14 passed, 0 failed on the final run. |
+| `subtitle-tutor/e2e` | `[путь вне проекта]) 'node_modules/.cache/ms-playwright'; npm test -- overlay.spec.js -g 'YouTube sentence' --output test-results/task-3-sentence` | 3 passed, 0 failed. |
+| Repository root | `node --check subtitle-tutor/extension/content.js` | Passed. |
+| Repository root | `node --check subtitle-tutor/extension/yt_main.js` | Passed. |
+| Repository root | `node --check subtitle-tutor/extension/bg-asr.js` | Passed. |
+| Repository root | `node --check subtitle-tutor/e2e/tests/overlay.spec.js` | Passed. |
+| Repository root | `node --check subtitle-tutor/e2e/tests/fake-server.js` | Passed. |
+| Repository root | `git diff --check` | Exit 0. |
+
+## Files changed
+
+- `subtitle-tutor/extension/yt_main.js` — caption selection and the YouTube transcript handshake.
+- `subtitle-tutor/extension/content.js` — sentence state, scheduling, rendering, reset, and navigation.
+- `subtitle-tutor/extension/bg-asr.js` — local sentence translation relay.
+- `subtitle-tutor/e2e/tests/overlay.spec.js` — line fallback and sentence fixture coverage.
+- `subtitle-tutor/e2e/tests/fake-server.js` — fixture replies for the sentence endpoint.
+- `.superpowers/sdd/2026-12-08-translation-context/task-3-report.md` — this report, ignored by Git.
+
+Proposed commit message
+
+`Перевод по Alt+T: предложения из субтитров YouTube, предзагрузка на 60 секунд и построчный режим без транскрипта`
+
+## Live YouTube verification
+
+The browser tests use locally served caption fixtures and a fake loopback server. Use the unpacked extension, real YouTube, and the local model for these checks.
+
+- [ ] **English with only auto-captions.** Open the reported video, press Alt+C and then Alt+T, and play through several caption changes at 1× and 1.5×. Confirm that Whisper supplies the original, punctuated English YouTube cues supply `[путь вне проекта]`, and Russian text follows sentence boundaries. Inspect requests in the extension service worker for `from: en`, `to: ru`, matching video ID/title/channel, up to two already translated prior sentences, and no `after`.
+- [ ] **Russian with manual captions.** Press Alt+T with subtitles off and then press Alt+C. Confirm that the selected transcript uses the Russian manual track and that the overlay translates it into English. Check a video with a separate English caption track if available to distinguish translation source selection from the overlay's original line selection.
+- [ ] **PO-token fallback.** On a video where the initial timedtext fetch returns empty, exercise caption retrieval with YouTube's native CC initially off and initially on. Confirm the player-assisted read restores the prior selection and playback continues.
+- [ ] **Cache and seeks.** Pause, seek inside a cached sentence, seek backward to another cached one, and seek past the prefetched window while a request is in flight. Confirm the cached answers appear immediately, the in-flight answer stays associated with its sentence, and the next request targets the new position. Check a long silent gap for a cleared translation and one near a short pause for the existing hold behavior.
+- [ ] **Visibility and toggle.** With prefetch in progress, change to a different browser tab. Confirm pending work can finish and no new sentence request starts while hidden. Return to the tab and check that prefetch resumes. Press Alt+T off and on and confirm the current video's stored answers reappear without another transcript fetch.
+- [ ] **SPA navigation.** With Alt+T and subtitles on for the channel, use YouTube's Next control while caption or translation work is pending. Confirm that the new video follows its subtitle preference and keeps Alt+T selected. Inspect the new requests for the new video ID and metadata, and check that neither a late old transcript nor a late translation renders on the new video.
+- [ ] **Reset from the panel.** While an already translated sentence is visible, open panel settings and click «Сбросить переводы». Watch for `POST [путь вне проекта]` and a new `[путь вне проекта]` request for the current video and time. Repeat during an in-flight reply to check that the reset discards the old generation. The existing transcript should supply the new requests.
+- [ ] **Unavailable model and missing captions.** Exercise first-request local-busy, low-memory, and down responses where reproducible and confirm the existing localized five-second notice and Alt+T switch-off behavior. Open a video whose spoken captions cannot be read and confirm that Alt+T still works in line mode without a transcript notice.
+
+## Concerns
+
+- `[путь вне проекта]` accepts up to 600 UTF-16 code units per source sentence. The Task 2 splitter limits duration and word count. An unusually long caption that exceeds the route's character limit will follow the translation-error notice path. See `subtitle-tutor/server/server.js:361` and `subtitle-tutor/extension/lib/sentences.js:151`.

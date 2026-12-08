@@ -1,0 +1,125 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d66-1801-7a03-ba39-27c6eab12c8b
+--------
+user
+Owner decision changed (2026-12-06): use ONE local LLM for everything — gemma-4-12b — plus Whisper. No gemma-4-e4b. Implement this as fix round 2 (working tree only, no git), re-run tests, APPEND "Fix round 2" to your report, short status contract at the end.
+
+1. config.json: `lmstudio.modelMatch` = "gemma-4-12b" and `lmstudio.tutorModelMatch` = "gemma-4-12b" (both fields stay, so a light text model can be returned later by editing one value).
+2. When both roles resolve to the SAME model key there must be exactly one load configuration and never any unload/reload between text and tutor requests: load with context 8192 (the tutor parameters) and WITHOUT the tuned.json gpu/context overrides; `wantedParams`/mismatch detection must not report a mismatch or trigger a reload for that model (it would otherwise ping-pong between tuned ctx and 8192). The lock/`local_busy` logic stays but must be a no-op path when no switch is needed (text requests are not delayed by a "switch"). The two-model switching code stays for the case of different keys.
+3. autotune.py / resources.js: they must not load, tune or unload the 12b with a different context because it matches `modelMatch` now. If autotune tunes gemma gpu/context: when modelMatch == tutorModelMatch, skip the gemma tuning step (or make it a no-op) and never `lms load` with a tuned context; keep idle unload (ttl) behaviour.
+4. Keep: context 8192, stripReasoning, claudeEnabled:false, all error mappings from fix round 1.
+5. Update docs that mention e4b as the text model: subtitle-tutor/CLAUDE.md «Цель v2» bullets and subtitle-tutor/HANDOFF.md decisions → «одна локальная модель gemma-4-12b-it-qat для всех задач (чистка, перевод, словарь, разбор, разговор); e4b можно вернуть правкой lmstudio.modelMatch».
+6. Tests: same-key case — text request then tutor request then text request → exactly one `lms load` (with -c 8192, no --gpu), zero unloads; a mismatch check with tuned.json present does not trigger reload for the shared model. Existing different-key tests keep passing.
+
+codex
+Проверю, где загрузка и автонастройка зависят от роли модели. Затем добавлю путь для общего ключа 12B и проверю, что раздельные модели по-прежнему можно вернуть настройкой.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "rg -n 'result\\[\"whisper\"|probe|"'^import|''^from|''^def load_config'"' subtitle-tutor/server/autotune.py; "'$p=Get-Content subtitle-tutor/server/autotune.py -Encoding utf8; $p[430..459]; $p=Get-Content subtitle-tutor/extension/sidepanel.js -Encoding utf8; $p[1684..1703]; py --list-paths' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 229ms:
+4:while keeping a reserve for Windows/browser/video decoding, loads it, probes real speed and memory, corrects,
+14:import argparse
+15:import json
+16:import os
+17:import re
+18:import subprocess
+19:import sys
+20:import time
+21:import urllib.request
+62:def load_config(settings_file):
+215:# ---------------------------------------------------------------- Whisper probe
+228:def whisper_probe(model_name, compute_type, threads):
+229:    """Loads Whisper on the GPU and transcribes a probe file. Returns (model_obj, info)."""
+243:    probe = os.path.join(HERE, "test", "audio", "en.mp3")
+244:    if os.path.exists(probe):
+245:        audio = load_audio(probe)
+383:            whisper_obj, winfo = whisper_probe(whisper_model, compute_type, threads)
+385:            result["whisper"].update({"device": winfo["device"], "compute_type": winfo["compute_type"], "probe": winfo})
+442:    probe = (result.get("whisper") or {}).get("probe") or {}
+443:    w_need = 0.0 if args.whisper_resident else (probe.get("vram_gb") or WHISPER_VRAM.get(whisper_model, 1.5))
+        last = result["iterations"][-1] if result["iterations"] else {}
+        result["gemma"] = {"enabled": bool(last), "model": key, "gpu": last.get("gpu", 0.0), "context": last.get("context", ctx),
+                           "ttlSec": ttl, "tokPerSec": last.get("tok_s"), "note": "достигнут лимит итераций"}
+
+    del whisper_obj
+    return finish(result, args, whisper_model, compute_type, threads, lm)
+
+
+def finish(result, args, whisper_model, compute_type, threads, lm):
+    time.sleep(1.0)
+    g, r = gpu_mem(), ram_mem()
+    probe = (result.get("whisper") or {}).get("probe") or {}
+    w_need = 0.0 if args.whisper_resident else (probe.get("vram_gb") or WHISPER_VRAM.get(whisper_model, 1.5))
+    result["after"] = {
+        "vramFreeGb": round(g["free"] - w_need, 2) if g else None,
+        "vramUsedGb": round(g["used"] + w_need, 2) if g else None,
+        "ramFreeGb": round(r["free"] - (0.0 if args.whisper_resident else WHISPER_RAM), 2),
+        "note": "с учётом Whisper, который загрузит сервер" if not args.whisper_resident else "Whisper уже загружен сервером",
+    }
+    for path in (args.tuned_file, profile_cache(args.data_dir, result["profile"])):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    report(result, args.tuned_file)
+    return result
+
+
+def profile_cache(data_dir, profile):
+    return os.path.join(data_dir, f"tuned-{profile}.json")
+
+
+function renderTuned(st) {
+  const tu = st.autotune && st.autotune.tuned;
+  if (!tu) {
+    $('tunedInfo').textContent = '—';
+    return;
+  }
+  const g = tu.gemma || {};
+  const w = tu.whisper || {};
+  const a = tu.after || {};
+  $('tunedInfo').textContent =
+    `${t('s_tuned')}: ${tu.tunedAt || ''}\n` +
+    `Whisper: ${w.model} · ${w.device} · ${w.compute_type}\n` +
+    (g.enabled ? `Gemma: GPU ${Math.round(g.gpu * 100)}% · ctx ${g.context} · ${g.tokPerSec} tok/s\n` : `Gemma: off (${g.reason || g.note || ''})\n`) +
+    `${t('vram')} ${a.vramFreeGb ?? '?'} ${t('gb')} · ${t('ram')} ${a.ramFreeGb ?? '?'} ${t('gb')} free`;
+}
+
+// ============================================================ settings UI
+const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
+const FALLBACK_VOICES = {
+No installed Pythons found!
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "rg -n '"'^## Fix round 2$|passed 27 tests|Whisper did not become ready in 60 seconds'"' .superpowers/sdd/2026-12-06-rework-v2-impl/task-4-report.md" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 17ms:
+28:- From `subtitle-tutor/server`, `npm run test:integration` reported 2 passed, 0 failed, and 2 skipped. The isolated server and `GET /health` passed. WAV and fragmented AAC recognition were skipped because Whisper did not become ready in 60 seconds.
+72:## Fix round 2
+84:- From `subtitle-tutor/server`, `npm test` passed 27 tests with 0 failures and 0 skips.
+85:- From `subtitle-tutor/server`, `npm run test:integration` passed 2 with 0 failures and 2 skips. Whisper did not become ready in 60 seconds, so the WAV and fragmented AAC checks skipped.
+
+codex
+**DONE_WITH_CONCERNS** · 8 файлов проекта и [отчёт Fix round 2](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-4-report.md:72).
+
+По умолчанию все задачи используют Gemma 4 12B с контекстом 8192. Тест подтвердил одну загрузку и ноль выгрузок в последовательности «перевод → разговор → перевод».
+
+`npm test` — 27 прошли. Интеграция — 2 прошли, 2 пропущены из-за тайм-аута Whisper. Все 4 проверки синтаксиса JS прошли. Python был недоступен, поэтому запуск автонастройки с реальной LM Studio остаётся проверить.
+tokens used
+197 303
+**DONE_WITH_CONCERNS** · 8 файлов проекта и [отчёт Fix round 2](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-4-report.md:72).
+
+По умолчанию все задачи используют Gemma 4 12B с контекстом 8192. Тест подтвердил одну загрузку и ноль выгрузок в последовательности «перевод → разговор → перевод».
+
+`npm test` — 27 прошли. Интеграция — 2 прошли, 2 пропущены из-за тайм-аута Whisper. Все 4 проверки синтаксиса JS прошли. Python был недоступен, поэтому запуск автонастройки с реальной LM Studio остаётся проверить.

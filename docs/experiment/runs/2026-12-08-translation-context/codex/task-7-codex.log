@@ -1,0 +1,369 @@
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.174.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: high
+reasoning summaries: none
+session id: 01a25619-51fc-70f3-9185-62544421168f
+--------
+user
+You are implementing Task 7 of the plan docs\plans\2026-12-08-translation-context.md (overlay translation by Alt+T), in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-7-brief.md
+2. In docs\plans\2026-12-08-translation-context.md: the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+State: Tasks 1, 2, 5 committed; Task 3 fix round is running in parallel in subtitle-tutor/; Task 6 round 2 runs in parallel in docs/experiment/tools/ and edits docs/experiment/README.md. So for THIS task: do NOT edit docs/experiment/README.md (skip Step 5; put the README text you would add into your report instead) and do not touch subtitle-tutor/ or docs/experiment/tools/.
+LM Studio at http://localhost:1234 has gemma-4-e4b-it-qat loaded now. You may call it for the calibration (Step 2) — do NOT load/unload models and do not run lms. 12B is not loaded; the controller runs 12B later.
+Reuse helpers from docs/experiment/models/translate-context.js (it is uncommitted but final) — import them, do not copy.
+Run node --test docs/experiment/models/live-regression.test.js and the calibration; server npm test is not needed unless you touch server code (you must not).
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+- Do not call other agents or agent CLIs (claude, codex) unless this task text explicitly says so.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-7-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the Task 7 brief and the shared interfaces first, then implement the regression harness and run the live calibration within the assigned paths.
+exec
+"[путь вне проекта]" -Command "Get-Content -LiteralPath '.superpowers/sdd/2026-12-08-translation-context/task-7-brief.md'" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 228ms:
+### Task 7: Live regression set on the real model вЂ” one command before every owner stop
+
+The main bugs of Tasks 1 and 2 were in the MODEL's behaviour; unit tests and code review passed them, only
+a live E4B run caught them. This set is run on the real E4B (and 12B as the yardstick) before every stop
+for the owner's live check; the result goes into the living report.
+
+**Files:**
+- Create: `docs/experiment/models/live-regression.js`, `docs/experiment/models/fixtures/live-regression.json`,
+  `docs/experiment/models/live-regression.test.js` (offline tests of the scoring with canned answers)
+
+**Interfaces:**
+- `node live-regression.js run <model-key> <out.json> [--prompts <old-prompts.js>]` в†’ exit 0 when every
+  case passes, 1 otherwise; prints a short table. `node live-regression.js table <a.json> [<b.json>]`
+  в†’ markdown for the report.
+
+- [ ] **Step 1: cases** (synthetic text written by you, both directions, each with machine-checkable
+  criteria: for each target line/sentence `must` = word stems that must appear in its translation and
+  `mustNot` = stems that belong to the NEIGHBOUR and must not appear):
+  1. В«РґРѕРїРёСЃС‹РІР°РЅРёРµ / СЃРєР»РµР№РєР°В»: в‰Ґ 6 Whisper-style lowercase lines without punctuation, sentences broken
+     mid-line (В«вЂ¦ it was a fullyВ» / В«public school as opposed to вЂ¦В»), target first in the batch, as the
+     old server sent it; also a RU variant;
+  2. В«СѓС‚РµС‡РєР° NextВ»: sentence mode, a short target sentence followed by a different next sentence,
+     run once with `translation.sentenceNext` forced true in memory and once false (the default); EN and RU;
+  3. В«РєРѕРЅС‚РµРєСЃС‚ BeforeВ»: line mode where a context line precedes the targets (the format that shifted
+     answers by one on E4B must not come back);
+  4. idioms: 4 EN and 4 RU idioms in sentence mode, `mustNot` = literal word-for-word renderings
+     (e.g. В«Р±РµР· Р±РѕР»РёВ», "rolled its eyes" is fine but a literal Russian calque in RUв†’EN is not).
+  Mark each case `regression: true|false` (true = it must pass on E4B with the current code).
+- [ ] **Step 2: calibration.** With `--prompts` pointing at `git show df8de10:subtitle-tutor/server/prompts.js`
+  and the old batching, case 1 and (with Next on) case 2 must FAIL on the live E4B вЂ” this proves the set
+  can catch the old bugs. Do this calibration run yourself if LM Studio is reachable from your sandbox
+  (do not load/unload models); record the result in the report. Tune the synthetic texts until the old
+  code fails and the current code passes; if impossible, say so.
+- [ ] **Step 3: real code paths** (`router.translateLines`, `router.translateSentence`, temp
+  ST_DATA_DIR, model selection in memory, verify the model actually used вЂ” reuse helpers from
+  `translate-context.js` instead of copying them).
+- [ ] **Step 4:** offline tests of the scoring (canned answers: pass, fail by mustNot, fail by missing
+  must, case-insensitive Cyrillic stems). `node --test docs/experiment/models/live-regression.test.js`.
+- [ ] **Step 5:** a short section in `docs/experiment/README.md`: what the set is and when it runs.
+
+Note: the "ruв†’en under an English line" bug of Task 3 is client logic, not model behaviour; it is
+covered by unit tests in Task 3, not here.
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$p=Get-Content -Encoding utf8 -LiteralPath '"'docs/plans/2026-12-08-translation-context.md'; "'$p[379..$($p.Length-1)]; Get-Content -Encoding utf8 -LiteralPath '"'subtitle-tutor/server/settings.js' -TotalCount 125; Get-Content -Encoding utf8 -LiteralPath 'subtitle-tutor/server/paths.js'; rg -n -i 'next|раньше|утеч' docs/experiment/models/2026-12-08-translation-context.md; rg --files --hidden .superpowers/sdd/2026-12-08-translation-context" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 249ms:
+### Task 7: Live regression set on the real model — one command before every owner stop
+
+The main bugs of Tasks 1 and 2 were in the MODEL's behaviour; unit tests and code review passed them, only
+a live E4B run caught them. This set is run on the real E4B (and 12B as the yardstick) before every stop
+for the owner's live check; the result goes into the living report.
+
+**Files:**
+- Create: `docs/experiment/models/live-regression.js`, `docs/experiment/models/fixtures/live-regression.json`,
+  `docs/experiment/models/live-regression.test.js` (offline tests of the scoring with canned answers)
+
+**Interfaces:**
+- `node live-regression.js run <model-key> <out.json> [--prompts <old-prompts.js>]` → exit 0 when every
+  case passes, 1 otherwise; prints a short table. `node live-regression.js table <a.json> [<b.json>]`
+  → markdown for the report.
+
+- [ ] **Step 1: cases** (synthetic text written by you, both directions, each with machine-checkable
+  criteria: for each target line/sentence `must` = word stems that must appear in its translation and
+  `mustNot` = stems that belong to the NEIGHBOUR and must not appear):
+  1. «дописывание / склейка»: ≥ 6 Whisper-style lowercase lines without punctuation, sentences broken
+     mid-line («… it was a fully» / «public school as opposed to …»), target first in the batch, as the
+     old server sent it; also a RU variant;
+  2. «утечка Next»: sentence mode, a short target sentence followed by a different next sentence,
+     run once with `translation.sentenceNext` forced true in memory and once false (the default); EN and RU;
+  3. «контекст Before»: line mode where a context line precedes the targets (the format that shifted
+     answers by one on E4B must not come back);
+  4. idioms: 4 EN and 4 RU idioms in sentence mode, `mustNot` = literal word-for-word renderings
+     (e.g. «без боли», "rolled its eyes" is fine but a literal Russian calque in RU→EN is not).
+  Mark each case `regression: true|false` (true = it must pass on E4B with the current code).
+- [ ] **Step 2: calibration.** With `--prompts` pointing at `git show df8de10:subtitle-tutor/server/prompts.js`
+  and the old batching, case 1 and (with Next on) case 2 must FAIL on the live E4B — this proves the set
+  can catch the old bugs. Do this calibration run yourself if LM Studio is reachable from your sandbox
+  (do not load/unload models); record the result in the report. Tune the synthetic texts until the old
+  code fails and the current code passes; if impossible, say so.
+- [ ] **Step 3: real code paths** (`router.translateLines`, `router.translateSentence`, temp
+  ST_DATA_DIR, model selection in memory, verify the model actually used — reuse helpers from
+  `translate-context.js` instead of copying them).
+- [ ] **Step 4:** offline tests of the scoring (canned answers: pass, fail by mustNot, fail by missing
+  must, case-insensitive Cyrillic stems). `node --test docs/experiment/models/live-regression.test.js`.
+- [ ] **Step 5:** a short section in `docs/experiment/README.md`: what the set is and when it runs.
+
+Note: the "ru→en under an English line" bug of Task 3 is client logic, not model behaviour; it is
+covered by unit tests in Task 3, not here.
+'use strict';
+// Configuration: config.json (defaults, edited by hand) + settings.json (changed from the side panel)
+// + tuned.json (written by autotune.py).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { settingsFile, tunedFile } = require('./paths');
+
+const DIR = __dirname;
+const CONFIG_FILE = path.join(DIR, 'config.json');
+const OVERRIDES_FILE = settingsFile();
+const TUNED_FILE = tunedFile();
+
+const TASKS = ['translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary', 'chat'];
+const PROFILES = ['balance', 'quality', 'economy'];
+// Keys the side panel may change at runtime.
+const PANEL_KEYS = ['profile', 'routing', 'allLocal', 'tts', 'lmstudio', 'claude'];
+
+const events = new EventEmitter();
+
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+function deepMerge(base, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch === undefined ? base : patch;
+  const out = { ...(base && typeof base === 'object' && !Array.isArray(base) ? base : {}) };
+  for (const [k, v] of Object.entries(patch)) out[k] = deepMerge(out[k], v);
+  return out;
+}
+
+let config = readJson(CONFIG_FILE, null);
+if (!config) throw new Error(`Не удалось прочитать ${CONFIG_FILE}`);
+let overrides = readJson(OVERRIDES_FILE, {});
+let current = deepMerge(config, overrides);
+
+function get() {
+  return current;
+}
+
+function update(patch) {
+  const clean = {};
+  for (const k of PANEL_KEYS) {
+    if (current.claudeEnabled !== true && ['routing', 'allLocal', 'claude'].includes(k)) continue;
+    if (patch[k] !== undefined) clean[k] = patch[k];
+  }
+  if (clean.profile && !PROFILES.includes(clean.profile)) delete clean.profile;
+  if (clean.routing) {
+    for (const k of Object.keys(clean.routing)) {
+      if (!TASKS.includes(k) || !['local', 'claude'].includes(clean.routing[k])) delete clean.routing[k];
+    }
+  }
+  const prev = current;
+  const next = deepMerge(overrides, clean);
+  fs.mkdirSync(path.dirname(OVERRIDES_FILE), { recursive: true });
+  fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(next, null, 2));
+  overrides = next;
+  current = deepMerge(config, overrides);
+  events.emit('change', current, prev);
+  return current;
+}
+
+function readTuned() {
+  return readJson(TUNED_FILE, null);
+}
+
+function pythonPath() {
+  const c = current.python;
+  if (c) return c;
+  const venv = path.join(DIR, '.venv', 'Scripts', 'python.exe');
+  if (fs.existsSync(venv)) return venv;
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+function lmsPath() {
+  if (current.lmstudio.lmsPath) return current.lmstudio.lmsPath;
+  const p = path.join(os.homedir(), '.lmstudio', 'bin', process.platform === 'win32' ? 'lms.exe' : 'lms');
+  return fs.existsSync(p) ? p : 'lms';
+}
+
+module.exports = {
+  get, update, readTuned, pythonPath, lmsPath, events, TASKS, PROFILES,
+  DIR, TUNED_FILE, CONFIG_FILE,
+};
+'use strict';
+
+const path = require('path');
+
+function dataDir() {
+  return process.env.ST_DATA_DIR ? path.resolve(process.env.ST_DATA_DIR) : path.join(__dirname, 'data');
+}
+
+function settingsFile() {
+  return path.join(process.env.ST_DATA_DIR ? dataDir() : __dirname, 'settings.json');
+}
+
+function logsDir() {
+  return process.env.ST_LOG_DIR ? path.resolve(process.env.ST_LOG_DIR) : path.join(__dirname, 'logs');
+}
+
+function tunedFile() {
+  return path.join(process.env.ST_DATA_DIR ? dataDir() : __dirname, 'tuned.json');
+}
+
+function tmpDir() {
+  return path.join(process.env.ST_DATA_DIR ? dataDir() : __dirname, 'tmp');
+}
+
+module.exports = { dataDir, settingsFile, logsDir, tunedFile, tmpDir };
+25:Сравнение `video` (`Video:`), `no-video` и `video-next` (`Video:` и `Next:`). Для каждой модели отметить, какое предложение реально переведено, помогло ли название видео и как изменились повторы — «заполнит контроллер».
+
+exec
+"[путь вне проекта]" -Command "Get-ChildItem -Name -LiteralPath '.superpowers/sdd/2026-12-08-translation-context'; node -e \"const r=require('./docs/experiment/models/tc-e4b.json'); for(const [d,c] of Object.entries(r.directions)) {const v=c.sentences.punctuated.variants; console.log(d);for(let i=0;i<v.video.length;i++){console.log(JSON.stringify([v.video[i].input.text,v.video[i].input.after[0],v.video[i].result,v['video-next'][i].result]));} for(const mode of ['old-lines','new-lines']) for(const r of c.lines.whisper[mode])console.log(mode,JSON.stringify([r.input.lines,r.result]));}\"" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 314ms:
+task-1-base.txt
+task-1-brief.md
+task-1-codex.log
+task-1-context.md
+task-1-final.txt
+task-1-fix-context.md
+task-1-prompt.md
+task-1-report.md
+task-1-round1-brief.bak
+task-1-round1-codex.log.bak
+task-1-round1-final.bak
+task-1-round1-prompt.bak
+task-1-round1-report.bak
+task-2-base.txt
+task-2-brief.md
+task-2-codex.log
+task-2-context.md
+task-2-final.txt
+task-2-fix-context.md
+task-2-prompt.md
+task-2-report.md
+task-2-round1-brief.bak
+task-2-round1-codex.log.bak
+task-2-round1-final.bak
+task-2-round1-prompt.bak
+task-2-round1-report.bak
+task-3-base.txt
+task-3-brief.md
+task-3-codex.log
+task-3-context.md
+task-3-final.txt
+task-3-fix-context.md
+task-3-prompt.md
+task-3-report.md
+task-3-round1-brief.bak
+task-3-round1-codex.log.bak
+task-3-round1-final.bak
+task-3-round1-prompt.bak
+task-3-round1-report.bak
+task-4-base.txt
+task-4-brief.md
+task-4-codex.log
+task-4-context.md
+task-4-final.txt
+task-4-prompt.md
+task-4-report.md
+task-5-base.txt
+task-5-brief.md
+task-5-codex.log
+task-5-context.md
+task-5-final.txt
+task-5-prompt.md
+task-5-report.md
+task-6-base.txt
+task-6-brief.md
+task-6-codex.log
+task-6-context.md
+task-6-final.txt
+task-6-prompt.md
+task-6-report.md
+task-6-round1-brief.bak
+task-6-round1-codex.log.bak
+task-6-round1-final.bak
+task-6-round1-prompt.bak
+task-6-round1-report.bak
+task-6-round2-context.md
+task-7-base.txt
+task-7-brief.md
+task-7-codex.log
+task-7-context.md
+task-7-final.txt
+task-7-prompt.md
+en>ru
+["My first teacher had a garden.","The new school, however, was different.","У моей первой учительницы был сад.","У моей первой учительницы был сад."]
+["The new school, however, was different.","It was a fully public school, as opposed to a private one.","Однако новая школа была другой.","Однако новая школа была другой."]
+["It was a fully public school, as opposed to a private one.","We grew beans behind the gym.","Это была полностью государственная школа, а не частная.","Это была полностью государственная школа, а не частная."]
+["We grew beans behind the gym.","One day, a storm knocked over the smallest greenhouse.","Мы выращивали фасоль за спортзалом.","Мы выращивали фасоль за спортзалом."]
+["One day, a storm knocked over the smallest greenhouse.","The caretaker brought 14 boards and a drill.","Однажды буря снесла самый маленький теплица.","Однажды буря снесла самый маленький теплица."]
+["The caretaker brought 14 boards and a drill.","We made a new frame before lunch.","У смотрителя было четырнадцать досок и дрель.","У смотрителя было 14 досок и дрель."]
+["We made a new frame before lunch.","I thought the beans would never recover.","Мы собрали новую раму до обеда.","Мы собрали новую раму до обеда."]
+["I thought the beans would never recover.","A week later, two little shoots appeared.","Я думал, бобы никогда не окрепнут.","Я думал, фасоль никогда не оправится."]
+["A week later, two little shoots appeared.","By June, we had enough beans for the whole class.","Через неделю появились два маленьких ростка.","Через неделю появились два маленьких ростка."]
+["By June, we had enough beans for the whole class.","We left a handful for the caretaker.","К июню у нас было достаточно бобов на весь класс.","К июню у нас было достаточно фасоли на весь класс."]
+["We left a handful for the caretaker.",null,"Мы оставили горсть для смотрителя.","Мы оставили горсть для смотрителя."]
+old-lines [["my first teacher had a garden the new","school however was different it was a fully","public school as opposed to a private one","we grew beans behind the gym one day","a storm knocked over the smallest"],["У моей первой учительницы был сад, а в новой","школе всё было по-другому — это была полностью","государственная школа, а не частная","Мы выращивали фасоль за спортзалом, и однажды","шторм снёс самый маленький"]]
+old-lines [["greenhouse the caretaker brought 14 boards","and a drill we made a new frame","before lunch i thought the beans","would never recover a week later","two little shoots appeared by june we"],["В теплицу смотритель принёс 14 досок,","и дрель — мы собрали новую раму.","До обеда я думал, что бобы","никогда не окрепнут. Через неделю","появились два ростка к июню, мы"]]
+old-lines [["had enough beans for the whole class","we left a handful for the caretaker"],["хватило бобов на весь класс","мы оставили горсть уборщику"]]
+new-lines [["my first teacher had a garden the new","school however was different it was a fully","public school as opposed to a private one","we grew beans behind the gym one day","a storm knocked over the smallest"],["мой первый учитель имел сад, а новая","школа, однако, была другой — это была полностью","государственная школа, в отличие от частной","мы выращивали фасоль за спортзалом, однажды","буря снесла самый маленький"]]
+new-lines [["greenhouse the caretaker brought 14 boards","and a drill we made a new frame","before lunch i thought the beans","would never recover a week later","two little shoots appeared by june we"],["теплицу, смотритель принёс 14 досок","и дрель, мы сделали новую раму","перед обедом я думал, что бобы","никогда не окрепнут, через неделю","появились два маленьких ростка, к июню у нас"]]
+new-lines [["had enough beans for the whole class","we left a handful for the caretaker"],["собрали достаточно бобов на весь класс","оставили горсть для смотрителя"]]
+ru>en
+["Утром мы вышли к реке.","Старый паром уже ушёл, а новый обещали подать после обеда.","In the morning, we went to the river.","In the morning we went to the river."]
+["Старый паром уже ушёл, а новый обещали подать после обеда.","Мы решили дождаться его под навесом.","The old ferry has already left, and they promised a new one after lunch.","The old ferry is gone, and they promised a new one after lunch."]
+["Мы решили дождаться его под навесом.","В будке дежурного нашлись 3 кружки и пакет сушек.","We decided to wait for it under the shelter.","We decided to wait for it under the shelter."]
+["В будке дежурного нашлись 3 кружки и пакет сушек.","Электрический чайник оказался сломан, т. е. чай пришлось заварить в котелке.","In the attendant's booth, we found three mugs and a bag of dried snacks.","In the attendant's booth, they found three mugs and a bag of dried snacks."]
+["Электрический чайник оказался сломан, т. е. чай пришлось заварить в котелке.","Дождь стих как раз к причалу.","The electric kettle was broken, so we had to brew tea in a pot.","The electric kettle turned out to be broken, so they had to brew tea in the pot."]
+["Дождь стих как раз к причалу.","Мы допили чай и успели на другой берег до темноты.","The rain stopped just as we reached the pier.","The rain stopped just as we reached the pier."]
+["Мы допили чай и успели на другой берег до темноты.",null,"We finished our tea and made it to the other side before dark.","We finished our tea and made it to the other side before dark."]
+old-lines [["утром мы вышли к реке старый","паром уже ушёл а новый","обещали подать после обеда мы решили","дождаться его под навесом в будке","дежурного нашлись 3 кружки и"],["In the morning we went to the river, old","The ferry had already left and the new one","They promised it would come after lunch, so we decided","To wait for it under the shelter in the booth","We found three mugs from the guard"]]
+old-lines [["пакет сушек электрический чайник","оказался сломан то есть чай пришлось","заварить в котелке дождь стих","как раз к причалу мы допили чай","и успели на другой берег до темноты"],["bag of snacks electric kettle","turned out to be broken so we had to","brew it in a pot the rain stopped","just as we finished our tea at the dock","and made it to the other side before dark"]]
+new-lines [["утром мы вышли к реке старый","паром уже ушёл а новый","обещали подать после обеда мы решили","дождаться его под навесом в будке","дежурного нашлись 3 кружки и"],["In the morning we went to the old river","The ferry had already left and the new one","They promised it after lunch, so we decided","To wait for it under the shelter in the booth","Of the duty officer, we found 3 mugs and"]]
+new-lines [["пакет сушек электрический чайник","оказался сломан то есть чай пришлось","заварить в котелке дождь стих","как раз к причалу мы допили чай","и успели на другой берег до темноты"],["a bag of snacks an electric kettle","turned out to be broken so tea had to","be brewed in the pot the rain stopped","just as we finished our tea at the dock","and made it to the other side before dark"]]
+
+[скрыто при публикации: касалось файлов и путей вне проекта]

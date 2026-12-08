@@ -1,0 +1,94 @@
+# Task 1. Контекст, проверка и сброс перевода строк
+
+Статус — **DONE_WITH_CONCERNS**. Код и тесты готовы в рабочем дереве `diag-memory`. Браузерные сценарии обнаружены Playwright, но не выполнены из-за отсутствия его Chromium в песочнице.
+
+## Чек-лист требований
+
+- [x] `suspects(sources, translations, from, to)` экспортируется и возвращает индексы с нуля в порядке строк. `subtitle-tutor/server/translate-check.js:31`, `subtitle-tutor/server/translate-check.js:44`.
+- [x] `checkOne(source, translation, from, to)` экспортируется для Task 2 и возвращает `empty`, `long`, `short`, `numbers` или `null`. `subtitle-tutor/server/translate-check.js:7`, `subtitle-tutor/server/translate-check.js:44`.
+- [x] `router.translateLines({ lines, before = [], after = [], from, to, signal })` возвращает `{ result, provider, fallback, unsure }`. `subtitle-tutor/server/router.js:182`, `subtitle-tutor/server/router.js:231`.
+- [x] `POST [путь вне проекта]` принимает старое тело без контекста и новое с необязательными `before` и `after`. `subtitle-tutor/server/server.js:314`, `subtitle-tutor/server/test/translate-lines.test.js:88`.
+- [x] `POST [путь вне проекта]` возвращает `{ ok: true, lines, sentences: 0 }` с числом удалённых записей. `subtitle-tutor/server/server.js:354`.
+- [x] Панель записывает `chrome.storage.local.translationsResetAt` в миллисекундах, панель и оверлей реагируют на событие изменения. `subtitle-tutor/extension/sidepanel.js:1856`, `subtitle-tutor/extension/sidepanel.js:1865`, `subtitle-tutor/extension/content.js:599`.
+- [x] Шаг 1. Из `e4b.json`, `12b.json` и всех `*-t0*.json` отобраны 44 уникальные корректные пары EN→RU и RU→EN. Проверяются отдельно и в пакетах по модели и направлению. `subtitle-tutor/server/test/translate-check.test.js:10`, `subtitle-tutor/server/test/translate-check.test.js:25`.
+- [x] Шаг 1. Все четыре короткие пары из брифа, включая «Ни пуха ни пера!», проходят отдельно и в пакете. `subtitle-tutor/server/test/translate-check.test.js:20`.
+- [x] Шаг 1. Ответ E4B из воспроизведения даёт `[null, 'long', 'long', 'empty', 'empty', 'empty']`. `subtitle-tutor/server/test/translate-check.test.js:45`.
+- [x] Шаг 1. В обоих направлениях проверяются склейка трёх строк, длинный и короткий перевод, пустой ответ и потеря числа 100. `subtitle-tutor/server/test/translate-check.test.js:64`.
+- [x] Шаг 1. Есть проверка повтора 4:39/4:45, русско-английский аналог и пропуск настоящего повтора исходника. `subtitle-tutor/server/test/translate-check.test.js:77`, `subtitle-tutor/server/test/translate-check.test.js:111`.
+- [x] Шаг 2. `node --test test/translate-check.test.js` запущен до реализации и завершился с `MODULE_NOT_FOUND` для `../translate-check`. Точка импорта в `subtitle-tutor/server/test/translate-check.test.js:7`.
+- [x] Шаг 3. Длина проверяется с исходными порогами `tr.length > k * src.length + 15`, где `k = 1.6` для →RU и `1.5` для →EN, и `tr.length < 0.35 * src.length - 5`. Значения менять не потребовалось. `subtitle-tutor/server/translate-check.js:12`.
+- [x] Шаг 3. Каждая группа цифр исходника должна присутствовать в ответе как целая группа. `subtitle-tutor/server/translate-check.js:14`.
+- [x] Шаг 3. Порог Жаккара ≥ 0,5 для переводов с минимум четырьмя основами у каждого и < 0,3 для исходников. Основы строятся из буквенных слов от четырёх букв в нижнем регистре и обрезаются до первых пяти букв. `subtitle-tutor/server/translate-check.js:20`, `subtitle-tutor/server/translate-check.js:31`.
+- [x] Шаг 3. Символы без букв и отдельные ремарки в квадратных скобках, в том числе `♪` и `[Music]`, исключены из проверки. `subtitle-tutor/server/translate-check.js:3`, `subtitle-tutor/server/test/translate-check.test.js:64`.
+- [x] Шаг 4. Сообщение модели содержит `Before:`, `Translate:` и `After:`. Ранние реплики имеют вид `- text` или `- text => translation`, цели имеют вид `N. text`, поздние реплики имеют вид `- text`. `subtitle-tutor/server/router.js:184`.
+- [x] Шаг 4. Промпт объясняет разбиение по времени и обрывы фраз, запрещает переводить контекст, переносить его смысл в ответ, склеивать строки и пропускать номера. Каждая строка переводится в пределах собственных слов и заканчивается там же. `subtitle-tutor/server/prompts.js:201`.
+- [x] Шаг 4. После правил строк идёт `idiomRule(from, to)`, затем требование выводить только `N. translation` по одному ответу на номер. Температура первого вызова и повторов равна `0`. `subtitle-tutor/server/prompts.js:207`, `subtitle-tutor/server/router.js:203`.
+- [x] Шаг 4. Начальный запрос один. После `suspects` каждый подозрительный ответ повторно запрашивается ровно один раз, отдельно и последовательно. `subtitle-tutor/server/router.js:208`, `subtitle-tutor/server/test/translate-lines.test.js:105`.
+- [x] Шаг 4. Повтор получает предыдущую реплику с её переводом, если он прошёл проверку, и следующую реплику. На краях окна берётся ближайшая строка переданного контекста. `subtitle-tutor/server/router.js:214`.
+- [x] Шаг 4. Повторно проверенный перевод заменяет первый ответ при успехе. Провал оставляет первый ответ и добавляет индекс в `unsure`, включая случай оставшихся дублей. `subtitle-tutor/server/router.js:220`, `subtitle-tutor/server/test/translate-lines.test.js:130`.
+- [x] Шаг 5. Контекст из тела ограничен тремя строками на сторону и 400 символами на строку. Берутся ближайшие строки к цели. `subtitle-tutor/server/server.js:328`, `subtitle-tutor/server/test/translate-lines.test.js:88`.
+- [x] Шаг 5. При попадании всех непустых строк в кэш модель не вызывается. При промахе номерное окно идёт от первого до последнего промаха, сохраняя порядок и уже закэшированные ответы внутри окна. `subtitle-tutor/server/server.js:321`, `subtitle-tutor/server/server.js:339`.
+- [x] Шаг 5. Кэшированные строки перед окном идут в `Before:` с переводами, строки за окном идут в `After:`. Внешний контекст добавляется по хронологии с обеих сторон. `subtitle-tutor/server/server.js:330`.
+- [x] Шаг 5. Ответ сохраняет `lines`, `provider`, `fallback` и добавляет `unsure` с индексами в исходном HTTP-пакете. Тексты с этими индексами возвращаются без записи в кэш. `subtitle-tutor/server/server.js:341`.
+- [x] Шаг 5. Сброс очищает кэш строк и блокирует повторное заполнение ответами запросов, начатых до сброса. `subtitle-tutor/server/server.js:347`, `subtitle-tutor/server/server.js:354`.
+- [x] Шаг 6. Тесты подменяют `lm.chat` по образцу `local-only.test.js`, используют временный профиль, локальный HTTP-порт и отдельную БД. `subtitle-tutor/server/test/translate-lines.test.js:12`, `subtitle-tutor/server/test/translate-lines.test.js:49`.
+- [x] Шаг 6. Обе стороны перевода покрывают кэшированного соседа в `Before:`, перевод одного номера при каждом повторе и старое тело без контекста. `subtitle-tutor/server/test/translate-lines.test.js:80`, `subtitle-tutor/server/test/translate-lines.test.js:88`, `subtitle-tutor/server/test/translate-lines.test.js:105`.
+- [x] Шаг 6. Повтор идентичного запроса заново вызывает модель для `unsure`. Прошедшая проверку строка берётся из кэша. После сброса модель вызывается снова, в том числе если старый запрос был в полёте. `subtitle-tutor/server/test/translate-lines.test.js:88`, `subtitle-tutor/server/test/translate-lines.test.js:117`, `subtitle-tutor/server/test/translate-lines.test.js:143`.
+- [x] Шаг 7. Оверлей берёт первую доступную строку без перевода и до четырёх следующих, отправляет до двух исходных строк перед окном независимо от кэша и до двух за ним. `subtitle-tutor/extension/content.js:994`, `subtitle-tutor/extension/content.js:1018`.
+- [x] Шаг 7. Пустой и `unsure` ответы записываются только как время следующей попытки `now + 20 s`. Таймер вызывает перерисовку и на паузе, одновременно выполняется максимум один запрос, строки на выдержке пропускаются. `subtitle-tutor/extension/content.js:993`, `subtitle-tutor/extension/content.js:1010`, `subtitle-tutor/extension/content.js:1040`.
+- [x] Шаг 7. Текущий `chrome.storage.onChanged` очищает обе карты оверлея и вызывает `renderOverlay()`. Ответ из предыдущего поколения игнорируется. `subtitle-tutor/extension/content.js:599`, `subtitle-tutor/extension/content.js:1035`.
+- [x] Шаг 7. `bg-asr.js` передаёт `before` и `after` в локальный HTTP-запрос для EN→RU и RU→EN, сохраняя опциональность для старых вызовов. `subtitle-tutor/extension/bg-asr.js:263`, `subtitle-tutor/server/test/bg-asr.test.js:169`.
+- [x] Шаг 8. Кнопка в `#settings`, подпись «Сбросить переводы» / «Reset translations» и подсказка «если перевод под субтитрами неверный и не исправляется» / «if a translation under the subtitles is wrong and stays wrong». `subtitle-tutor/extension/sidepanel.html:132`, `subtitle-tutor/extension/i18n.js:68`, `subtitle-tutor/extension/i18n.js:192`.
+- [x] Шаг 8. Клик делает `POST [путь вне проекта]`, записывает `Date.now()` и очищает `transCache` и `lineTranslations`. Панель также обновляет видимый текст и игнорирует старый ответ. `subtitle-tutor/extension/sidepanel.js:1368`, `subtitle-tutor/extension/sidepanel.js:1459`, `subtitle-tutor/extension/sidepanel.js:1858`.
+- [x] Шаг 8. Панель показывает количество очищенных записей одной строкой. Недоступность сервера передаётся через обычное локализованное сообщение API и префикс ошибки панели. `subtitle-tutor/extension/sidepanel.html:135`, `subtitle-tutor/extension/sidepanel.js:90`, `subtitle-tutor/extension/sidepanel.js:1868`.
+- [x] Шаг 9. Существующий e2e проверяет новое тело. Два новых сценария проверяют контекст, пустой ответ, повтор на паузе, кнопку с отметкой в storage и новый запрос оверлея в обоих направлениях. `subtitle-tutor/e2e/tests/overlay.spec.js:81`, `subtitle-tutor/e2e/tests/overlay.spec.js:102`.
+- [x] Шаг 9. Playwright сокращает выдержку до 2 с в копии расширения. Фальшивый сервер однократно возвращает пустую строку. `subtitle-tutor/e2e/tests/helpers.js:38`, `subtitle-tutor/e2e/tests/fake-server.js:88`.
+- [x] Шаг 9. Выполнение e2e пропущено по условию брифа после пробного запуска. Playwright не нашёл исполняемый файл Chromium `chromium-1255/chrome-win64/chrome.exe`. Сценарии найдены через `--list`.
+- [x] Шаг 10. Финальный полный прогон — 116/116, все 14 изменённых JS прошли `node --check`. Сообщение коммита приведено ниже.
+
+## Проверки
+
+| Каталог | Команда | Итог |
+|---|---|---|
+| `subtitle-tutor/server` | `node --test test/translate-check.test.js` до реализации | 0 прошло, 1 сбой загрузки с `MODULE_NOT_FOUND` |
+| `subtitle-tutor/server` | `node --test test/translate-check.test.js` после реализации модуля | 6 прошло, 0 сбоев |
+| `subtitle-tutor/server` | `node --test test/translate-check.test.js test/translate-lines.test.js` | На первом прогоне 14 прошло, на финальном 16 прошло, 0 сбоев |
+| `subtitle-tutor/server` | `npm test` | 115 прошло, 1 сбой в старой проверке формы сообщения без контекста. Исправлена опциональность ключей и проверена их передача |
+| `subtitle-tutor/server` | `npm test \| Select-Object -Last 22; exit $LASTEXITCODE` | 116 прошло, 0 сбоев, 0 пропусков |
+| `subtitle-tutor/e2e` | `node ./node_modules/@playwright/test/cli.js test tests/overlay.spec.js --list` | 9 обнаружено, включая 2 новых сценария, 0 запущено |
+| Корень репозитория | `git diff --check` | 0 ошибок |
+
+Из `subtitle-tutor` выполнены `node --check` для `server/prompts.js`, `server/router.js`, `server/server.js`, `server/translate-check.js`, `server/test/translate-check.test.js`, `server/test/translate-lines.test.js`, `server/test/bg-asr.test.js`, `extension/content.js`, `extension/bg-asr.js`, `e2e/tests/fake-server.js`, `e2e/tests/helpers.js` и `e2e/tests/overlay.spec.js`. Для `extension/sidepanel.js` и `extension/i18n.js` выполнены `Copy-Item -LiteralPath $file -Destination $tempModule` и `node --check $tempModule` с временным именем `.task-1-check-<GUID>.mjs`. Итог — 14 прошло, 0 сбоев.
+
+Пробный запуск из `subtitle-tutor/e2e`:
+
+```powershell
+@'
+const { launchWithExtension } = require('./tests/helpers');
+(async () => {
+  const extension = await launchWithExtension();
+  await extension.close();
+  console.log('Chromium with extension launched and closed');
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+'@ | node
+```
+
+Итог — 0 запусков браузера, 1 ошибка отсутствующего исполняемого файла. Интеграционный набор с внешними зависимостями не запускался.
+
+## Файлы и сообщение коммита
+
+15 файлов в проекте и этот отчёт.
+
+- Сервер — `subtitle-tutor/server/translate-check.js`, `subtitle-tutor/server/prompts.js`, `subtitle-tutor/server/router.js`, `subtitle-tutor/server/server.js`.
+- Расширение — `subtitle-tutor/extension/content.js`, `subtitle-tutor/extension/bg-asr.js`, `subtitle-tutor/extension/sidepanel.js`, `subtitle-tutor/extension/sidepanel.html`, `subtitle-tutor/extension/i18n.js`.
+- Юнит-тесты — `subtitle-tutor/server/test/translate-check.test.js`, `subtitle-tutor/server/test/translate-lines.test.js`, `subtitle-tutor/server/test/bg-asr.test.js`.
+- E2E — `subtitle-tutor/e2e/tests/overlay.spec.js`, `subtitle-tutor/e2e/tests/fake-server.js`, `subtitle-tutor/e2e/tests/helpers.js`.
+
+`Перевод по Alt+T: контекст соседних строк, повтор и сброс кэша`
+
+## Что проверить в реальном браузере
+
+- Запустить `npm test -- tests/overlay.spec.js` из `subtitle-tutor/e2e` в окружении с Chromium. Сценарии покрывают оба направления, повтор на паузе и сброс из настроек без перезагрузки вкладки.
+- На проблемном месте 4:39–4:45 с живой Gemma убедиться, что перевод не перетекает между строками и исправленные строки появляются после перемотки. Проверить включение Alt+T на паузе и переход к другому видео.
+- Измерить полное время пакета с несколькими последовательными повторами на E4B и 12B. Клиентские сроки ожидания составляют 28 с для оверлея и 30 с для панели, поэтому медленный пакет может быть прерван до завершения повторов.
+- При выключенном сервере нажать кнопку сброса и проверить однострочную ошибку в настройках. При работающем сервере сверить счётчик с числом удалённых переводов и убедиться, что повторный запрос появляется в открытой вкладке.

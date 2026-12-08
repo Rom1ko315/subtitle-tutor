@@ -1,0 +1,521 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24db3-0a2d-7961-b7d0-6e254cceb46e
+--------
+user
+You are implementing Task 7 of the Subtitle Tutor v2 rework, in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): wrote C[путь вне проекта]
+2. Global constraints: section "Global constraints" and "Owner decisions" of docs\plans\2026-12-06-rework-v2-impl.md (read ONLY those two sections, not other tasks).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from earlier tasks / controller rulings
+- State after Task 6: overlay + ASR live in content.js (subVideo state, overlay in a closed Shadow DOM host `data-st-subs-overlay`), session owner bg-asr.js (classic, importScripts) over a long-lived port; cue logic in extension/lib/cues.js (createCueTrack, cueIndex, neighbours, mergeCueLines — module.exports guarded). The overlay's current lines (YouTube author captions or ASR) are the text source for marks; extend lib/cues.js for "between lines" neighbour selection.
+- Current command handling: background.js ~136 maps 'seek-forward' to seekRel +5 when the panel is closed; when the panel is open background forwards `bg:command` and sidepanel.js onHotkey (~1205, case 'seek-forward' ~1221) seeks. The panel's own in-panel keyboard (sidepanel.js ~1951-1953: Alt+S / Alt+ArrowLeft / Alt+ArrowRight inside the panel document) — make the panel's Alt+ArrowRight also create a mark (same path), keep Alt+ArrowLeft seek-back.
+- content.js has an existing in-page Alt-key handler for the panel (`cs:hotkey`, ~450) and the Alt+C / Alt+T handlers from Task 6 — add Alt+Right / Alt+M there consistently (skip inputs/contenteditable, dedupe with the command within 300 ms).
+- server.js `/dictionary` (~328) writes vocab.json via vocab.add when save !== false — add the word mark right there (after a successful lookup), keep vocab.add unchanged.
+- YouTube meta (channelId, channel, title) is known in content via yt-meta (Task 5/6); the logical video id via extension/lib/video-id.js.
+- Server: learning/db.js single db.exec with CREATE TABLE IF NOT EXISTS (watch_log, watch_items_seen already there) — add `marks` the same way; route module pattern like learning/journal.js; in-process tests like server/test/journal.test.js.
+- e2e: e2e/tests/fake-server.js — add canned `POST /marks` → {ok:true,id}. For the marks e2e use overlay.spec.js helpers (openVideo, canned stream lines from fake-server streamLines, Alt+C to get lines on screen) then press Alt+M (and Alt+ArrowRight) at a known time. Your sandbox cannot launch Chromium — write the spec completely; the controller runs it.
+- Server path helper `server/paths.js`: dataDir(), settingsFile(), logsDir(), tunedFile(), tmpDir() — use it for any new data file; never hardcode `__dirname/data`.
+- Test helpers: `server/test/helpers/server.js` startServer({env}) → {url, stop(), dataDir} (spawns a full server with temp ST_DATA_DIR, free port; env ST_SKIP_AUTOTUNE=1 supported). Prefer in-process unit tests: set process.env.ST_DATA_DIR / ST_LEARNING_DB to a fresh temp dir BEFORE requiring server modules (learning/db.js opens the DB at require time).
+- Unit tests: `cd subtitle-tutor\server; npm test` (= node --test "test/*.test.js"). Integration: `npm run test:integration` (test/integration/*.test.js). New unit test files must be named test/<name>.test.js.
+- Your sandbox cannot run the base Python / ffmpeg and .git is read-only; that is expected — the controller re-runs integration tests and commits. Do NOT modify .venv or install runtimes.
+- Extension id (stable, manifest "key"): kpamggeaafblehkjokfphbglobgbgbgm; CORS check in server/cors.js.
+
+## How to work
+- Implement EVERY numbered/bulleted requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs (use temp dirs in tests).
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-7-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the Task 7 brief and project constraints first, then trace the mark paths through the extension and server.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "rg -n 'mark|seek-forward|hotkey|dictionary|lookup|lag|subVideo|overlay|ytMeta|mainVideo|videoId|config' subtitle-tutor/extension/{content.js,background.js,sidepanel.js,manifest.json} 
+rg -n 'dictionary|journal|require.main|module.exports|listen' subtitle-tutor/server/server.js
+rg --files -g AGENTS.md -g '*cues*' -g '*journal*' -g '*overlay*' -g '*fake-server*' -g '*config*' subtitle-tutor" in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 122ms:
+��ப�:2 ����:141
++ ... inVideo|videoId|config' subtitle-tutor/extension/{content.js,backgrou ...
++                                                                 ~
+��������� ��㬥�� � ᯨ᪥ ��ࠬ��஢.
+    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : MissingArgument
+ 
+
+exec
+"[путь вне проекта]" -Command "rg -n 'mark|seek-forward|hotkey|dictionary|lookup|lag|subVideo|overlay|ytMeta|mainVideo|videoId|config' subtitle-tutor/extension -g content.js -g background.js -g sidepanel.js -g manifest.json
+rg -n 'dictionary|journal|require.main|module.exports|listen' subtitle-tutor/server/server.js
+rg --files -g AGENTS.md -g '*cues*' -g '*journal*' -g '*overlay*' -g '*fake-server*' -g '*config*' subtitle-tutor" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 66ms:
+subtitle-tutor/extension\sidepanel.js:31:  routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
+subtitle-tutor/extension\sidepanel.js:101:    tabs.set(id, { frames: new Map(), mainFrame: null, url: '', title: '', videoId: null, history: [], seeks: [], lastSeek: null, ytError: null, ytVideo: null, pausedAt: 0, pausedByUser: false, askedThisPause: false });
+subtitle-tutor/extension\sidepanel.js:111:function videoIdFromUrl(url) {
+subtitle-tutor/extension\sidepanel.js:163:// transcripts: videoId -> {youtube, track, dom, asr}: {lang, lines:[{start,end,text,lang?,clean?}]}
+subtitle-tutor/extension\sidepanel.js:168:function trStore(videoId) {
+subtitle-tutor/extension\sidepanel.js:169:  if (!transcripts.has(videoId)) transcripts.set(videoId, {});
+subtitle-tutor/extension\sidepanel.js:170:  return transcripts.get(videoId);
+subtitle-tutor/extension\sidepanel.js:172:function activeTranscript(videoId = cur() && cur().videoId) {
+subtitle-tutor/extension\sidepanel.js:173:  if (!videoId) return null;
+subtitle-tutor/extension\sidepanel.js:174:  const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:187:function hasSubtitles(videoId) {
+subtitle-tutor/extension\sidepanel.js:188:  const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:217:function persistTranscript(videoId) {
+subtitle-tutor/extension\sidepanel.js:218:  clearTimeout(persistTimers.get(videoId));
+subtitle-tutor/extension\sidepanel.js:220:    videoId,
+subtitle-tutor/extension\sidepanel.js:222:      const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:226:      chrome.storage.local.set({ ['tr:' + videoId]: keep });
+subtitle-tutor/extension\sidepanel.js:230:async function restoreTranscript(videoId) {
+subtitle-tutor/extension\sidepanel.js:231:  const key = 'tr:' + videoId;
+subtitle-tutor/extension\sidepanel.js:234:    const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:243:function setLines(videoId, src, lang, lines) {
+subtitle-tutor/extension\sidepanel.js:244:  const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:247:  if (src !== 'asr' && hasSubtitles(videoId) && asrRunning && asrVideoId === videoId) stopAsr();
+subtitle-tutor/extension\sidepanel.js:252:function mergeAsrLines(videoId, newLines, lang) {
+subtitle-tutor/extension\sidepanel.js:254:  const st = trStore(videoId);
+subtitle-tutor/extension\sidepanel.js:259:  persistTranscript(videoId);
+subtitle-tutor/extension\sidepanel.js:271:function videoLang(videoId = cur() && cur().videoId) {
+subtitle-tutor/extension\sidepanel.js:272:  const tr = activeTranscript(videoId);
+subtitle-tutor/extension\sidepanel.js:275:    const v = asrLangVotes.get(videoId);
+subtitle-tutor/extension\sidepanel.js:301:  const vid = videoIdFromUrl(ts.url);
+subtitle-tutor/extension\sidepanel.js:302:  if (vid !== ts.videoId) onVideoChanged(sender.tab.id, vid);
+subtitle-tutor/extension\sidepanel.js:333:      setLines(ts.videoId, msg.kind === 'whisper' ? 'file' : 'track', msg.lang, msg.lines);
+subtitle-tutor/extension\sidepanel.js:336:      if (msg.videoId && 'yt:' + msg.videoId !== ts.videoId) break;
+subtitle-tutor/extension\sidepanel.js:338:      if (msg.lines && msg.lines.length) setLines(ts.videoId, 'youtube', msg.lang, msg.lines);
+subtitle-tutor/extension\sidepanel.js:342:      const st = trStore(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:359:        persistTranscript(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:368:      persistTranscript(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:369:      if (asrRunning && asrVideoId === ts.videoId && usable(st, 'dom')) {
+subtitle-tutor/extension\sidepanel.js:373:        asrAutoTried.delete(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:378:    case 'cs:hotkey':
+subtitle-tutor/extension\sidepanel.js:395:  ts.videoId = vid;
+subtitle-tutor/extension\sidepanel.js:432:  if (!ts || !ts.videoId || !ts.videoId.startsWith('file:') || isPlayerUrl(ts.url)) return;
+subtitle-tutor/extension\sidepanel.js:433:  const st = trStore(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:435:  const hash = ts.videoId.slice(5);
+subtitle-tutor/extension\sidepanel.js:444:    if (r.segments.length && (!st.file || st.file.lines.length !== r.segments.length)) setLines(ts.videoId, 'file', r.language, r.segments);
+subtitle-tutor/extension\sidepanel.js:450:  if (ts.videoId && ts.videoId.startsWith('yt:')) chrome.tabs.sendMessage(id, { type: 'yt:refetch' }, { frameId: 0 }).catch(() => {});
+subtitle-tutor/extension\sidepanel.js:464:  if (pickedAsr.running()) pickedAsr.config(msg);
+subtitle-tutor/extension\sidepanel.js:465:  else chrome.runtime.sendMessage({ type: 'off:config', target: 'offscreen', ...msg }).catch(() => {});
+subtitle-tutor/extension\sidepanel.js:472:async function startStreamAsr(ts, id, videoId) {
+subtitle-tutor/extension\sidepanel.js:473:  if (/^(file|fileurl|player):/.test(videoId)) return false;
+subtitle-tutor/extension\sidepanel.js:474:  const s = { videoId, tabId: id, fragments: 0, ahead: 0 };
+subtitle-tutor/extension\sidepanel.js:477:    type: 'bg:asr-start', tabId: id, frameId: ts.mainFrame ?? 0, videoId,
+subtitle-tutor/extension\sidepanel.js:494:  await chrome.runtime.sendMessage({ type: 'bg:asr-stop', tabId: s.tabId, videoId: s.videoId }).catch(() => {});
+subtitle-tutor/extension\sidepanel.js:500:  const own = s?.tabId === msg.tabId && s.videoId === msg.videoId;
+subtitle-tutor/extension\sidepanel.js:501:  if (!s && msg.overlay && msg.fragments && asrRunning && asrTabId === msg.tabId && asrVideoId === msg.videoId) {
+subtitle-tutor/extension\sidepanel.js:520:  if (ts?.videoId === msg.videoId && msg.lines.length) onStreamLines(ts, msg.lines, msg.lang);
+subtitle-tutor/extension\sidepanel.js:525:  const st = trStore(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:535:  persistTranscript(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:536:  const votes = asrLangVotes.get(ts.videoId) || {};
+subtitle-tutor/extension\sidepanel.js:538:  asrLangVotes.set(ts.videoId, votes);
+subtitle-tutor/extension\sidepanel.js:539:  if (asrStat && asrVideoId === ts.videoId) {
+subtitle-tutor/extension\sidepanel.js:557:function markAsrRunning(id, videoId) {
+subtitle-tutor/extension\sidepanel.js:560:  asrVideoId = videoId;
+subtitle-tutor/extension\sidepanel.js:568:  const videoId = ts?.videoId;
+subtitle-tutor/extension\sidepanel.js:569:  if (!videoId) return;
+subtitle-tutor/extension\sidepanel.js:570:  const foundStream = await startStreamAsr(ts, id, videoId);
+subtitle-tutor/extension\sidepanel.js:571:  if (id !== tabId || videoId !== ts.videoId) {
+subtitle-tutor/extension\sidepanel.js:576:    markAsrRunning(id, videoId);
+subtitle-tutor/extension\sidepanel.js:588:    const r = await chrome.runtime.sendMessage({ type: 'bg:capture-start', tabId, streamId, server: S.server, videoId: ts.videoId });
+subtitle-tutor/extension\sidepanel.js:596:    markAsrRunning(id, videoId);
+subtitle-tutor/extension\sidepanel.js:630:    server: S.server, videoId: ts.videoId, tabId, playback: false,
+subtitle-tutor/extension\sidepanel.js:665:  if (!result || !result.segments || !result.segments.length || !ts.videoId) return;
+subtitle-tutor/extension\sidepanel.js:676:  mergeAsrLines(ts.videoId, lines, result.language);
+subtitle-tutor/extension\sidepanel.js:677:  const votes = asrLangVotes.get(ts.videoId) || {};
+subtitle-tutor/extension\sidepanel.js:679:  asrLangVotes.set(ts.videoId, votes);
+subtitle-tutor/extension\sidepanel.js:731:  if (!ts || !ts.videoId) return;
+subtitle-tutor/extension\sidepanel.js:732:  const st = trStore(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:753:    persistTranscript(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:760:async function loadChat(videoId) {
+subtitle-tutor/extension\sidepanel.js:761:  chatVideo = videoId;
+subtitle-tutor/extension\sidepanel.js:762:  const key = 'chat:' + videoId;
+subtitle-tutor/extension\sidepanel.js:1020:  const summarizedUntil = (ts && summaryMark.get(ts.videoId)) || 0;
+subtitle-tutor/extension\sidepanel.js:1024:    site = ts.videoId && ts.videoId.startsWith('file:') ? 'local video file' : new URL(ts.url).hostname.replace(/^www\./, '');
+subtitle-tutor/extension\sidepanel.js:1037:  return { videoId: (ts && ts.videoId) || 'default', pageTitle: (ts && ts.title) || '', nativeLang: nativeLang(), targetLang: targetLang(), ...extra };
+subtitle-tutor/extension\sidepanel.js:1049:    if (ts && r.summarizedUntil) summaryMark.set(ts.videoId, r.summarizedUntil);
+subtitle-tutor/extension\sidepanel.js:1203:// ============================================================ hotkeys
+subtitle-tutor/extension\sidepanel.js:1221:    case 'seek-forward':
+subtitle-tutor/extension\sidepanel.js:1264:  const src = tr && usable(trStore(ts.videoId), tr.source) ? tr.source : null;
+subtitle-tutor/extension\sidepanel.js:1268:  $('btnAsr').classList.toggle('hidden', !!(ts && ts.videoId && hasSubtitles(ts.videoId)) && !asrRunning);
+subtitle-tutor/extension\sidepanel.js:1269:  if (ts && ts.ytError === 'need_cc' && !hasSubtitles(ts.videoId)) banner('yt', t('need_cc'), 'info');
+subtitle-tutor/extension\sidepanel.js:1302:  const key = `${ts.videoId}|${tr ? tr.source : ''}|${last}|${lines.map((l) => l.text).join('\n')}`;
+subtitle-tutor/extension\sidepanel.js:1306:    drawPane(box, lines, [tabId, ts.videoId, tr?.source], last - lines.length + 1);
+subtitle-tutor/extension\sidepanel.js:1334:  [...box.children].slice(-3).forEach((el) => learning.markSubline(el, el.dataset.text));
+subtitle-tutor/extension\sidepanel.js:1423:  const batch = JSON.stringify([cur()?.videoId, to, miss]);
+subtitle-tutor/extension\sidepanel.js:1480:    if (w) lookup(w.textContent.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), w.parentElement.dataset.text, e);
+subtitle-tutor/extension\sidepanel.js:1542:async function lookup(word, context) {
+subtitle-tutor/extension\sidepanel.js:1549:    const r = await api('/dictionary', { word, context, nativeLang: nativeLang(), targetLang: targetLang(), videoId: ts && ts.videoId, title: ts && ts.title });
+subtitle-tutor/extension\sidepanel.js:1696:const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
+subtitle-tutor/extension\sidepanel.js:1697:const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
+subtitle-tutor/extension\sidepanel.js:1893:    if (!ts || !ts.videoId) return;
+subtitle-tutor/extension\sidepanel.js:1894:    await api('/reset', { videoId: ts.videoId }).catch(() => {});
+subtitle-tutor/extension\sidepanel.js:1953:    else if (e.code === 'ArrowRight') { e.preventDefault(); onHotkey('seek-forward', 'down'); }
+subtitle-tutor/extension\sidepanel.js:1975:  const vid = videoIdFromUrl(ts.url);
+subtitle-tutor/extension\sidepanel.js:1976:  if (vid !== ts.videoId) await onVideoChanged(id, vid);
+subtitle-tutor/extension\sidepanel.js:1981:  if (state?.videoId === ts.videoId) {
+subtitle-tutor/extension\sidepanel.js:1983:      streamAsr = { videoId: state.videoId, tabId: id, fragments: 0, ahead: 0 };
+subtitle-tutor/extension\sidepanel.js:1984:      markAsrRunning(id, state.videoId);
+subtitle-tutor/extension\sidepanel.js:2015:  if (!ts || !ts.videoId || !ts.videoId.startsWith('yt:') || ts.ytError) return;
+subtitle-tutor/extension\sidepanel.js:2016:  const st = trStore(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:2031:  const had = !!(ts && ts.videoId && hasSubtitles(ts.videoId));
+subtitle-tutor/extension\sidepanel.js:2037:  if (!S.autoAsr || !ts || !ts.videoId || !n || n.paused || asrRunning) return;
+subtitle-tutor/extension\sidepanel.js:2039:  if (/^(file|fileurl|player):/.test(ts.videoId)) return;
+subtitle-tutor/extension\sidepanel.js:2040:  if (hasSubtitles(ts.videoId) || asrAutoTried.has(ts.videoId)) return;
+subtitle-tutor/extension\sidepanel.js:2044:  if (ts.videoId.startsWith('yt:') && !ts.ytError) return; // YouTube transcript still loading
+subtitle-tutor/extension\sidepanel.js:2045:  asrAutoTried.add(ts.videoId);
+subtitle-tutor/extension\sidepanel.js:2086:      const vid = videoIdFromUrl(change.url);
+subtitle-tutor/extension\sidepanel.js:2087:      if (vid !== ts.videoId) onVideoChanged(id, vid);
+subtitle-tutor/extension\manifest.json:46:    "seek-forward": { "suggested_key": { "default": "Alt+Right" }, "description": "Вперёд 5 с / Forward 5 s" },
+subtitle-tutor/extension\content.js:2:// (textTracks / DOM subtitle elements) to the side panel, and catches hotkeys.
+subtitle-tutor/extension\content.js:27:  let ytMeta = null;
+subtitle-tutor/extension\content.js:28:  let ytMetaPage = '';
+subtitle-tutor/extension\content.js:131:    const meta = isYouTube && (!urlVideoId || ytMeta?.videoId === urlVideoId) ? ytMeta : null;
+subtitle-tutor/extension\content.js:132:    const videoId = urlVideoId || meta?.videoId || '';
+subtitle-tutor/extension\content.js:133:    const key = videoId || url.pathname + url.search;
+subtitle-tutor/extension\content.js:140:      videoId: lang === 'en' ? videoId : '', title: lang === 'en' ? meta?.title || '' : '', lang, day,
+subtitle-tutor/extension\content.js:179:    subVideo = null;
+subtitle-tutor/extension\content.js:180:    if (overlayFrame) cancelAnimationFrame(overlayFrame);
+subtitle-tutor/extension\content.js:181:    overlayFrame = 0;
+subtitle-tutor/extension\content.js:182:    overlay?.resize.disconnect();
+subtitle-tutor/extension\content.js:183:    overlay?.host.remove();
+subtitle-tutor/extension\content.js:184:    overlay = null;
+subtitle-tutor/extension\content.js:433:      if (subVideo) {
+subtitle-tutor/extension\content.js:437:      sendResponse({ source: subVideo?.source });
+subtitle-tutor/extension\content.js:501:  let subVideo = null;
+subtitle-tutor/extension\content.js:507:  let overlay = null;
+subtitle-tutor/extension\content.js:510:  let overlayFrame = 0;
+subtitle-tutor/extension\content.js:511:  let overlayStrings = null;
+subtitle-tutor/extension\content.js:512:  let overlayLang = 'ru';
+subtitle-tutor/extension\content.js:519:    overlayLang = settings?.uiLang || 'ru';
+subtitle-tutor/extension\content.js:526:      overlayLang = changes.settings.newValue?.uiLang || 'ru';
+subtitle-tutor/extension\content.js:527:      overlayStrings?.setLang(overlayLang);
+subtitle-tutor/extension\content.js:528:      if (overlay) labelOverlay();
+subtitle-tutor/extension\content.js:561:      subVideo.choice = !subVideo.enabled;
+subtitle-tutor/extension\content.js:601:    if (subVideo.video === main) return;
+subtitle-tutor/extension\content.js:602:    subVideo.video = main;
+subtitle-tutor/extension\content.js:604:    if (overlay) {
+subtitle-tutor/extension\content.js:605:      overlay.resize.disconnect();
+subtitle-tutor/extension\content.js:606:      if (main) overlay.resize.observe(main);
+subtitle-tutor/extension\content.js:611:    if (subVideo?.key === key) {
+subtitle-tutor/extension\content.js:616:    if (subVideo) {
+subtitle-tutor/extension\content.js:620:    subVideo = main ? {
+subtitle-tutor/extension\content.js:625:    if (subVideo) followSubtitleVideo();
+subtitle-tutor/extension\content.js:634:    const s = subVideo;
+subtitle-tutor/extension\content.js:636:    const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
+subtitle-tutor/extension\content.js:656:      window.postMessage({ __subtitleTutor: 'yt-overlay-request', videoId: s.youtubeId, requestId: s.captionRequest }, '*');
+subtitle-tutor/extension\content.js:665:    if (!asrPort || !subVideo) return;
+subtitle-tutor/extension\content.js:666:    try { asrPort.postMessage({ ...message, source: subVideo.source }); } catch {}
+subtitle-tutor/extension\content.js:675:    if (!subVideo || subVideo.wantsStream === wanted) return;
+subtitle-tutor/extension\content.js:676:    subVideo.wantsStream = wanted;
+subtitle-tutor/extension\content.js:677:    if (asrPort) portSend({ type: 'cs:asr-select', overlay: wanted });
+subtitle-tutor/extension\content.js:682:    if (asrPort || !subVideo || !alive()) return;
+subtitle-tutor/extension\content.js:686:      if (asrPort !== port || msg.source !== subVideo?.source) return;
+subtitle-tutor/extension\content.js:694:        subVideo.wantsStream = undefined;
+subtitle-tutor/extension\content.js:695:        subVideo.stream = emptyTrack;
+subtitle-tutor/extension\content.js:697:            subVideo.key === webVideoId(location.href)) syncSubtitles();
+subtitle-tutor/extension\content.js:699:        subVideo.stream = createCueTrack(mergeCueLines(subVideo.stream.lines, msg.lines));
+subtitle-tutor/extension\content.js:706:      const retry = bgAsrOn || subVideo?.wantsStream || panelConnecting;
+subtitle-tutor/extension\content.js:712:    portSend({ type: 'cs:asr-select', overlay: subVideo.wantsStream === true });
+subtitle-tutor/extension\content.js:732:    overlay.status.setAttribute('aria-label', overlayStrings?.t('overlay_asr_waiting') || '');
+subtitle-tutor/extension\content.js:733:    overlay.status.title = overlayStrings?.t('overlay_asr_waiting') || '';
+subtitle-tutor/extension\content.js:786:    overlay = { host, line, translated, status, resize };
+subtitle-tutor/extension\content.js:788:      overlayStrings = strings;
+subtitle-tutor/extension\content.js:789:      strings.setLang(overlayLang);
+subtitle-tutor/extension\content.js:796:    if (!overlay || !main || overlay.host.hidden) return;
+subtitle-tutor/extension\content.js:797:    const { host } = overlay;
+subtitle-tutor/extension\content.js:819:    const { line } = overlay;
+subtitle-tutor/extension\content.js:820:    if (overlay.text === text) return;
+subtitle-tutor/extension\content.js:821:    overlay.text = text;
+subtitle-tutor/extension\content.js:834:  function overlayTrack() {
+subtitle-tutor/extension\content.js:835:    if (!subVideo?.enabled) return emptyTrack;
+subtitle-tutor/extension\content.js:836:    return subVideo.author?.lines.length ? subVideo.author : subVideo.wantsStream ? subVideo.stream : emptyTrack;
+subtitle-tutor/extension\content.js:840:    const enabled = main && subVideo?.video === main && subVideo.enabled && ownsSubtitleVideo() && !main.seeking && !isYouTubeAd();
+subtitle-tutor/extension\content.js:841:    const track = enabled ? overlayTrack() : emptyTrack;
+subtitle-tutor/extension\content.js:843:    const waiting = enabled && subVideo.wantsStream && bgAsrOn && !track.lines.length;
+subtitle-tutor/extension\content.js:846:      if (overlay) overlay.host.hidden = true;
+subtitle-tutor/extension\content.js:848:      if (!overlay) createOverlay();
+subtitle-tutor/extension\content.js:849:      const wasHidden = overlay.host.hidden;
+subtitle-tutor/extension\content.js:851:      overlay.status.hidden = !waiting || !!translated;
+subtitle-tutor/extension\content.js:852:      if (overlay.translated.textContent !== (translated || '')) overlay.translated.textContent = translated || '';
+subtitle-tutor/extension\content.js:853:      overlay.translated.hidden = !translated;
+subtitle-tutor/extension\content.js:854:      overlay.line.classList.toggle('with-translation', !!translated);
+subtitle-tutor/extension\content.js:855:      overlay.host.hidden = false;
+subtitle-tutor/extension\content.js:858:    if (enabled && !main.paused && !main.ended && !overlayFrame) {
+subtitle-tutor/extension\content.js:859:      overlayFrame = requestAnimationFrame(() => {
+subtitle-tutor/extension\content.js:860:        overlayFrame = 0;
+subtitle-tutor/extension\content.js:869:    if (!overlay) return;
+subtitle-tutor/extension\content.js:871:    overlay.host.hidden = true;
+subtitle-tutor/extension\content.js:875:    const track = overlayTrack();
+subtitle-tutor/extension\content.js:882:    if (id !== translationRequest || !subVideo?.enabled) return;
+subtitle-tutor/extension\content.js:884:    const text = result?.lines?.[index] || overlayStrings?.t(key);
+subtitle-tutor/extension\content.js:899:  // ---------------- hotkeys ----------------
+subtitle-tutor/extension\content.js:901:  const HOTKEYS = { KeyS: 'pause-listen', ArrowLeft: 'seek-back', ArrowRight: 'seek-forward', KeyR: 'replay-line' };
+subtitle-tutor/extension\content.js:917:          send({ type: 'cs:hotkey', key: 'ptt', phase: 'down' });
+subtitle-tutor/extension\content.js:925:        if (!e.repeat) send({ type: 'cs:hotkey', key, phase: 'down' });
+subtitle-tutor/extension\content.js:936:        send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+subtitle-tutor/extension\content.js:944:      send({ type: 'cs:hotkey', key: 'ptt', phase: 'up' });
+subtitle-tutor/extension\content.js:952:      if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
+subtitle-tutor/extension\content.js:953:        ytMeta = e.data;
+subtitle-tutor/extension\content.js:954:        ytMetaPage = webVideoId(location.href);
+subtitle-tutor/extension\content.js:959:        const { videoId, lang, kind, lines, error } = e.data;
+subtitle-tutor/extension\content.js:960:        send({ type: 'cs:yt', videoId, lang, kind, lines, error });
+subtitle-tutor/extension\content.js:962:      if (e.data.__subtitleTutor === 'yt-overlay-transcript' && subVideo &&
+subtitle-tutor/extension\content.js:963:          e.data.videoId === subVideo.youtubeId && e.data.requestId === subVideo.captionRequest) {
+subtitle-tutor/extension\content.js:965:        subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
+subtitle-tutor/extension\content.js:1000:    subVideo = null;
+subtitle-tutor/extension\background.js:1:// Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
+subtitle-tutor/extension\background.js:122:// ---------------- hotkeys ----------------
+subtitle-tutor/extension\background.js:136:  const cmd = { 'pause-listen': { cmd: 'toggle' }, 'seek-back': { cmd: 'seekRel', value: -5 }, 'seek-forward': { cmd: 'seekRel', value: 5 }, 'replay-line': { cmd: 'seekRel', value: -5 } }[command];
+subtitle-tutor/extension\background.js:150:      // Restore video volume / stop hotkey interception in all tabs.
+subtitle-tutor/extension\background.js:173:async function startCapture({ tabId, streamId, server, videoId }) {
+subtitle-tutor/extension\background.js:180:  const res = await chrome.runtime.sendMessage({ type: 'off:start', target: 'offscreen', streamId, tabId, server, videoId });
+20:const journal = require('./learning/journal');
+66:app.use('/journal', journal);
+273:  // the learnt language is spoken a bit slower for lower listening levels, on top of the user's speed setting
+328:app.post('/dictionary', wrap(async (req, res) => {
+331:  const r = await router.dictionary({ word: String(b.word).slice(0, 60), context: b.context, ...langPair(b), signal: req.modelSignal });
+403:  const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
+436:if (require.main === module) {
+446:module.exports = { app };
+subtitle-tutor\server\test\yt-overlay.test.js
+subtitle-tutor\server\test\journal.test.js
+subtitle-tutor\server\test\cues-lib.test.js
+subtitle-tutor\server\learning\journal.js
+subtitle-tutor\server\config.json
+subtitle-tutor\e2e\tests\overlay.spec.js
+subtitle-tutor\e2e\tests\fake-server.js
+subtitle-tutor\e2e\playwright.config.js
+subtitle-tutor\extension\lib\cues.js
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "rg -n 'function (stopAsr|onAsrResult|langPair)|capture-stop|data.*(key|start)|channelId|ytVideo' subtitle-tutor/extension/sidepanel.js subtitle-tutor/server/server.js
+"'$p=Get-Content subtitle-tutor/extension/sidepanel.js -Encoding UTF8; $p[574..625];$p[644..664];$p[1309..1322];$p[1340..1371]
+$p=Get-Content subtitle-tutor/extension/content.js -Encoding UTF8; $p[861..874]
+Get-Content subtitle-tutor/e2e/pages/video.html -TotalCount 100
+rg -n '"'channelId|audioLang' subtitle-tutor/extension/yt_main.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 248ms:
+subtitle-tutor/server/server.js:233:function langPair(body) {
+subtitle-tutor/extension/sidepanel.js:101:    tabs.set(id, { frames: new Map(), mainFrame: null, url: '', title: '', videoId: null, history: [], seeks: [], lastSeek: null, ytError: null, ytVideo: null, pausedAt: 0, pausedByUser: false, askedThisPause: false });
+subtitle-tutor/extension/sidepanel.js:585:      if (/active stream/i.test(e.message)) await chrome.runtime.sendMessage({ type: 'bg:capture-stop' });
+subtitle-tutor/extension/sidepanel.js:628:  await chrome.runtime.sendMessage({ type: 'bg:capture-stop' }).catch(() => {});
+subtitle-tutor/extension/sidepanel.js:638:async function stopAsr() {
+subtitle-tutor/extension/sidepanel.js:643:  await chrome.runtime.sendMessage({ type: 'bg:capture-stop' }).catch(() => {});
+subtitle-tutor/extension/sidepanel.js:653:function onAsrResult({ tabId: tid, startWall, endWall, result }) {
+subtitle-tutor/extension/sidepanel.js:1318:    el.dataset.cue = JSON.stringify([...source, first + i, l.start, l.text, transTo(l.text)]);
+  if (foundStream) {
+    markAsrRunning(id, videoId);
+    updateSourceUi();
+    return;
+  }
+  try {
+    let streamId = null;
+    try {
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    } catch (e) {
+      if (/active stream/i.test(e.message)) await chrome.runtime.sendMessage({ type: 'bg:capture-stop' });
+      // Let the service worker try (it may hold the user-invocation grant).
+    }
+    const r = await chrome.runtime.sendMessage({ type: 'bg:capture-start', tabId, streamId, server: S.server, videoId: ts.videoId });
+    if (!r || !r.ok) {
+      const err = (r && r.error) || 'capture failed';
+      // Chrome allows tabCapture only after the extension icon (or Alt+S) was used on that tab.
+      // A click in the panel does not count, but it can open Chrome's "share a tab" picker.
+      if (!fromUser || !/not been invoked|activeTab|Chrome pages/i.test(err)) throw new Error(err);
+      await startPickedAsr(ts);
+    }
+    markAsrRunning(id, videoId);
+  } catch (e) {
+    asrRunning = false;
+    const why = /not been invoked|activeTab|Chrome pages/i.test(e.message) ? t('asr_need_click') : e.message;
+    if (fromUser) banner('asr', t('asr_failed') + why, 'err', [{ label: t('asr_start'), fn: () => startAsr(true) }]);
+    else banner('asr', t('asr_failed') + why, 'warn', [{ label: t('asr_start'), fn: () => startAsr(true) }]);
+  }
+  updateSourceUi();
+}
+
+async function startPickedAsr(ts) {
+  banner('asr', t('asr_pick'), 'info');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: 'browser', frameRate: 1, width: 320 },
+      audio: { suppressLocalAudioPlayback: false },
+      preferCurrentTab: false,
+      selfBrowserSurface: 'exclude',
+      surfaceSwitching: 'exclude',
+      systemAudio: 'exclude',
+      monitorTypeSurfaces: 'exclude',
+    });
+  } catch (e) {
+    throw new Error(e.name === 'NotAllowedError' ? t('asr_pick_cancel') : e.message);
+  }
+  // Only the sound is needed (the tab keeps playing it to the speakers by itself). The video track
+  // stays alive at 1 fps: stopping it may end the whole capture.
+  if (!stream.getAudioTracks().length) {
+    stream.getTracks().forEach((tr) => tr.stop());
+    throw new Error(t('asr_pick_noaudio'));
+}
+
+function onAsrChunk({ silent }) {
+  if (!asrStat) return;
+  asrStat.chunkAt = Date.now();
+  if (!silent) asrStat.soundAt = Date.now();
+}
+
+function onAsrResult({ tabId: tid, startWall, endWall, result }) {
+  const ts = tabState(tid);
+  if (asrStat && result) {
+    asrStat.replyAt = Date.now();
+    asrStat.error = '';
+    const text = (result.text || '').trim();
+    if (text) {
+      asrStat.phrases++;
+      asrStat.lastText = text;
+      asrStat.phraseAt = Date.now();
+    }
+  }
+  if (!result || !result.segments || !result.segments.length || !ts.videoId) return;
+}
+
+function drawPane(box, lines, source, first) {
+  box.innerHTML = '';
+  lines.forEach((l, i) => {
+    const el = document.createElement('div');
+    el.className = 'ln';
+    el.dataset.text = l.text;
+    el.dataset.cue = JSON.stringify([...source, first + i, l.start, l.text, transTo(l.text)]);
+    el.title = t('pane_trans_line');
+    for (const part of l.text.split(/(\s+)/)) {
+      if (!part) continue;
+      if (/^\s+$/.test(part)) {
+        el.appendChild(document.createTextNode(part));
+try {
+  const saved = localStorage.getItem('paneTrans');
+  if (saved === '1' || saved === '0') paneTransPreference = saved === '1';
+} catch {}
+let paneTrans = paneTransPreference ?? false;
+const transCache = new Map(); // `${to}|${text}` -> translation
+const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
+const lineTranslations = new Map(); // cue -> pending or visible translation
+let transBusy = false;
+let rejectedTranslationBatch = null;
+
+function transTo(text) {
+  return (detectLang(text) || videoLang()) === nativeLang() ? targetLang() : nativeLang();
+}
+
+function fillTranslations(box) {
+  let added = false;
+  for (const el of box.querySelectorAll('.ln[data-text]')) {
+    if (el.querySelector('.tr')) continue;
+    const cached = paneTrans && transCache.get(transTo(el.dataset.text) + '|' + el.dataset.text);
+    const tx = cached || lineTranslations.get(el.dataset.cue)?.text;
+    if (!tx) continue;
+    const d = document.createElement('div');
+    d.className = cached ? 'tr' : 'tr temporary';
+    d.textContent = tx;
+    el.appendChild(d);
+    added = true;
+  }
+  if (added && paneFollow) box.scrollTop = box.scrollHeight;
+}
+
+async function translatePaneLine(el) {
+      });
+    }
+  }
+
+  function clearOverlayForSeek() {
+    translationRequest++;
+    translation = null;
+    if (!overlay) return;
+    paintCue(undefined);
+    overlay.host.hidden = true;
+  }
+
+  async function translateCurrentCue() {
+    const track = overlayTrack();
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Subtitle Tutor test video</title>
+</head>
+<body>
+  <video width="640" height="360" controls></video>
+  <script>
+    const video = document.querySelector('video');
+    const file = 'media/en-short.webm';
+
+    async function setSource() {
+      if (new URLSearchParams(location.search).get('plain') === '1') {
+        video.src = file;
+        return;
+      }
+
+      const response = await fetch(file);
+      if (!response.ok) throw new Error('Media request failed with status ' + response.status);
+      const data = await response.arrayBuffer();
+      const source = new MediaSource();
+      const opened = new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
+      video.src = URL.createObjectURL(source);
+      await opened;
+      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+      await new Promise((resolve, reject) => {
+        buffer.addEventListener('updateend', resolve, { once: true });
+        buffer.addEventListener('error', () => reject(new Error('Could not buffer WebM')), { once: true });
+        buffer.appendBuffer(data);
+      });
+      source.endOfStream();
+    }
+
+    window.replaceVideoSource = setSource;
+    window.videoReady = setSource();
+  </script>
+</body>
+</html>
+141:  function audioLang(pr) {
+162:    const channelId = details?.channelId || micro?.externalChannelId || '';
+167:        audioLang: audioLang(pr),
+168:        channelId,
+174:    if (attempt < 20 && (!matchesUrl || !channelId || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
+267:    const track = chooseTrack(tracks, audioLang(pr));
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]

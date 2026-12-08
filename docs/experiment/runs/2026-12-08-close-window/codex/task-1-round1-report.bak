@@ -1,0 +1,55 @@
+# Task 1 report
+
+Status **DONE_WITH_CONCERNS**
+
+## Requirement checklist
+
+- [x] Re-discover a model after a successful `lms load` and record its instance IDs in `state.owned` as a map from model key to instance ID array. Evidence `subtitle-tutor/server/lmstudio.js:21,125,388,397`.
+- [x] Keep preloaded instances outside ownership and preserve them during switch, reload, idle unload, and shutdown. Evidence `subtitle-tutor/server/lmstudio.js:225,236,343,418` and `subtitle-tutor/server/test/close-window.test.js:64`.
+- [x] Remove each successfully unloaded instance from ownership during switch, reload, and idle unload. Evidence `subtitle-tutor/server/lmstudio.js:230,236,368,418` and `subtitle-tutor/server/test/close-window.test.js:78`.
+- [x] Update the `prepare()` comment about TTL and shutdown. Evidence `subtitle-tutor/server/lmstudio.js:379`.
+- [x] Implement `unloadOwned({ timeoutMs = 3000 } = {})` with `Promise<{ unloaded: string[], failed: string[] }>` and parallel REST POSTs to `${apiRoot()}[путь вне проекта]` containing each owned `instance_id`. Evidence `subtitle-tutor/server/lmstudio.js:263,281,291`.
+- [x] Use `AbortSignal.timeout(timeoutMs)` for each REST request, count `model_not_found` as done, report request failures as IDs in `failed`, log once per model, and use no CLI for shutdown unloads. Evidence `subtitle-tutor/server/lmstudio.js:248,263,291` and `subtitle-tutor/server/test/close-window.test.js:92,119`.
+- [x] Implement one idempotent async shutdown that logs `shutting down (<reason>)`, stops Whisper, TTS, resources and diagnostics, awaits `unloadOwned({ timeoutMs: 3000 })`, logs the result, and exits with code 0. Evidence `subtitle-tutor/server/server.js:517` and `subtitle-tutor/server/test/close-window.test.js:167`.
+- [x] Force exit with code 0 after 4.5 seconds total, even if unload never settles, and ignore repeated signals. Evidence `subtitle-tutor/server/server.js:522` and `subtitle-tutor/server/test/close-window.test.js:167,187`.
+- [x] Register SIGINT, SIGTERM, SIGHUP, SIGBREAK and IPC disconnect in the main entry point. Evidence `subtitle-tutor/server/server.js:557,564` and `subtitle-tutor/server/test/close-window.test.js:200`.
+- [x] Write log lines synchronously with `fs.appendFileSync`. Evidence `subtitle-tutor/server/log.js:27` and `subtitle-tutor/server/test/close-window.test.js:209`.
+- [x] Add `close-window.test.js` using `node:test`, a temporary database and log directory, stubbed `fetch` and `runLms`, and injected shutdown exit and timers. It covers loaded and preloaded models, switch/reload/idle unload, parallel REST POSTs, missing instances, hung requests and response bodies, an in-flight load, shutdown idempotence and fallback, and main signal registration. Evidence `subtitle-tutor/server/test/close-window.test.js:10,36,64,78,92,119,135,154,167,187,200`.
+- [x] Run `npm test` once after implementation and run `node --check` on every changed JS file. Results below.
+- [ ] Repeat the live Windows console check. The brief assigns this to the controller. Check WM_CLOSE, persistent shutdown log lines, and the before/after `lms ps` results.
+
+## Verification
+
+Commands ran from `subtitle-tutor/server`. Test processes used a temporary directory within the repository for `TEMP` and `TMP`, which was removed afterward. The PowerShell command runner returned Windows login error 1909 during verification. The workspace Node runtime ran the checks, including `cmd.exe /d /c npm test`.
+
+| Command | Final result |
+| --- | --- |
+| `node --test test/close-window.test.js` | 9 passed, 0 failed, 0 skipped, 0 cancelled |
+| `npm test` | 239 passed, 0 failed, 0 skipped, 0 cancelled |
+| `node --check lmstudio.js` | Exit 0 |
+| `node --check log.js` | Exit 0 |
+| `node --check server.js` | Exit 0 |
+| `node --check test/close-window.test.js` | Exit 0 |
+| `node --check test/local-only.test.js` | Exit 0 |
+| `git diff --check` from repository root | Exit 0 |
+
+## Files changed
+
+- `subtitle-tutor/server/lmstudio.js`
+- `subtitle-tutor/server/server.js`
+- `subtitle-tutor/server/log.js`
+- `subtitle-tutor/server/test/close-window.test.js`
+- `subtitle-tutor/server/test/local-only.test.js`
+- `.superpowers/sdd/2026-12-08-close-window/task-1-report.md`
+
+The existing switch fixtures now load models through the server before checking that a switch unloads them. The ownership rule means a switch can leave an external model resident alongside the selected model, and a forced reload of an external instance asks the user to unload it in LM Studio first.
+
+Proposed commit message
+
+`Выгружать загруженные сервером модели LM Studio при закрытии окна`
+
+## Controller checks
+
+- On Windows, close the server console via its X after the server loads a model. Confirm the log contains `shutting down (SIGHUP)`, the per-model line and the shutdown result. Verify with `lms ps` that the server-owned instances disappear and that a model loaded before startup remains loaded. Repeat with Ctrl+Break and Ctrl+C if available.
+- The signal and shutdown tests use the exported registration function and injected timers. They do not measure Windows console delivery or termination timing. No browser behavior changed.
+- An in-flight load can be cleaned up once LM Studio reports its IDs within the shutdown timeout. If it reports them after the deadline, shutdown logs the timeout and may leave the model resident. Verify this separately if closing the console during model loading is part of the controller's live check.

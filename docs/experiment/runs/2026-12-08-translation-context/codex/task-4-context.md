@@ -1,0 +1,12 @@
+State: Tasks 1 and 2 are committed (6fcb7c8, 72609bf). Task 3 (content.js / yt_main.js / bg-asr.js) is being written IN PARALLEL by another run in the same working tree — do NOT edit anything under subtitle-tutor/; only create files under docs/experiment/models/.
+
+Adjustments to the Task 4 brief (controller decisions):
+- The sentence request has NO `Next:` context by default (`translation.sentenceNext: false` in server/config.json) because on E4B it made the model translate the next sentence instead of the target. In scenario 3 compare: sentences with Video line, sentences without Video line, AND sentences with Next (flip the flag in memory for that run only, never write config.json) — so the report shows the effect.
+- Call the real code paths: `router.translateLines(...)` and `router.translateSentence(...)` with `require('../../../subtitle-tutor/server/router.js')`; LM Studio model selection goes through the server's own `lmstudio.js` which reads `lmstudio.modelMatch` from config/settings: for `run <model-key>` set the in-memory config (require the same config object the server uses, see how settings.js/lmstudio.js read it) so that the given model is used WITHOUT writing any file. Verify at runtime that the model actually used equals the requested key (lmstudio exposes state / the response model) and abort with a clear error otherwise.
+- Set ST_DATA_DIR / ST_LEARNING_DB / ST_LOG_DIR to a fresh temp dir before requiring server modules (see server/test/local-only.test.js).
+- Old prompt: `git show df8de10:subtitle-tutor/server/prompts.js` into a temp file; old batching = target first + following lines, the line before dropped as cached.
+- Fixtures are synthetic (written by you). Each scenario for EN→RU and RU→EN.
+- Output JSON keeps raw model output per request, parsed results, ms per request, retries, unsure flags, and the exact system+user text sent.
+- `table` prints markdown: per scenario a side-by-side of old vs new, then the timing block (sentences per minute of speech in the fixtures, mean/max ms per sentence, model seconds per minute of video, verdict whether 60 s prefetch keeps ahead at 1× and 1.5×).
+- Do not run it against LM Studio yourself unless it is reachable from your sandbox; if it is, a dry run on whatever model is loaded is welcome, but do NOT load/unload models (no lms commands). The controller runs the real E4B/12B runs.
+- Do not write the report .md body with invented numbers; create it with the structure and placeholders «заполнит контроллер», in Russian.

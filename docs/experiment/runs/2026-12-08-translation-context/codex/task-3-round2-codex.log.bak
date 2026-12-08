@@ -1,0 +1,73 @@
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.174.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: high
+reasoning summaries: none
+session id: 01a25613-cf4b-7d00-aeaa-8f1db76ed3ed
+--------
+user
+You are implementing Task 3 of the plan docs\plans\2026-12-08-translation-context.md (overlay translation by Alt+T), in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-brief.md
+2. In docs\plans\2026-12-08-translation-context.md: the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+## Task 3 is ALREADY implemented in the working tree (uncommitted). This run is a FIX ROUND after a review by Claude Fable 5.2.
+Do not start over. Read `git diff -- subtitle-tutor` and apply the fixes below; keep everything else. Report section "Fix round" with H1..H9 and file:line evidence + tests. Run npm test (server) and node --check on changed classic scripts. Another run is editing docs/experiment/tools/ in parallel — do not touch it.
+
+H1 (important): a Russian-audio video with an English MANUAL author track: the overlay shows the English author line, but sentence mode picks the spoken `ru` track and shows ru→en sentences under an English line. Rule: sentence mode is used only when the transcript language equals the language of the line source being shown. If `subVideo.author` lines are shown, build the sentences from the author lines (lang 'en'); if the Whisper stream is shown, the transcript language must equal the stream's language (streamLang) — otherwise line mode. Re-check the rule when the shown source switches (author arrives late, Whisper language changes). Test (unit-level where possible).
+
+H2 (important): only a failure of the FIRST sentence request of the video (nothing translated yet: `done.size === 0`) may show the notice and turn Alt+T off, as in line mode. Any later failure: no notice, no switch-off; back off that sentence (`retryAt = now + 20 s`, at most 2 retries per sentence, then done with ''). A 400 from [путь вне проекта] (e.g. text > 600) → `done.set(index, '')`, no notice. Clamp the sentence text sent to 600 chars on the client (cut at a word boundary). Tests.
+
+H3 (important): a transcript failure (`need_cc`, `no_captions`, `video_changed`, timeout) must not be permanent: allow at most 2 re-requests per video, triggered by the next Alt+T press (or by subtitles turning on while translation is on), not by a timer. Line mode keeps working meanwhile. Test.
+
+H4: an `unsure` sentence's retry state: delete `retryAt` only after a successful answer (not before the request), so a failed/dropped retry keeps the unsure text retryable once.
+H5: an answer of '' WITH `unsure: true` (the model returned empty twice) for a sentence that has speech → retry once after 20 s; '' with unsure:false stays "nothing to show".
+H6: when the spoken language has no own track and chooseTrack would return the same English manual track the overlay already read, reuse the author lines instead of a second read (no second captions toggle).
+H7: after SPA navigation an in-flight request of the previous video must not block the new video's first request for up to 28 s: the single-slot guard is per subVideo (a new subVideo may start its own request; the old answer is dropped when it arrives).
+H8: `before` context includes only translations that are not unsure.
+H9 (from a separate Fable check of extension/lib/sentences.js): fix and add tests (EN and RU):
+- «Я всё рассказал им. Они ничего не ответили.» must be TWO sentences: «им.» is the abbreviation only when followed by a capitalised name/word that is not a sentence start pronoun… simplest safe rule: treat «им.» as an abbreviation only when the next token starts with a capital letter AND the token before «им.» is not a verb-like word — if that is unreliable, drop «им.» from the abbreviation list entirely (prefer this; «им. Пушкина» is rare in speech).
+- Not boundaries: «5 тыс. человек», «тыс. рублей», «млн.», «млрд.», «в г. Москве», «ул. Ленина», "approx. 5", "plan B. Then" IS a boundary (single capital letter followed by ". " and a capitalised word after a lowercase word = sentence end, not an initial — initials need a following capitalised word AND a preceding capital/name or sentence start), "on the 1st. Then" IS a boundary.
+- "He joined the U.S. Army in 2003" — keep current behaviour (split) but add the case as a documented known limitation in a test comment (ambiguous without a dictionary).
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+Прочитаю бриф, интерфейсы плана и текущий diff, затем внесу правки H1–H9 и проверю их тестами.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
