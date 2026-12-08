@@ -202,7 +202,7 @@ function previousExample(term, excludeVideoId) {
 function counts() {
   const { db } = require('./db');
   const { active, total } = db.prepare('SELECT COUNT(*) - COUNT(retired_at) AS active, COUNT(*) AS total FROM pool').get();
-  return { active, total };
+  return { active, total, retired: total - active };
 }
 
 // Highlighted terms: not retired, and not old vocab.json words (they come back with a new lookup).

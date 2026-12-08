@@ -445,14 +445,20 @@ function dayString(ts = Date.now()) {
 
 const DAY_MS = 86_400_000;
 
+// Distinct English video days per channel over the last 60 days (shared with the journal).
+function channelDays(now = Date.now(), limit = 3) {
+  const { db } = require('./db');
+  return db.prepare(`
+    SELECT channel AS name, MAX(channel_id) AS id, COUNT(DISTINCT day) AS days FROM watch_log
+    WHERE kind = 'video' AND lang = 'en' AND seconds > 0 AND day BETWEEN ? AND ? AND TRIM(COALESCE(channel, '')) <> ''
+    GROUP BY channel ORDER BY days DESC, SUM(seconds) DESC, channel LIMIT ?
+  `).all(dayString(now - 59 * DAY_MS), dayString(now), limit).map(({ name, id, days }) => ({ name, id: id || '', days: Number(days) }));
+}
+
 function buildContext(now = Date.now()) {
   const { db } = require('./db');
   const today = dayString(now);
-  const channels = db.prepare(`
-    SELECT channel AS name, COUNT(DISTINCT day) AS days FROM watch_log
-    WHERE kind = 'video' AND lang = 'en' AND seconds > 0 AND day BETWEEN ? AND ? AND TRIM(COALESCE(channel, '')) <> ''
-    GROUP BY channel ORDER BY days DESC, SUM(seconds) DESC, channel LIMIT 3
-  `).all(dayString(now - 59 * DAY_MS), today);
+  const channels = channelDays(now, 3);
   const week = db.prepare(`
     SELECT COALESCE(SUM(seconds) FILTER (WHERE kind = 'video'), 0) AS video,
       COALESCE(SUM(seconds) FILTER (WHERE kind = 'reading'), 0) AS reading
@@ -618,7 +624,7 @@ router.post('/run', async (req, res) => {
 router.get('/last', (_req, res) => res.json(lastReview()));
 
 module.exports = {
-  router, runReview, runModel, lastReview, buildContext, checkLines,
+  router, runReview, runModel, lastReview, buildContext, channelDays, checkLines,
   selectMarks, buildInput, buildCheckInput, parseCheck, parseAndEnforce, buildFacts, returnsFact, isSuspect, overlap, dayString,
   LIMITS, MODEL, CHECK,
 };

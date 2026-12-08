@@ -162,7 +162,10 @@ l.post('/fit', (req, res) => {
   const b = req.body || {};
   const { target, native } = pair(b);
   const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 2000).map((x) => ({ text: String(x.text || ''), start: Number(x.start) || 0, end: Number(x.end) || 0 }));
-  res.json({ fit: adapt.videoFit(lines, b.lang || target, target, native) });
+  const fit = adapt.videoFit(lines, b.lang || target, target, native);
+  // Task 11: the verdict word goes to the journal's channel fit log.
+  if (fit && b.videoId) journalStats.saveFit({ videoId: b.videoId, channelId: b.channelId, channel: b.channel, verdict: fit.verdict });
+  res.json({ fit });
 });
 
 l.post('/offer', (req, res) => {
@@ -175,6 +178,8 @@ l.post('/tick', wrap(async (req, res) => {
   if (!settings.get().features.evalTracking) return res.json({ processed: 0 });
   res.json({ processed: await passive.tick(runner, { force: !!(req.body && req.body.force) }) });
 }));
+
+const journalStats = require('./progress');
 
 // ---------------- progress ----------------
 function progress(target) {
@@ -216,11 +221,37 @@ function progress(target) {
   };
 }
 
-l.get('/progress', (req, res) => res.json(progress(pair(req.query).target)));
+// Task 11: journal block (hours, share, mark density, pool, channel fit); CEFR parts stay behind features.assessment on the panel.
+l.get('/progress', (req, res) => res.json({ ...progress(pair(req.query).target), journal: journalStats.stats() }));
 
 const SKILL_RU = { listening: 'Понимание на слух', vocabulary: 'Словарный запас', grammar: 'Грамматика', speaking: 'Разговорная речь' };
 const SKILL_EN = { listening: 'Listening', vocabulary: 'Vocabulary', grammar: 'Grammar', speaking: 'Speaking' };
 const KIND_RU = { initial: 'знакомство', test: 'знакомство', recheck: 'переоценка', partial: 'предварительно', passive: 'по прогрессу', self: 'самооценка' };
+
+// Task 11 sections: plain facts, no grades, no streaks.
+function journalMarkdown(out, ru) {
+  const j = journalStats.stats();
+  const h = (x) => (Math.round(x * 10) / 10).toString();
+  const verdict = ru ? { easy: 'легко', good: 'подходит', challenging: 'сложновато', hard: 'трудно' } : { easy: 'easy', good: 'good fit', challenging: 'challenging', hard: 'hard' };
+  out.push(ru ? '## Журнал' : '## Journal', '');
+  if (ru) {
+    out.push(`- Английский: **${h(j.enHours)}** ч всего, ${h(j.weekEnHours)} ч за 7 дней; доля ${Math.round(j.enShare * 100)}% (за неделю ${Math.round(j.weekEnShare * 100)}%)`);
+    out.push(`- Чтение: ${h(j.readingHours)} ч; каналов и тем с английским: ${j.topics}`);
+    out.push(`- За 30 дней: ${j.markDensity == null ? '—' : j.markDensity} меток на 10 мин английского видео`);
+    out.push(`- Пул слов: ${j.pool.active} активных, ${j.pool.retired} снято`);
+  } else {
+    out.push(`- English: **${h(j.enHours)}** h total, ${h(j.weekEnHours)} h in 7 days; share ${Math.round(j.enShare * 100)}% (week ${Math.round(j.weekEnShare * 100)}%)`);
+    out.push(`- Reading: ${h(j.readingHours)} h; channels and topics with English: ${j.topics}`);
+    out.push(`- Last 30 days: ${j.markDensity == null ? '—' : j.markDensity} marks per 10 min of English video`);
+    out.push(`- Word pool: ${j.pool.active} active, ${j.pool.retired} retired`);
+  }
+  for (const c of j.channels) {
+    const fit = journalStats.VERDICTS.filter((v) => c.fit[v]).map((v) => `${verdict[v]} ×${c.fit[v]}`).join(', ');
+    const back = c.days >= 2 ? (ru ? `возвращался ${journalStats.daysWord(c.days)}` : `came back on ${c.days} days`) : '';
+    if (fit || back) out.push(`- ${c.name}: ${[fit, back].filter(Boolean).join(' · ')}`);
+  }
+  out.push('');
+}
 
 function markdown(target, native) {
   const g = progress(target);
@@ -231,32 +262,36 @@ function markdown(target, native) {
   const out = [];
   out.push(ru ? `# Мой прогресс — ${target === 'en' ? 'английский' : 'русский'}` : `# My progress — ${target === 'en' ? 'English' : 'Russian'}`, '');
   out.push(ru ? `_Экспорт: ${date(Date.now())}_` : `_Exported: ${date(Date.now())}_`, '');
-  if (g.profile) {
+  const assessmentOn = !!settings.get().features.assessment; // level, history, words, mistakes read as grades otherwise
+  if (assessmentOn && g.profile) {
     out.push(ru ? `## Текущий уровень: ${g.profile.overall}` : `## Current level: ${g.profile.overall}`, '');
     out.push(ru ? '| Навык | Уровень |' : '| Skill | Level |', '|---|---|');
     for (const s of cefr.SKILLS) out.push(`| ${S[s]} | ${g.profile.skills[s].label} |`);
     out.push('');
   }
-  if (g.history.length) {
+  if (assessmentOn && g.history.length) {
     out.push(ru ? '## История оценок' : '## Assessment history', '');
     out.push(ru ? '| Дата | Как | Общий | Слух | Слова | Грамматика | Речь |' : '| Date | How | Overall | Listening | Vocabulary | Grammar | Speaking |', '|---|---|---|---|---|---|---|');
     for (const h of g.history) out.push(`| ${date(h.at)} | ${ru ? KIND_RU[h.kind] || h.kind : h.kind} | ${L(h.overall)} | ${L(h.listening)} | ${L(h.vocabulary)} | ${L(h.grammar)} | ${L(h.speaking)} |`);
     out.push('');
   }
-  out.push(ru ? '## Практика' : '## Practice', '');
-  out.push(ru ? `- Всего часов: **${g.practice.hours}** (за последние 7 дней: ${g.practice.last7})` : `- Total hours: **${g.practice.hours}** (last 7 days: ${g.practice.last7})`);
-  out.push(ru ? `- Выучено слов: **${g.words.learned}**, в процессе: ${g.words.learning}, трудных: ${g.words.problem}` : `- Words learned: **${g.words.learned}**, learning: ${g.words.learning}, tricky: ${g.words.problem}`);
-  if (g.words.recentLearned.length) out.push((ru ? '- Недавно освоенные: ' : '- Recently learned: ') + g.words.recentLearned.join(', '));
-  out.push('');
-  if (g.resolvedMistakes.length) {
-    out.push(ru ? '## Ошибки, которые ушли' : '## Mistakes that went away', '');
-    for (const m of g.resolvedMistakes) out.push(`- **${m.category}**: ~~${m.example.wrong}~~ → ${m.example.right}`);
+  journalMarkdown(out, ru);
+  if (assessmentOn) {
+    out.push(ru ? '## Практика' : '## Practice', '');
+    out.push(ru ? `- Всего часов: **${g.practice.hours}** (за последние 7 дней: ${g.practice.last7})` : `- Total hours: **${g.practice.hours}** (last 7 days: ${g.practice.last7})`);
+    out.push(ru ? `- Выучено слов: **${g.words.learned}**, в процессе: ${g.words.learning}, трудных: ${g.words.problem}` : `- Words learned: **${g.words.learned}**, learning: ${g.words.learning}, tricky: ${g.words.problem}`);
+    if (g.words.recentLearned.length) out.push((ru ? '- Недавно освоенные: ' : '- Recently learned: ') + g.words.recentLearned.join(', '));
     out.push('');
-  }
-  if (g.currentMistakes.length) {
-    out.push(ru ? '## Над чем работаем' : '## Working on', '');
-    for (const m of g.currentMistakes) out.push(`- **${m.category}** (${m.count}): ${m.example.wrong} → ${m.example.right}`);
-    out.push('');
+    if (g.resolvedMistakes.length) {
+      out.push(ru ? '## Ошибки, которые ушли' : '## Mistakes that went away', '');
+      for (const m of g.resolvedMistakes) out.push(`- **${m.category}**: ~~${m.example.wrong}~~ → ${m.example.right}`);
+      out.push('');
+    }
+    if (g.currentMistakes.length) {
+      out.push(ru ? '## Над чем работаем' : '## Working on', '');
+      for (const m of g.currentMistakes) out.push(`- **${m.category}** (${m.count}): ${m.example.wrong} → ${m.example.right}`);
+      out.push('');
+    }
   }
   return out.join('\n');
 }

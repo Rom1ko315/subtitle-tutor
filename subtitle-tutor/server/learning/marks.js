@@ -35,6 +35,24 @@ const validTime = (value) => Number.isFinite(value) && value >= 0;
 const clean = (value, limit = 500) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const validClientId = (value) => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 
+// Reading marks keep a selected term and a bounded sentence.
+kinds.add('reading');
+sources.add('selection');
+const readingTermLimit = 80;
+const readingTextLimit = 400;
+
+// Reading marks bypass saveMark: their own limits, and no pool entry (the review decides what to keep).
+function saveReadingMark(mark) {
+  const clientId = validClientId(mark.clientId) ? mark.clientId : null;
+  const row = insert.get(
+    new Date().toISOString(), 'reading', null, clean(mark.text, readingTextLimit), '', '',
+    sources.has(mark.source) ? mark.source : 'selection',
+    clean(mark.videoId), clean(mark.channelId), clean(mark.channel), clean(mark.title),
+    clean(mark.url, 4096), clean(mark.lang, 32), clean(mark.term, readingTermLimit), clientId,
+  );
+  return (row || byClientId.get(clientId)).id;
+}
+
 function saveMark(mark) {
   const clientId = validClientId(mark.clientId) ? mark.clientId : null;
   const term = clean(mark.term, 60);
@@ -81,10 +99,11 @@ router.post('/', (req, res) => {
       (mark.clientId != null && !validClientId(mark.clientId)) ||
       textFields.some((key) => mark[key] != null && typeof mark[key] !== 'string') ||
       (mark.kind === 'word' && !clean(mark.term, 60)) ||
+      (mark.kind === 'reading' && (!clean(mark.term, readingTermLimit) || !clean(mark.text, readingTextLimit))) ||
       (mark.kind === 'page' && !clean(mark.text))) {
     return res.status(400).json({ error: 'Invalid mark' });
   }
-  res.json({ ok: true, id: saveMark(mark) });
+  res.json({ ok: true, id: mark.kind === 'reading' ? saveReadingMark(mark) : saveMark(mark) });
 });
 
 function patchMark(req, res, query, id) {

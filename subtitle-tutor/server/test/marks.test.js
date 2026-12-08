@@ -289,3 +289,36 @@ test('a failed mark insert preserves the successful lookup and vocabulary entry'
   assert.ok((await request('/vocab')).items.some(({ word }) => word === 'retained'));
   assert.deepEqual(await request('/marks'), { marks: [] });
 });
+
+test('reading marks preserve page metadata and their own limits without playback time', async () => {
+  const mark = {
+    kind: 'reading', term: 'a'.repeat(81), text: 'b'.repeat(401), title: 'Discussion',
+    url: video.url, lang: 'en', videoId: video.videoId, clientId: 'reading-one',
+  };
+  await request('/marks', { ...mark, term: '' }, 400);
+  await request('/marks', { ...mark, text: '' }, 400);
+  const { id } = await request('/marks', mark);
+  assert.deepEqual(await request('/marks', mark), { ok: true, id });
+  const { marks: [row] } = await request('/marks');
+  const { kind, term, text, title, url, lang, video_id, t, alt_text, source } = row;
+  assert.deepEqual({ kind, term, text, title, url, lang, video_id, t, alt_text, source }, {
+    kind: 'reading', term: 'a'.repeat(80), text: 'b'.repeat(400), title: mark.title, url: mark.url,
+    lang: 'en', video_id: mark.videoId, t: null, alt_text: null, source: 'selection',
+  });
+});
+
+test('a reading mark adds no pool row while a word mark still does', async () => {
+  const poolRow = db.prepare('SELECT term, mark_id FROM pool WHERE term_norm = ?');
+  const { id: readingId } = await request('/marks', {
+    kind: 'reading', term: 'reading only phrase', text: 'A reading only phrase sits here.', source: 'selection',
+    url: 'https://example.test/article', lang: 'en', clientId: 'reading-no-pool',
+  });
+  assert.ok(readingId);
+  assert.equal(poolRow.get('reading only phrase'), undefined);
+  assert.equal((await request('/marks')).marks[0].source, 'selection');
+
+  const { id: wordId } = await request('/marks', {
+    kind: 'word', term: 'pooled word', text: 'A pooled word sits here.', source: 'youtube', clientId: 'word-pool',
+  });
+  assert.deepEqual({ ...poolRow.get('pooled word') }, { term: 'pooled word', mark_id: wordId });
+});

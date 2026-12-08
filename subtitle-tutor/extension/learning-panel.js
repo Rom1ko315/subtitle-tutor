@@ -188,11 +188,12 @@ export function createLearning(ctx) {
     fitDone.set(ts.videoId, n);
     try {
       const lines = tr.lines.slice(0, 2000).map((l) => ({ start: l.start, end: l.end, text: l.text }));
-      const { fit } = await ctx.api('/learning/fit', langs({ lang: ctx.targetLang(), lines }), { timeoutMs: 8000 });
+      const frame = ts.frames && ts.frames.get(ts.mainFrame);
+      const { fit } = await ctx.api('/learning/fit', langs({ lang: ctx.targetLang(), lines, videoId: ts.videoId, channelId: frame && frame.channelId, channel: frame && frame.channel }), { timeoutMs: 8000 });
       if (!fit || (ctx.cur() || {}).videoId !== ts.videoId) return;
       const icon = { easy: '🟢', good: '🎯', challenging: '🟠', hard: '🔴' }[fit.verdict];
       chip.innerHTML = `${icon} <b>${esc(t('fit_' + fit.verdict))}</b>`;
-      chip.title = [fit.text, fit.newWordShare + '%', fit.wpm && fit.wpm + ' wpm', ctx.features().assessment && fit.textLevel].filter(Boolean).join(' · ');
+      chip.title = t('fit_' + fit.verdict); // verdict word only, no advice text
       chip.classList.remove('hidden');
       fitShownFor = ts.videoId;
     } catch {}
@@ -259,6 +260,21 @@ export function createLearning(ctx) {
     return svg + '</svg>';
   }
 
+  // Journal: per-channel verdict words (no advice texts) and the number of days the channel was revisited.
+  function backWord(n) {
+    if (getLang() !== 'ru') return t('pr_back', { n });
+    const m10 = n % 10, m100 = n % 100;
+    return t('pr_back', { n: n + ' ' + (m10 === 1 && m100 !== 11 ? 'день' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'дня' : 'дней') });
+  }
+  function fitLines(channels) {
+    const rows = (channels || []).map((c) => {
+      const fit = ['easy', 'good', 'challenging', 'hard'].filter((v) => c.fit[v]).map((v) => `${t('fit_' + v).toLowerCase()} ×${c.fit[v]}`).join(', ');
+      const back = c.days >= 2 ? backWord(c.days) : '';
+      return fit || back ? `<li><b>${esc(c.name)}</b>: ${esc([fit, back].filter(Boolean).join(' · '))}</li>` : '';
+    }).join('');
+    return rows ? `<h3>${esc(t('pr_channels'))}</h3><ul class="plist">${rows}</ul>` : '';
+  }
+
   async function openProgress() {
     const box = $('progress');
     box.classList.remove('hidden');
@@ -278,10 +294,18 @@ export function createLearning(ctx) {
     const kindName = (k) => t('pr_kind_' + (k === 'test' ? 'initial' : k));
     const last = p ? Object.fromEntries(SKILLS.map((s) => [s, p.skills[s].label])) : {};
     let html = header;
+    const j = g.journal;
+    const hrs = (x) => String(Math.round(x * 10) / 10);
+    const tile = (name, value, sub) => `<div class="tile"><span>${esc(t(name))}</span><b>${esc(value)}</b>${sub ? `<i>${esc(sub)}</i>` : ''}</div>`;
     html += '<div class="tiles">' +
-      (assessment ? `<div class="tile"><span>${esc(t('pr_level'))}</span><b>${p ? esc(p.overall) : '—'}</b></div>` : '') +
-      `<div class="tile"><span>${esc(t('pr_words'))}</span><b>${g.words.learned}</b></div>` +
-      `<div class="tile"><span>${esc(t('pr_hours'))}</span><b>${g.practice.hours}</b><i>${g.practice.last7} ${esc(t('pr_week'))}</i></div></div>`;
+      (assessment ? tile('pr_level', p ? p.overall : '—') : '') +
+      (j ? tile('pr_en_hours', hrs(j.enHours), hrs(j.weekEnHours) + ' ' + t('pr_week')) +
+        tile('pr_share', Math.round(j.enShare * 100) + '%', Math.round(j.weekEnShare * 100) + '% ' + t('pr_week')) +
+        tile('pr_reading', hrs(j.readingHours)) +
+        tile('pr_topics', j.topics) +
+        tile('pr_density', j.markDensity == null ? '—' : j.markDensity, t('pr_density_note')) +
+        tile('pr_pool', j.pool.active + ' / ' + j.pool.retired, t('pr_pool_note')) : '') + '</div>';
+    if (j) html += fitLines(j.channels);
     if (assessment && !p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
     if (assessment && g.history.length) {
       html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
@@ -291,11 +315,11 @@ export function createLearning(ctx) {
         g.history.slice().reverse().map((h) => `<tr><td>${new Date(h.at).toLocaleDateString()}</td><td>${esc(kindName(h.kind))}</td><td>${label(h.overall)}</td>${SKILLS.map((s) => `<td>${label(h[s])}</td>`).join('')}</tr>`).join('') +
         '</table></details>';
     }
-    html += `<h3>${esc(t('pr_resolved'))}</h3>` + (g.resolvedMistakes.length
+    if (assessment) html += `<h3>${esc(t('pr_resolved'))}</h3>` + (g.resolvedMistakes.length
       ? '<ul class="plist">' + g.resolvedMistakes.map((m) => `<li><b>${esc(m.category)}</b>: <s>${esc(m.example.wrong)}</s> → ${esc(m.example.right)}</li>`).join('') + '</ul>'
       : `<p class="hint">${esc(t('pr_none_resolved'))}</p>`);
-    if (g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
-    if (g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
+    if (assessment && g.currentMistakes.length) html += `<h3>${esc(t('pr_working'))}</h3><ul class="plist">` + g.currentMistakes.map((m) => `<li><b>${esc(m.category)}</b> (${m.count}): ${esc(m.example.wrong)} → ${esc(m.example.right)}</li>`).join('') + '</ul>';
+    if (assessment && g.words.recentLearned.length) html += `<p class="hint">${esc(g.words.recentLearned.join(', '))}</p>`;
     html += `<div class="pbtns"><button id="prExport" class="wide">${esc(t('pr_export'))}</button>` +
       (assessment && recheck && p ? `<button id="prReassess" class="wide">${esc(t('pr_reassess'))}</button>` : '') +
       (assessment ? `<button id="prFull" class="wide">${esc(t(p ? 'pr_full' : 'as_go'))}</button>` : '') + '</div>';

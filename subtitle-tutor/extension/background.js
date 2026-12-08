@@ -90,7 +90,8 @@ async function enqueueWatch(item, tab) {
     const stored = await chrome.storage.session.get([WATCH_QUEUE, key]);
     const items = stored[WATCH_QUEUE] || [];
     const state = stored[key];
-    const seconds = prorateWatchSeconds(item, {
+    // Reading does not depend on the tab's audio state.
+    const seconds = prorateWatchSeconds(item, item.kind === 'reading' ? undefined : {
       lastMuteChangeAt: state?.lastMuteChangeAt,
       muted: tab.mutedInfo?.muted || state?.muted,
     });
@@ -343,6 +344,7 @@ function relayFrameMessage(msg, sender) {
       Number.isFinite(msg.score) && msg.score >= 0 && Number.isFinite(msg.subtitleScore) && msg.subtitleScore >= 0) {
     return chrome.tabs.sendMessage(tab.id, {
       type: 'frame:candidate', frame: { frameId, documentId }, score: msg.score, subtitleScore: msg.subtitleScore,
+      url: sender.url, // Link top-frame reading marks to the embedded video.
     }, { frameId: 0 });
   }
   if (frameId !== 0 || !Number.isInteger(msg.frame?.frameId) || msg.frame.frameId < 1 ||
@@ -537,6 +539,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'cs:watch') {
     if (sender.tab?.id == null || !msg.item) return;
+    if (msg.item.kind === 'reading' && sender.frameId !== 0) return;
     enqueueWatch(msg.item, sender.tab).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }

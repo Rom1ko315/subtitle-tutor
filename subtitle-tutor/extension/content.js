@@ -86,10 +86,15 @@
     const { startedAt, sampledAt: endedAt } = watchSession;
     watchSession.startedAt = endedAt;
     watchSession.lastFlush = nowMs;
+    queueWatch(watchSession.item, seconds, startedAt, endedAt, nowMs);
+  }
+
+  // Reading and playback share the same batching and retry path.
+  function queueWatch(item, seconds, startedAt, endedAt, nowMs) {
     if (!seconds) return;
     // getRandomValues is also available on HTTP pages.
     const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    const pending = { item: { ...watchSession.item, id, seconds, startedAt, endedAt } };
+    const pending = { item: { ...item, id, seconds, startedAt, endedAt } };
     pendingWatch.set(id, pending);
     void deliverWatch(pending, nowMs);
   }
@@ -431,12 +436,13 @@
       const frame = previous?.frame.documentId === documentId ? previous.frame : msg.frame;
       const now = performance.now();
       if (msg.score || msg.subtitleScore) {
-        watchFrames.set(frameId, { frame, score: msg.score, subtitleScore: msg.subtitleScore, seen: now });
+        watchFrames.set(frameId, { frame, score: msg.score, subtitleScore: msg.subtitleScore, seen: now, url: msg.url });
       } else if (previous?.frame === frame) {
         watchFrames.delete(frameId);
       }
       if (updateFrameOwners(mainScore, now, frame)) {
         watchTick(now);
+        readingTick(now);
         syncSubtitles();
       }
       return;
@@ -452,18 +458,27 @@
     }
     if (msg.type === 'frame:key' && !isTop) {
       if (!main || !ownsSubtitleVideo() || editableFocus()) return;
-      if (MARK_KEYS.has(msg.key)) void makeMark(MARK_KEYS.get(msg.key), main).catch(() => {});
+      if (MARK_KEYS.has(msg.key)) {
+        const key = MARK_KEYS.get(msg.key);
+        const reading = selectedReadingMark();
+        void (reading ? saveReadingMark(key, reading) : makeMark(key, main)).catch(() => {});
+      }
       else handleSubtitleKey(msg.key);
       return;
     }
     if (msg.type === 'mark:make') {
       if (editableFocus()) return;
       const key = msg.key === 'm' ? 'KeyM' : msg.key === 'right' ? 'ArrowRight' : 'Mark';
-      if (forwardOwnerKey(key) || !ownsSubtitleVideo()) return;
+      // Text outside the player takes priority over forwarding to a video frame.
       if (!main) pickMain();
-      const selection = !main && isTop ? markSelection() : '';
-      if (!main && !selection) return;
-      makeMark(msg.key, main, selection).then(sendResponse, () => sendResponse(null));
+      const reading = selectedReadingMark();
+      if (reading) {
+        saveReadingMark(msg.key, reading).then(sendResponse, () => sendResponse(null));
+        return true;
+      }
+      if (forwardOwnerKey(key) || !ownsSubtitleVideo()) return;
+      if (!main) return;
+      makeMark(msg.key, main).then(sendResponse, () => sendResponse(null));
       return true;
     }
     if (msg.type === 'mark:capture-lines' && main && location.href === msg.url) {
@@ -1389,10 +1404,6 @@
     }, 1000);
   }
 
-  function markSelection() {
-    return window.getSelection()?.toString().trim() || '';
-  }
-
   function requestMarkLines(videoId, t, lateTextViaPlayer = false) {
     const requestId = crypto.randomUUID();
     return new Promise((resolve) => {
@@ -1445,10 +1456,9 @@
     await chrome.runtime.sendMessage({ type: 'cs:mark-patch', clientId, body });
   }
 
-  async function makeMark(key, video, selection) {
+  async function makeMark(key, video) {
     if (!acceptMarkKey(key, performance.now())) return;
-    const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
-      title: document.title, lang: document.documentElement.lang, text: selection };
+    const mark = videoMark();
     const youtubeVideoId = video && isYouTube && !isYouTubeAd() && ['none', 'asr'].includes(mark.source)
       ? youtubeId(new URL(mark.url)) : null;
     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
@@ -1489,19 +1499,25 @@
     (e) => {
       if (!e.isTrusted || !e.altKey || e.ctrlKey || e.metaKey) return;
       if ((e.code === 'ArrowRight' || e.code === 'KeyM') && !e.shiftKey && !editableFocus(e)) {
+        // Use the same selection rule for the DOM hotkey and the Chrome command.
+        if (!main && !e.repeat) pickMain();
+        const reading = selectedReadingMark();
+        if (reading) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) void saveReadingMark(MARK_KEYS.get(e.code), reading).catch(() => {});
+          return;
+        }
         if (forwardOwnerKey(e.code, e.repeat)) {
           e.preventDefault();
           e.stopPropagation();
           return;
         }
-        const owner = ownsSubtitleVideo();
-        if (owner && !main && !e.repeat) pickMain();
-        const video = owner ? main : null;
-        const selection = video ? '' : markSelection();
-        if (!video && !selection) return;
+        const video = ownsSubtitleVideo() ? main : null;
+        if (!video) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) void makeMark(MARK_KEYS.get(e.code), video, selection).catch(() => {});
+        if (!e.repeat) void makeMark(MARK_KEYS.get(e.code), video).catch(() => {});
         return;
       }
       if ((e.code === 'KeyC' || e.code === 'KeyT') && !e.shiftKey && !editableFocus(e) && routeSubtitleKey(e.code, e.repeat)) {
@@ -1624,12 +1640,15 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sampleAndFlushWatch();
     else if (translateOn) renderOverlay();
+    readingTick();
   });
   window.addEventListener('pagehide', () => {
     clearTimeout(reportTimer);
     clearTimeout(videoScanTimer);
     videoObserver.disconnect();
     sampleAndFlushWatch();
+    readingTick(performance.now(), true);
+    lastReadingActivity = -Infinity;
     watchSession = null;
     watchGrantedAt = -Infinity;
     subtitleGrantedAt = -Infinity;
@@ -1662,6 +1681,7 @@
     const score = pickMain();
     updateFrameOwners(score, nowMs);
     watchTick(nowMs);
+    readingTick(nowMs);
     syncSubtitles();
     reportSubtitleTime();
     report(score);
@@ -1679,5 +1699,176 @@
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) startReporting();
   });
+  // ---------------- reading time and selection marks ----------------
+  const { languageTag, detectLanguage } = globalThis.ST_LangDetect;
+  const { readingSentence } = globalThis.ST_ReadingSentence;
+  const READING_IDLE_MS = 60_000;
+  let lastReadingActivity = -Infinity;
+  let readingSession = null;
+  let readingLanguageSample;
+
+  // Up to 5000 chars of visible-text nodes; cheaper than body.innerText (no layout).
+  function pageTextSample(limit = 5000) {
+    const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => skip.has(node.parentElement?.tagName) || !node.data.trim()
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    let sample = '';
+    while (sample.length < limit && walker.nextNode()) sample += walker.currentNode.data.trim() + ' ';
+    return sample.slice(0, limit);
+  }
+
+  // Page language for reading time: a declared tag must not contradict mostly Cyrillic text.
+  function readingLanguage() {
+    const url = location.href;
+    const now = performance.now();
+    // Cached per URL; resampled only while the page still looks unloaded (short sample).
+    if (readingLanguageSample?.url !== url ||
+        (readingLanguageSample.short && now >= readingLanguageSample.nextSample)) {
+      const sample = pageTextSample();
+      readingLanguageSample = {
+        url, detected: detectLanguage(sample), short: sample.length < 1000, nextSample: now + WATCH_PERIOD_MS,
+      };
+    }
+    const declared = languageTag(document.documentElement.lang);
+    const { detected } = readingLanguageSample;
+    if (!declared || detected === 'ru') return detected;
+    return declared;
+  }
+
+  // Mark language comes from the selected text itself: on YouTube <html lang> is the UI language.
+  function selectionLanguage(sentence, blockText, element) {
+    for (const sample of [sentence, blockText.slice(0, 5000)]) {
+      const detected = detectLanguage(sample);
+      if (detected !== 'unknown') return detected;
+    }
+    const tagged = element?.closest('[lang]');
+    return tagged && tagged !== document.documentElement ? languageTag(tagged.getAttribute('lang')) || 'unknown' : 'unknown';
+  }
+
+  function readingVideoId(now = performance.now()) {
+    if (isYouTube && youtubeId(new URL(location.href))) return webVideoId(location.href);
+    const frame = watchFrames.get(subtitleOwner?.frameId);
+    if (frame?.url && now - frame.seen <= FRAME_LEASE_MS) return webVideoId(frame.url);
+    return main?.isConnected ? webVideoId(location.href) : '';
+  }
+
+  function flushReading(nowMs) {
+    if (!readingSession) return;
+    const { item, seconds, startedAt, endedAt } = readingSession;
+    queueWatch(item, seconds, startedAt, endedAt, nowMs);
+    readingSession.startedAt = endedAt;
+    readingSession.seconds = 0;
+    readingSession.lastFlush = nowMs;
+  }
+
+  function readingTick(nowMs = performance.now(), suspend = false) {
+    if (!isTop) return;
+    const date = new Date();
+    const now = date.getTime();
+    const idleAt = lastReadingActivity + READING_IDLE_MS;
+    if (readingSession) {
+      const endMs = Math.min(nowMs, idleAt);
+      if (endMs > readingSession.sampledMs) {
+        readingSession.seconds += (endMs - readingSession.sampledMs) / 1000;
+        readingSession.endedAt = now - (nowMs - endMs);
+      }
+    }
+    if (suspend || document.hidden || !document.hasFocus() || nowMs >= idleAt ||
+        main || subtitleOwner || readingVideoId(nowMs) || readingLanguage() !== 'en') {
+      flushReading(nowMs);
+      readingSession = null;
+      return;
+    }
+
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const url = location.href;
+    if (readingSession && (readingSession.url !== url || readingSession.item.day !== day)) {
+      flushReading(nowMs);
+      readingSession = null;
+    }
+    const site = location.hostname;
+    readingSession ??= {
+      url, item: { kind: 'reading', site, channelId: site, channel: site, title: document.title, lang: 'en', day },
+      seconds: 0, startedAt: now, endedAt: now, lastFlush: nowMs,
+    };
+    readingSession.sampledMs = nowMs;
+    if (nowMs - readingSession.lastFlush >= WATCH_PERIOD_MS) flushReading(nowMs);
+  }
+
+  function recordReadingActivity(event) {
+    if (!event.isTrusted) return;
+    const nowMs = performance.now();
+    const wasIdle = nowMs - lastReadingActivity >= READING_IDLE_MS;
+    if (wasIdle && readingSession) readingTick(nowMs, true);
+    lastReadingActivity = nowMs;
+    if (wasIdle) readingTick(nowMs);
+  }
+
+  if (isTop) {
+    for (const event of ['scroll', 'mousemove', 'keydown']) {
+      window.addEventListener(event, recordReadingActivity, { capture: true, passive: true });
+    }
+    window.addEventListener('focus', () => readingTick());
+    window.addEventListener('blur', () => readingTick(performance.now(), true));
+  }
+
+  function selectionInPlayer(range) {
+    if (overlay && range.intersectsNode(overlay.host)) return true;
+    const player = main?.closest('#movie_player, .html5-video-player, .video-js, .jwplayer, .plyr, .shaka-video-container') ||
+      (isYouTube && document.getElementById('movie_player'));
+    if (player && range.intersectsNode(player)) return true;
+    if (!main) return false;
+    if (range.intersectsNode(main)) return true;
+    // Generic custom players can display text and controls over the video.
+    const video = main.getBoundingClientRect();
+    return [...range.getClientRects()].some((rect) =>
+      rect.width > 0 && rect.height > 0 && rect.left < video.right && rect.right > video.left &&
+      rect.top < video.bottom && rect.bottom > video.top);
+  }
+
+  // A stale selection (scrolled away or behind a fullscreen player) must not replace a video mark.
+  function selectionVisible(range) {
+    if (document.fullscreenElement) return false;
+    return [...range.getClientRects()].some((rect) => rect.width > 0 && rect.height > 0 &&
+      rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth);
+  }
+
+  // Any frame may hold a reading selection, e.g. a comment widget or live chat without a video.
+  function selectedReadingMark() {
+    if (!isTop && main && !ownsSubtitleVideo()) return null;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return null;
+    const term = selection.toString().trim().slice(0, 80);
+    if (!term) return null;
+    const range = selection.getRangeAt(0);
+    if (selectionInPlayer(range) || !selectionVisible(range)) return null;
+    const startNode = range.startContainer;
+    const elementOf = (node) => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const startElement = elementOf(startNode);
+
+    // Keep context within the paragraph or comment block (the common one for multi-block selections).
+    let block = elementOf(range.commonAncestorContainer);
+    while (block?.parentElement && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+    const context = range.cloneRange();
+    if (block) context.selectNodeContents(block);
+    const text = context.toString();
+    context.setEnd(startNode, range.startOffset);
+    const start = context.toString().length;
+    const sentence = readingSentence(text, start, Math.min(text.length, start + range.toString().length)) || term;
+    const lang = selectionLanguage(sentence, text, startElement);
+    const videoId = readingVideoId();
+    return {
+      kind: 'reading', term, text: sentence, url: location.href, title: document.title, lang, source: 'selection',
+      ...(videoId ? { videoId } : {}),
+    };
+  }
+
+  function saveReadingMark(key, body) {
+    if (!acceptMarkKey(key, performance.now())) return Promise.resolve(null);
+    return chrome.runtime.sendMessage({ type: 'cs:mark', body });
+  }
+
   startReporting();
 })();

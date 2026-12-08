@@ -129,6 +129,10 @@ const STR = {
     btn_progress: 'Мой прогресс', pr_title: 'Мой прогресс', pr_level: 'Уровень', pr_words: 'Выучено слов', pr_hours: 'Часов практики',
     pr_watch: 'Английский: {total} ч всего · {week} ч за неделю · доля {share}%',
     pr_week: 'за 7 дней', pr_chart: 'Навыки во времени', pr_resolved: 'Ошибки, которые ушли', pr_working: 'Над чем работаем',
+    // Task 11 journal
+    pr_en_hours: 'Английский, ч', pr_share: 'Доля английского', pr_reading: 'Чтение, ч', pr_topics: 'Каналов и тем',
+    pr_density: 'Меток', pr_density_note: 'меток на 10 мин', pr_pool: 'Пул слов', pr_pool_note: 'активных / снято',
+    pr_channels: 'Каналы', pr_back: 'возвращался {n}',
     pr_none_resolved: 'Пока рано — нужно несколько недель практики.', pr_history: 'История оценок', pr_export: 'Экспорт в Markdown',
     pr_reassess: 'Переоцени меня', pr_full: 'Пройти знакомство заново', pr_empty: 'Уровень ещё не определён.', pr_date: 'Дата',
     pr_kind_initial: 'знакомство', pr_kind_recheck: 'переоценка', pr_kind_partial: 'предварительно', pr_kind_passive: 'по прогрессу', pr_kind_self: 'самооценка',
@@ -262,6 +266,10 @@ const STR = {
     btn_progress: 'My progress', pr_title: 'My progress', pr_level: 'Level', pr_words: 'Words learned', pr_hours: 'Practice hours',
     pr_watch: 'English: {total} h total · {week} h this week · {share}% share',
     pr_week: 'last 7 days', pr_chart: 'Skills over time', pr_resolved: 'Mistakes that went away', pr_working: 'Working on',
+    // Task 11 journal
+    pr_en_hours: 'English, h', pr_share: 'English share', pr_reading: 'Reading, h', pr_topics: 'Channels and topics',
+    pr_density: 'Marks', pr_density_note: 'marks per 10 min', pr_pool: 'Word pool', pr_pool_note: 'active / retired',
+    pr_channels: 'Channels', pr_back: 'came back on {n} days',
     pr_none_resolved: 'Too early — this needs a few weeks of practice.', pr_history: 'Assessment history', pr_export: 'Export to Markdown',
     pr_reassess: 'Re-assess me', pr_full: 'Get to know me again', pr_empty: 'Level not determined yet.', pr_date: 'Date',
     pr_kind_initial: 'get-to-know', pr_kind_recheck: 're-check', pr_kind_partial: 'preliminary', pr_kind_passive: 'from progress', pr_kind_self: 'self-assessment',

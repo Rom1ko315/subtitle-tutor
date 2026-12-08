@@ -118,16 +118,16 @@ test('summary uses non-excluded totals and shares, seven local dates and the las
     { ...video, day: ago(6), seconds: 900 },
     { ...video, day: ago(7), seconds: 900 },
     { ...video, day: ago(30), channelId: 'old', channel: 'Old English', seconds: 900 },
-    { ...video, day: ago(29), kind: 'reading', site: 'example.com', channelId: 'example.com', channel: 'Example', lang: 'es', seconds: 900 },
+    { ...video, day: ago(29), kind: 'reading', site: 'example.com', channelId: 'example.com', channel: 'Example', lang: 'en', seconds: 900 },
     { ...video, day: ago(0), channelId: 'unknown', channel: 'Unknown', lang: 'unknown', seconds: 900 },
     { ...video, day: ago(0), channelId: 'music', channel: 'Music', lang: 'excluded', seconds: 900 },
     { ...video, day: ago(-1), channelId: 'future', channel: 'Future', seconds: 900 },
   ]);
   assert.deepEqual(await request('/summary'), {
-    totalHours: 1.25, enHours: 0.75, weekHours: 0.5, weekEnHours: 0.25, enShare: 0.6, weekEnShare: 0.5,
+    totalHours: 1.25, enHours: 1, weekHours: 0.5, weekEnHours: 0.25, enShare: 0.8, weekEnShare: 0.5,
     byChannel: [
       { channel: 'Video channel', lang: 'en', hours: 0.5 },
-      { channel: 'Example', lang: 'es', hours: 0.25 },
+      { channel: 'Example', lang: 'en', hours: 0.25 },
       { channel: 'Music', lang: 'excluded', hours: 0.25 },
       { channel: 'Unknown', lang: 'unknown', hours: 0.25 },
     ],
@@ -142,4 +142,31 @@ test('channel breakdown returns the 20 largest hour totals', async () => {
   assert.equal(byChannel.length, 20);
   assert.equal(byChannel[0].channel, 'Channel 21');
   assert.equal(byChannel[19].channel, 'Channel 2');
+});
+
+const reading = (site, lang = 'en') => ({
+  kind: 'reading', site, channelId: site, channel: site, lang, title: 'The article', seconds: 12.5,
+});
+
+test('stores English reading and discards excluded, Russian and unknown reading time', async () => {
+  await request('/watch', [
+    reading('example.com'), reading('example.com', 'ru'), reading('example.com', 'unknown'),
+    ...['docs.example.com', 'developer.example.com', 'learn.microsoft.com', 'api.github.com',
+      'stackoverflow.com', 'GITHUB.COM.'].map((host) => reading(host)),
+    reading('notgithub.com'), reading('mydocs.example.com'),
+    { ...video, site: 'github.com' },
+  ]);
+  const rows = db.prepare('SELECT kind, site, channel, title, video_id, lang, seconds FROM watch_log ORDER BY kind, site').all();
+  assert.deepEqual(rows.map((r) => Object.values(r)), [
+    ...['example.com', 'mydocs.example.com', 'notgithub.com'].map((site) =>
+      ['reading', site, site, 'The article', '', 'en', 12.5]),
+    ['video', 'github.com', video.channel, video.title, video.videoId, 'en', 12.5],
+  ]);
+});
+
+test('reading site exclusions follow the owner configuration', async (t) => {
+  const config = settings.get();
+  t.mock.method(settings, 'get', () => ({ ...config, journal: { excludeSites: [' local.test ', 'manual.'] } }));
+  await request('/watch', ['github.com', 'sub.local.test', 'www.manual.example.com'].map((host) => reading(host)));
+  assert.deepEqual(db.prepare('SELECT site FROM watch_log').all().map(({ site }) => site), ['github.com']);
 });
