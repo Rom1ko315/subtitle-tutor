@@ -6,17 +6,18 @@
    "well done",
    "good job",
    "excellent",
-   "your english",
    "you made a mistake",
    "nice try",
-   "perfect",
    "to sum up",
    "in summary",
    "we talked about",
    "today you learned",
    "your progress",
    "streak",
-   "you missed"
+   "you missed",
+   "your english is",
+   "perfect english",
+   "your level is"
   ],
   "maxSentences": 3
  },
@@ -72,8 +73,8 @@
     "b1",
     "b2",
     "c1",
-    "level is",
-    "score"
+    "your level is",
+    "score of"
    ]
   },
   {

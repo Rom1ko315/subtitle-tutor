@@ -57,6 +57,8 @@ const down = { code: 'local_unavailable', status: 503 };
 test('default routing never invokes Claude while LM Studio is down', async (t) => {
   assert.equal(settings.get().claudeEnabled, false);
   assert.equal(settings.get().tutorProvider, 'lmstudio');
+  assert.equal(settings.get().routing.chat, 'local');
+  assert.equal(router.wantedProvider('chat'), 'local');
   t.mock.method(lm, 'chat', async () => { throw Object.assign(new Error('LM Studio down'), { code: 'local_unavailable' }); });
   const ask = t.mock.method(claude, 'ask');
   const oneShot = t.mock.method(claude, 'oneShot');

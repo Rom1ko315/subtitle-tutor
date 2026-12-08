@@ -21,6 +21,8 @@ const journal = require('./learning/journal');
 const marks = require('./learning/marks');
 const pool = require('./learning/pool');
 const review = require('./learning/review');
+const repeat = require('./learning/repeat');
+const conversationCore = require('./conversation');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
@@ -93,6 +95,7 @@ app.post('/pool/seen', (req, res) => {
 });
 // /review/run and /review/last; the legacy POST /review (chat-style review) falls through below.
 app.use('/review', review.router);
+app.use('/repeat', repeat.router);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
@@ -287,6 +290,18 @@ for (const task of ['chat', 'review']) {
     if (task === 'chat') maybeSummarize(body);
   }));
 }
+
+// Task 12: stateless conversation. The client keeps the history; nothing is stored, logs carry no text.
+app.post('/conversation', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (typeof b.message !== 'string' || !b.message.trim()) throw bad('Пустое сообщение');
+  if (b.history !== undefined && !Array.isArray(b.history)) throw bad('history');
+  const markId = b.markId == null ? null : Number(b.markId);
+  const scene = conversationCore.loadScene({ markId, latest: b.scene === true });
+  const out = await router.converse({ message: b.message, history: b.history, scene, signal: req.modelSignal });
+  log.info(`conversation ${out.ms} ms, in ${b.message.length} chars, out ${out.reply.length} chars, scene ${scene ? 'yes' : 'no'}`);
+  res.json({ reply: out.reply, ms: out.ms });
+}));
 
 app.post('/proactive', wrap(async (req, res) => {
   if (!settings.get().features.proactive) return res.json({ skipped: true });
