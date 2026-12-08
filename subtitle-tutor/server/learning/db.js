@@ -72,6 +72,8 @@ try {
   throw error;
 }
 
+require('./pool').init(db);
+
 const now = () => Date.now();
 function day(ts = now()) {
   const d = new Date(ts);

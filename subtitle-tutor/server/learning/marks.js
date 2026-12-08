@@ -2,6 +2,8 @@
 
 const express = require('express');
 const { db } = require('./db');
+const pool = require('./pool');
+const log = require('../log').logger('marks');
 
 const router = express.Router();
 const kinds = new Set(['video', 'page', 'word']);
@@ -35,13 +37,40 @@ const validClientId = (value) => typeof value === 'string' && /^[\w-]{1,128}$/.t
 
 function saveMark(mark) {
   const clientId = validClientId(mark.clientId) ? mark.clientId : null;
-  const row = insert.get(
-    new Date().toISOString(), mark.kind, validTime(mark.t) ? mark.t : null,
-    clean(mark.text), clean(mark.prev), clean(mark.next), sources.has(mark.source) ? mark.source : 'none',
-    clean(mark.videoId), clean(mark.channelId), clean(mark.channel), clean(mark.title),
-    clean(mark.url, 4096), clean(mark.lang, 32), clean(mark.term, 60), clientId,
-  );
-  return (row || byClientId.get(clientId)).id;
+  const term = clean(mark.term, 60);
+  const context = clean(mark.text);
+  const source = sources.has(mark.source) ? mark.source : 'none';
+  const videoId = clean(mark.videoId);
+  const url = clean(mark.url, 4096);
+  const t = validTime(mark.t) ? mark.t : null;
+  db.exec('SAVEPOINT save_mark');
+  try {
+    const row = insert.get(
+      new Date().toISOString(), mark.kind, t, context, clean(mark.prev), clean(mark.next), source,
+      videoId, clean(mark.channelId), clean(mark.channel), clean(mark.title),
+      url, clean(mark.lang, 32), term, clientId,
+    );
+    if (row && term) {
+      const origin = mark.kind === 'word' ? 'dict' : 'mark';
+      // A pool failure must never lose or block the mark: isolate it in its own savepoint.
+      db.exec('SAVEPOINT pool_part');
+      try {
+        pool.add({ term, context, source, origin, videoId, url, t, markId: row.id });
+        db.exec('RELEASE pool_part');
+      } catch (poolError) {
+        db.exec('ROLLBACK TO pool_part');
+        db.exec('RELEASE pool_part');
+        log.warn(`pool.add failed, mark kept (${poolError.code || poolError.message})`);
+      }
+    }
+    const id = (row || byClientId.get(clientId)).id;
+    db.exec('RELEASE save_mark');
+    return id;
+  } catch (error) {
+    db.exec('ROLLBACK TO save_mark');
+    db.exec('RELEASE save_mark');
+    throw error;
+  }
 }
 
 router.post('/', (req, res) => {

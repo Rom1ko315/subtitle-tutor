@@ -19,6 +19,7 @@ const media = require('./local/media');
 const learning = require('./learning/routes');
 const journal = require('./learning/journal');
 const marks = require('./learning/marks');
+const pool = require('./learning/pool');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
@@ -70,6 +71,7 @@ app.use('/assess', learning.assess);
 app.use('/learning', learning.learning);
 app.use('/journal', journal);
 app.use('/marks', marks.router);
+app.get('/pool', (req, res) => res.json(pool.list(req.query.active === '1')));
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
