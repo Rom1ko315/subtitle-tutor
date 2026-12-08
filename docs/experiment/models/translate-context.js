@@ -19,7 +19,7 @@ function oldPrompts(tmp) {
   return require(file).local;
 }
 
-function observeModel(lm, modelKey) {
+function observeModel(lm, modelKey, { tutor = false } = {}) {
   const fetch = globalThis.fetch;
   const chat = lm.chat;
   let attempts;
@@ -53,7 +53,7 @@ function observeModel(lm, modelKey) {
     const attempt = attempts.at(-1);
     const request = JSON.parse(options.body);
     attempt.request = request;
-    verify(lm.state.textModel);
+    verify(tutor ? lm.state.tutorModel : lm.state.textModel);
     verify(request.model);
     const start = performance.now();
     try {
@@ -164,7 +164,8 @@ async function sentenceRequests({ sentences, fixture, direction, config, observe
   }
 }
 
-async function withModel(modelKey, run) {
+// tutor: also select the model for role tutor (review); LM Studio must hold it with context 8192.
+async function withModel(modelKey, run, { tutor = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-tutor-translate-context-'));
   process.env.ST_DATA_DIR = tmp;
   process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
@@ -175,18 +176,19 @@ async function withModel(modelKey, run) {
     const config = require('../../../subtitle-tutor/server/settings.js').get();
     Object.assign(config.lmstudio, {
       baseUrl: BASE, model: modelKey, modelMatch: modelKey,
-      // Only text is under test. Avoid a tutor selection and its separate context-length requirement.
-      tutorModelMatch: '\0', manageLoading: false,
+      // Text only by default: avoid a tutor selection and its separate context-length requirement.
+      tutorModelMatch: tutor ? modelKey : '\0', manageLoading: false,
     });
     const lm = require('../../../subtitle-tutor/server/lmstudio.js');
     db = require('../../../subtitle-tutor/server/learning/db.js').db;
     const router = require('../../../subtitle-tutor/server/router.js');
     await lm.refresh();
     if (!lm.state.reachable) throw new Error(lm.state.lastError);
-    if (lm.state.textModel !== modelKey || !lm.state.loadedModels.includes(modelKey)) {
+    if (lm.state.textModel !== modelKey || (tutor && lm.state.tutorModel !== modelKey) ||
+        !lm.state.loadedModels.includes(modelKey)) {
       throw new Error(`Load the exact LM Studio model key "${modelKey}" before running. Selected: ${lm.state.textModel ?? '(none)'}; loaded: ${lm.state.loadedModels.join(', ') || '(none)'}.`);
     }
-    observer = observeModel(lm, modelKey);
+    observer = observeModel(lm, modelKey, { tutor });
     return await run({ tmp, config, lm, router, observer });
   } finally {
     observer?.restore();

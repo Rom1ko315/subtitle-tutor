@@ -14,6 +14,7 @@
       <button id="btnOpenFile" class="icon" data-i18n-title="btn_open_file">📂</button>
       <button id="btnRecent" class="icon" data-i18n-title="recent_files">🕘</button>
       <button id="btnQuiz" class="icon hidden" data-i18n-title="btn_quiz">🧠</button>
+      <button id="btnReview" class="review-btn" data-i18n="review_btn"></button>
       <button id="btnProgress" class="icon" data-i18n-title="btn_progress">📈</button>
       <button id="btnReset" class="icon" data-i18n-title="btn_reset">↺</button>
       <button id="btnSettings" class="icon" data-i18n-title="btn_settings">⚙</button>
@@ -138,6 +139,14 @@
   </aside>
 
   <aside id="progress" class="settings progress hidden"></aside>
+
+  <aside id="review" class="settings review hidden">
+    <div class="settings-head">
+      <h2 data-i18n="review_title"></h2>
+      <button id="reviewClose" class="icon">✕</button>
+    </div>
+    <div id="reviewBody" aria-live="polite"></div>
+  </aside>
 
   <div id="dict" class="dict hidden"></div>
   <div id="recent" class="recent hidden"></div>

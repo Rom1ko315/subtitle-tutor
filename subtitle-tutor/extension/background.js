@@ -1,6 +1,6 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
-importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js');
+importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js', 'lib/scene.js');
 importScripts('lib/queue-response.js');
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -291,6 +291,35 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command === 'pause-listen') chrome.sidePanel.open({ tabId: t.id }).catch(() => {});
 });
 
+// ---------------- review: «▶ сцена» ----------------
+// A tab already holding the video seeks there and plays; otherwise the scene opens in a new tab.
+async function openScene({ url, t }) {
+  const { sceneStart, sceneUrl, sameVideo } = globalThis.ST_Scene;
+  if (typeof url !== 'string' || !url) return { ok: false };
+  const start = sceneStart(t);
+  // The open tab first (local-file player pages included); the url only for a new tab.
+  if (start != null) {
+    const tabs = (await chrome.tabs.query({})).filter((tab) => tab.url && sameVideo(tab.url, url));
+    tabs.sort((a, b) => Number(b.active) - Number(a.active));
+    for (const tab of tabs) {
+      const command = (cmd, value) => (tab.url.startsWith(PLAYER_URL)
+        ? chrome.runtime.sendMessage({ type: 'player:cmd', tabId: tab.id, cmd, value })
+        : chrome.tabs.sendMessage(tab.id, { type: 'cmd', cmd, value }, { frameId: 0 })).catch(() => null);
+      const reply = await command('seekTo', start);
+      if (!reply?.ok) continue;
+      // The scene plays: a paused video starts (no loop, no replay of its own).
+      await command('play');
+      await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      return { ok: true, seeked: true };
+    }
+  }
+  const target = sceneUrl(url, t, { playerUrl: PLAYER_URL });
+  if (!target) return { ok: false };
+  await chrome.tabs.create({ url: target });
+  return { ok: true, opened: true };
+}
+
 // ---------------- side panel lifetime ----------------
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'panel') return;
@@ -348,6 +377,10 @@ async function stopCapture() {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'bg:inject-content' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
     injectContent(msg.tabId).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'bg:open-scene' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
+    openScene(msg).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'cs:frame-candidate' || msg.type === 'cs:frame-owners' || msg.type === 'cs:owner-key') {

@@ -1,6 +1,6 @@
 {
   "model": "gemma-4-e4b-it-qat",
-  "at": "2026-12-08T14:53:18.954Z",
+  "at": "2026-12-08T17:59:02.701Z",
   "mode": "current",
   "cases": [
     {
@@ -172,7 +172,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": [],
-      "ms": 1732.4360000000001,
+      "ms": 1513.9034,
       "retries": 0,
       "attempts": [
         {
@@ -209,9 +209,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 101,
-          "httpMs": 1724.5286999999998,
+          "httpMs": 1504.1137999999999,
           "text": "1. моя тётя сняла маленькую студию в новом\n2. здании, однако оно было другим — это была частная\n3. библиотека, а не общественная\n4. они хранили старые газеты на чердаке. Однажды\n5. лопнула труба и затопило нижние\n6. полки.\n7. мы больше туда не ходили той зимой,\n8. и никто об этом больше не упомянул.",
-          "ms": 1731.0498
+          "ms": 1512.5112
         }
       ]
     },
@@ -363,7 +363,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": [],
-      "ms": 1001.9913000000001,
+      "ms": 1035.8823,
       "retries": 0,
       "attempts": [
         {
@@ -400,9 +400,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 67,
-          "httpMs": 994.7476000000001,
+          "httpMs": 1019.5275999999999,
           "text": "1. under the bridge we noticed an old\n2. mill next to a stone\n3. fence then they dug up from the ground\n4. oxidized copper\n5. coin and took it\n6. home\n7. that winter we never went back there again\n8. and no one ever spoke of it again",
-          "ms": 1001.548
+          "ms": 1035.4848
         }
       ]
     },
@@ -447,7 +447,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 163.8188,
+      "ms": 176.24569999999994,
       "retries": 0,
       "attempts": [
         {
@@ -484,9 +484,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 7,
-          "httpMs": 159.82369999999992,
+          "httpMs": 168.57670000000007,
           "text": "Она сделала это.",
-          "ms": 163.55830000000014
+          "ms": 175.96820000000025
         }
       ]
     },
@@ -527,7 +527,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 250.8787000000002,
+      "ms": 265.92650000000003,
       "retries": 0,
       "attempts": [
         {
@@ -564,9 +564,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 13,
-          "httpMs": 242.88779999999997,
+          "httpMs": 248.14110000000028,
           "text": "This is one version of the story about the missing marble.",
-          "ms": 250.82299999999987
+          "ms": 265.8687
         }
       ]
     },
@@ -631,7 +631,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": [],
-      "ms": 581.0434,
+      "ms": 596.9549000000002,
       "retries": 0,
       "attempts": [
         {
@@ -668,9 +668,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 36,
-          "httpMs": 567.5885000000003,
+          "httpMs": 583.0160000000001,
           "text": "1. Сова сидела над входом.\n2. Я оставил зонт на скамейке.\n3. Охранник протянул мне фонарь.",
-          "ms": 580.9402
+          "ms": 596.7905999999998
         }
       ]
     },
@@ -735,7 +735,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": [],
-      "ms": 493.4925000000003,
+      "ms": 501.19109999999955,
       "retries": 0,
       "attempts": [
         {
@@ -772,9 +772,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 30,
-          "httpMs": 485.16929999999957,
+          "httpMs": 497.8309999999997,
           "text": "1. An aquarium stood at the entrance.\n2. A compass lay on the table.\n3. The guide brought us two towels.",
-          "ms": 493.3956999999996
+          "ms": 501.03690000000006
         }
       ]
     },
@@ -816,7 +816,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 208.39769999999953,
+      "ms": 225.1902,
       "retries": 0,
       "attempts": [
         {
@@ -853,9 +853,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 10,
-          "httpMs": 203.79440000000068,
+          "httpMs": 204.82669999999962,
           "text": "Замена колеса была проще простого.",
-          "ms": 208.33449999999993
+          "ms": 225.14069999999992
         }
       ]
     },
@@ -900,7 +900,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 301.3612999999996,
+      "ms": 306.5087999999996,
       "retries": 0,
       "attempts": [
         {
@@ -937,9 +937,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 17,
-          "httpMs": 291.2449000000006,
+          "httpMs": 293.5055000000002,
           "text": "Лео проболтался о вечеринке-сюрпризе.",
-          "ms": 301.3113999999996
+          "ms": 306.46099999999933
         }
       ]
     },
@@ -985,7 +985,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 222.41700000000037,
+      "ms": 216.22659999999996,
       "retries": 0,
       "attempts": [
         {
@@ -1022,9 +1022,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 11,
-          "httpMs": 215.32690000000002,
+          "httpMs": 208.84310000000005,
           "text": "Номер в отеле стоил целое состояние.",
-          "ms": 222.36299999999937
+          "ms": 216.16980000000058
         }
       ]
     },
@@ -1067,7 +1067,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 283.48189999999977,
+      "ms": 283.4939999999997,
       "retries": 0,
       "attempts": [
         {
@@ -1104,9 +1104,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 15,
-          "httpMs": 271.28020000000015,
+          "httpMs": 278.04519999999957,
           "text": "Я был на седьмом небе, когда Марта позвонила.",
-          "ms": 283.40940000000046
+          "ms": 283.40769999999975
         }
       ]
     },
@@ -1151,7 +1151,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 201.27989999999954,
+      "ms": 213.33130000000074,
       "retries": 0,
       "attempts": [
         {
@@ -1188,9 +1188,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 9,
-          "httpMs": 195.01890000000003,
+          "httpMs": 194.60360000000037,
           "text": "Keep quiet until the contract is signed.",
-          "ms": 201.20229999999992
+          "ms": 213.27090000000044
         }
       ]
     },
@@ -1234,7 +1234,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 209.3116999999993,
+      "ms": 223.23269999999957,
       "retries": 0,
       "attempts": [
         {
@@ -1271,9 +1271,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 11,
-          "httpMs": 206.8170999999993,
+          "httpMs": 216.40260000000035,
           "text": "The news about the move came out of nowhere.",
-          "ms": 209.26510000000053
+          "ms": 223.18219999999928
         }
       ]
     },
@@ -1316,7 +1316,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 350.3110999999999,
+      "ms": 357.1334999999999,
       "retries": 0,
       "attempts": [
         {
@@ -1353,9 +1353,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 20,
-          "httpMs": 333.4863000000005,
+          "httpMs": 336.15930000000026,
           "text": "We were only a minute late, don't make a mountain out of a molehill.",
-          "ms": 350.22769999999946
+          "ms": 356.9335000000001
         }
       ]
     },
@@ -1400,7 +1400,7 @@
       "provider": "gemma",
       "fallback": null,
       "unsure": false,
-      "ms": 275.201,
+      "ms": 283.6104999999998,
       "retries": 0,
       "attempts": [
         {
@@ -1437,9 +1437,9 @@
           "reasoning": "",
           "finish": "stop",
           "tokens": 15,
-          "httpMs": 262.22530000000006,
+          "httpMs": 269.6855999999998,
           "text": "The contractor did a sloppy job, and the roof is leaking again.",
-          "ms": 275.10000000000036
+          "ms": 283.3760000000002
         }
       ]
     }

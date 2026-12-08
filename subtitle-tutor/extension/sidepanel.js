@@ -4,6 +4,7 @@
 import { t, setLang, applyI18n } from './i18n.js';
 import { PcmCapture, Vad, encodeWav, Player } from './audio.js';
 import { createLearning } from './learning-panel.js';
+import { createReview } from './review-panel.js';
 import { createTabAsr } from './tabasr.js';
 import './lib/video-id.js';
 
@@ -2157,6 +2158,9 @@ const learning = createLearning({
   features: () => features || {},
 });
 
+// «Разбор» of the marks (review-panel.js).
+const review = createReview({ api });
+
 async function main() {
   await loadSettings();
   applyI18n();
@@ -2211,6 +2215,7 @@ async function main() {
   }, 60_000);
   pollStatus();
   learning.start();
+  review.start();
   api('/voices', undefined, { timeoutMs: 15000 }).then((r) => fillVoices(r.voices)).catch(() => {});
   if (S.micMode === 'handsfree') setHandsFree(true);
 }

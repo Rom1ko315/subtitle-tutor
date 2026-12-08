@@ -20,6 +20,7 @@ const learning = require('./learning/routes');
 const journal = require('./learning/journal');
 const marks = require('./learning/marks');
 const pool = require('./learning/pool');
+const review = require('./learning/review');
 const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const streamAsr = require('./stream-asr');
@@ -72,6 +73,8 @@ app.use('/learning', learning.learning);
 app.use('/journal', journal);
 app.use('/marks', marks.router);
 app.get('/pool', (req, res) => res.json(pool.list(req.query.active === '1')));
+// /review/run and /review/last; the legacy POST /review (chat-style review) falls through below.
+app.use('/review', review.router);
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {

@@ -48,7 +48,7 @@ function withLock(key, fn) {
 
 // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
 const CLAUDE_TASKS = ['evaluate', 'summary', 'insight'];
-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize', 'review-marks', 'review-check']);
 const TUTOR_TASKS = new Set(['chat', 'review']);
 
 function allowsClaude(task, config) {
@@ -515,6 +515,17 @@ async function conversation(req, task) {
   });
 }
 
+// Structured review of marks (learning/review.js): local model only, raw text back; the caller validates.
+// Own task name: the legacy chat-style 'review' keeps its tutor routing and diag stats.
+// An empty answer comes back as '' so the caller can retry it like broken JSON.
+// task: 'review-marks' (the review) or 'review-check' (the recognition check before it).
+function reviewMarks({ system, user, signal, task = 'review-marks', role = 'tutor', maxTokens = 900, temperature = 0, timeoutMs = 60000 }) {
+  if (task !== 'review-marks' && task !== 'review-check') throw new Error('unknown review task');
+  return run(task, {
+    local: () => gemma(system, user, { role, maxTokens, temperature, timeoutMs, signal, allowEmpty: true }),
+  }, signal);
+}
+
 const chat = (req) => conversation(req, 'chat');
 const review = (req) => conversation(req, 'review');
 
@@ -560,5 +571,5 @@ function videoInfo(videoId) {
 
 module.exports = {
   translate, translateLines, translateSentence, cleanup, segment, dictionary, summarize, chat, review, proactive, reset, videoInfo,
-  wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt,
+  wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt, reviewMarks,
 };

@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS marks (
   title TEXT, url TEXT, lang TEXT, term TEXT, reviewed_at TEXT, review_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY, created_at TEXT, mark_ids TEXT, result TEXT, model TEXT, ms INTEGER
+);
 `);
 
 db.exec('BEGIN IMMEDIATE');

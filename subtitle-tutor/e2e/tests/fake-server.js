@@ -28,6 +28,8 @@ async function startFakeServer() {
   const markIds = new Map();
   let cues = streamLines;
   let nextMarkId = 1;
+  let reviewReply = { empty: true };
+  let lastReview = { none: true };
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
       res.writeHead(403).end();
@@ -119,6 +121,13 @@ async function startFakeServer() {
         response = { translation: reply?.text ?? to.toUpperCase() + ': ' + text, unsure: !!reply?.unsure };
         break;
       }
+      case '/review/run':
+        response = reviewReply;
+        if (reviewReply.id) lastReview = reviewReply;
+        break;
+      case '/review/last':
+        response = lastReview;
+        break;
       case '/translate/reset':
         response = { ok: true, lines: 1, sentences: 0 };
         break;
@@ -136,6 +145,7 @@ async function startFakeServer() {
   return {
     ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
     setStreamLines(lines) { cues = lines; },
+    setReviewReply(reply) { reviewReply = reply; },
     setTranslationReplies(text, replies) { translationReplies.set(text, replies.slice()); },
     setUnavailable(path, down) {
       if (down) unavailable.add(path);

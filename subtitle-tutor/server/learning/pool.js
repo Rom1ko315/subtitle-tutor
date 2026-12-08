@@ -168,6 +168,18 @@ function add({ term, context = null, source = null, origin = 'mark', videoId = n
   }
 }
 
+// One more own scene for a term, without touching the pool item itself.
+function addExample({ term, context = null, videoId = null, url = null, t = null, markId }) {
+  const norm = termNorm(term);
+  if (!norm || markId == null) return;
+  const { db } = require('./db');
+  db.prepare(`
+    INSERT INTO pool_examples (term_norm, mark_id, video_id, url, t, context, added_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(term_norm, mark_id) DO NOTHING
+  `).run(norm, markId, videoId, url, t, context, new Date().toISOString());
+}
+
 function previousExample(term, excludeVideoId) {
   const { db } = require('./db');
   const row = db.prepare(`
@@ -194,4 +206,4 @@ function list(active) {
     : db.prepare('SELECT * FROM pool ORDER BY last_mark_at DESC, id DESC LIMIT 500').all();
 }
 
-module.exports = { init, termNorm, add, previousExample, counts, list, retireAfter };
+module.exports = { init, termNorm, add, addExample, previousExample, counts, list, retireAfter };

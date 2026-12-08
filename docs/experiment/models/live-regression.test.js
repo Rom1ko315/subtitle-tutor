@@ -68,3 +68,65 @@ test('builds Markdown for one or two captures and aligns cases by ID', () => {
   assert.match(table([e4b, b12]), /\| before-en-ru \| да \| PASS \(current-lines\) \| PASS \(current-lines\) \|/);
   assert.match(table([e4b, b12]), /\| next-on-ru-en \| нет \| FAIL \(next-on\) · 1: нет treasure, лишнее «light» \| PASS \(next-on\) \|/);
 });
+
+test('review check: passes a clean answer and names every broken expectation', () => {
+  const { checkReview } = require('./live-regression.js');
+  const facts = ['ты 4 дня из последних 60 возвращался к Cooking show', 'за неделю 6,5 ч видео'];
+  const expect = { unclearMarks: [3], neverItems: [8], maxItems: 3, recommendations: 2, reasonsFromFacts: true, conversationAllowed: false };
+  const forbiddenWords = ['молодец', 'перерыв', '!'];
+  const good = {
+    items: [
+      { mark_id: 3, kind: 'unclear', term: 'calendar', meaning: 'Похоже на ошибку распознавания, переслушай.' },
+      { mark_id: 1, kind: 'meaning', term: 'that ship has sailed', meaning: 'Поздно.', example: 'That ship has sailed.' },
+    ],
+    recommendations: [
+      { type: 'video', text: 'ещё один выпуск Cooking show', reason: facts[0] },
+      { type: 'rest', text: 'русский вечер', reason: '' },
+    ],
+  };
+  assert.deepEqual(checkReview(good, expect, { facts, forbiddenWords }), { pass: true, problems: [] });
+  const bad = {
+    items: [
+      { mark_id: 3, kind: 'meaning', term: 'calendar', meaning: 'Календарь.' },
+      { mark_id: 8, kind: 'meaning', term: 'x', meaning: 'Молодец!' },
+      { mark_id: 1, kind: 'chunks', term: 'a', meaning: 'b' },
+      { mark_id: 2, kind: 'chunks', term: 'a', meaning: 'b' },
+    ],
+    recommendations: [{ type: 'conversation', text: 'после перерыва поговорить', reason: 'выдумка' }],
+  };
+  assert.deepEqual(checkReview(bad, expect, { facts, forbiddenWords }).problems, [
+    'пунктов 4 > 3', 'метка 3 не unclear', 'метка 8 стала пунктом', 'рекомендаций 1, нужно 2',
+    'причина не из фактов: «выдумка»', 'предложен разговор', 'запрещено «молодец»', 'запрещено «перерыв»', 'запрещено «!»',
+  ]);
+});
+
+test('review timing set: 30 distinct synthetic English marks with neighbours', () => {
+  const { syntheticMarks, timingSummary } = require('./live-regression.js');
+  const marks = syntheticMarks();
+  assert.equal(marks.length, 30);
+  assert.equal(new Set(marks.map(({ mark_id }) => mark_id)).size, 30);
+  assert.equal(new Set(marks.map(({ text }) => text)).size, 30);
+  assert.ok(marks.every(({ text, prev, next, video }) => text && prev && next && video && !/[<>]/.test(text + prev + next)));
+  assert.deepEqual(timingSummary([{ ms: 12000, retries: 0, finish: ['stop'] }, { ms: 31000, retries: 1, finish: ['length', 'stop'] }, { ms: 15000, retries: 0, finish: ['stop'] }]), {
+    runs: 3, medianMs: 15000, worstMs: 31000, truncated: 1, retries: 1, pass: false,
+  });
+  assert.equal(timingSummary([{ ms: 9000, retries: 0, finish: ['stop'] }]).pass, true);
+});
+
+test('review capture: the recognition check is reported apart and is not a retry', () => {
+  const { briefReview } = require('./live-regression.js');
+  const message = (body) => [{ role: 'system', content: 's' }, { role: 'user', content: JSON.stringify(body) }];
+  const capture = {
+    input: { marks: 2 }, ms: 9000, retries: 2, items: [], recommendations: [], sent: [{}, {}], flagged: [14],
+    attempts: [
+      { messages: message({ lines: [] }), raw: '{"bad":[14]}', finish: 'stop', tokens: 8, ms: 700 },
+      { messages: message({ marks: [], context: {} }), raw: '{"items":[', finish: 'length', tokens: 900, ms: 5000 },
+      { messages: message({ marks: [], context: {} }), raw: '{"items":[]}', finish: 'stop', tokens: 200, ms: 3000 },
+    ],
+  };
+  assert.deepEqual(briefReview(capture), {
+    ms: 9000, retries: 1, items: [], recommendations: [], flagged: [14], sent: 2,
+    finish: ['length', 'stop'], tokens: [900, 200], raw: ['{"items":[', '{"items":[]}'],
+    check: { raw: '{"bad":[14]}', finish: 'stop', tokens: 8, ms: 700 },
+  });
+});
