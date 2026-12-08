@@ -305,6 +305,36 @@ test('repeat start is idempotent per video and day; first_marks ignores earlier 
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM repeats WHERE video_id = 'idem'").get().n, 2);
 });
 
+test('repeat journal «стало» counts only marks inside the session: before the next start and within 6 hours', async () => {
+  mark({ ageDays: 30, t: 1, videoId: 'ses' });
+  await call('POST', '/repeat/start', { videoId: 'ses' });
+  const hour = DAY / 24;
+  const startedAt = (ago) => store.db.prepare("UPDATE repeats SET started_at = ? WHERE video_id = 'ses'").run(new Date(Date.now() - ago).toISOString());
+  startedAt(7 * hour); // the session began 7 hours ago, so it ended 1 hour ago
+  mark({ ageDays: 6 / 24, t: 2, videoId: 'ses' }); // 1 hour after the start: inside
+  mark({ ageDays: 0, t: 3, videoId: 'ses' }); // 7 hours after the start: outside
+  mark({ ageDays: 0, t: 4, videoId: 'ses' }); // outside
+  assert.equal((await call('GET', '/repeat/journal')).body.lines[0], 'Title: было 1 метка → стало 1 метка');
+});
+
+test('a newer repeat of the same video closes the older session at its start', async () => {
+  mark({ ageDays: 30, t: 1, videoId: 'ses2' });
+  await call('POST', '/repeat/start', { videoId: 'ses2' });
+  mark({ ageDays: 0, t: 2, videoId: 'ses2' });
+  mark({ ageDays: 0, t: 3, videoId: 'ses2' });
+  store.db.prepare("UPDATE repeats SET day = '2000-01-01' WHERE video_id = 'ses2'").run();
+  await call('POST', '/repeat/start', { videoId: 'ses2' });
+  mark({ ageDays: 0, t: 4, videoId: 'ses2' });
+  const lines = (await call('GET', '/repeat/journal')).body.lines.filter((line) => line.includes('было 1 метка'));
+  assert.equal(lines[0], 'Title: было 1 метка → стало 1 метка'); // the new session
+  assert.equal(lines[1], 'Title: было 1 метка → стало 2 метки'); // the old session, not 3
+});
+
+test('marks.lateTextViaPlayer is on in config.json (the player path runs for blind marks)', () => {
+  const config = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'config.json'), 'utf8'));
+  assert.equal(config.marks.lateTextViaPlayer, true);
+});
+
 test('markdown strip keeps content: numbers with a dot, single bullets and underscores in words', async (t) => {
   stubModel(t, 'It was 1990. A year later, snake_case stayed. 2 * 3 is six.');
   assert.equal((await call('POST', '/conversation', { message: 'hi' })).body.reply, 'It was 1990. A year later, snake_case stayed. 2 * 3 is six.');

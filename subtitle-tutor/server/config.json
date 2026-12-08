@@ -13,7 +13,7 @@
   },
   "marks": {
     "tabCaptureLagSec": 3,
-    "lateTextViaPlayer": false
+    "lateTextViaPlayer": true
   },
   "pool": {
     "retireAfter": 8

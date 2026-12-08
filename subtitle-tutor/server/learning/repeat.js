@@ -6,6 +6,7 @@
 const express = require('express');
 
 const DAY_MS = 86_400_000;
+const SESSION_MS = 6 * 3_600_000;
 const KINDS = new Set(['repeat', 'control']);
 const router = express.Router();
 const plural = new Intl.PluralRules('ru');
@@ -19,6 +20,9 @@ function init(db) {
       day TEXT, kind TEXT DEFAULT 'repeat', start_mark_id INTEGER DEFAULT 0
     );
   `);
+  if (!db.prepare('PRAGMA table_info(repeats)').all().some(({ name }) => name === 'started_at')) {
+    db.exec('ALTER TABLE repeats ADD COLUMN started_at TEXT');
+  }
 }
 
 const store = () => require('./db');
@@ -48,8 +52,8 @@ function start(videoId, kind = 'repeat') {
   if (same) return { videoId: id, firstMarks: same.first_marks };
   const first = db.prepare('SELECT first_marks FROM repeats WHERE video_id = ? ORDER BY id LIMIT 1').get(id);
   const firstMarks = first ? first.first_marks : n;
-  db.prepare('INSERT INTO repeats (video_id, first_marks, repeat_marks, day, kind, start_mark_id) VALUES (?, ?, 0, ?, ?, ?)')
-    .run(id, firstMarks, day(), repeatKind, last);
+  db.prepare('INSERT INTO repeats (video_id, first_marks, repeat_marks, day, kind, start_mark_id, started_at) VALUES (?, ?, 0, ?, ?, ?, ?)')
+    .run(id, firstMarks, day(), repeatKind, last, new Date().toISOString());
   return { videoId: id, firstMarks };
 }
 
@@ -57,11 +61,15 @@ function start(videoId, kind = 'repeat') {
 // «<newest title of the video>: было N меток → стало M», or «повтор: …» when the video has no title.
 function journal(limit = 20) {
   const { db } = store();
-  const count = db.prepare("SELECT COUNT(*) AS n FROM marks WHERE kind = 'video' AND video_id = ? AND id > ?");
+  // The session: marks after this start and before the earliest of the next start of the same video and start + 6 hours.
+  const count = db.prepare("SELECT COUNT(*) AS n FROM marks WHERE kind = 'video' AND video_id = ? AND id > ? AND id <= ? AND created_at < ?");
+  const nextStart = db.prepare('SELECT start_mark_id FROM repeats WHERE video_id = ? AND id > ? ORDER BY id LIMIT 1');
   const titleOf = db.prepare("SELECT title FROM marks WHERE video_id = ? AND TRIM(COALESCE(title, '')) <> '' ORDER BY id DESC LIMIT 1");
   const save = db.prepare('UPDATE repeats SET repeat_marks = ? WHERE id = ?');
   return db.prepare('SELECT * FROM repeats ORDER BY id DESC LIMIT ?').all(limit).map((row) => {
-    const { n } = count.get(row.video_id, row.start_mark_id);
+    const next = nextStart.get(row.video_id, row.id);
+    const endTime = row.started_at ? new Date(Date.parse(row.started_at) + SESSION_MS).toISOString() : '9999';
+    const { n } = count.get(row.video_id, row.start_mark_id, next ? next.start_mark_id : Number.MAX_SAFE_INTEGER, endTime);
     if (n !== row.repeat_marks) save.run(n, row.id);
     const title = String(titleOf.get(row.video_id)?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
     return `${title || 'повтор'}: было ${marksWord(row.first_marks)} → стало ${marksWord(n)}`;
