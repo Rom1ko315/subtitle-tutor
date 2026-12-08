@@ -735,7 +735,7 @@ Spec: rework plan step 9.
 
 Spec: rework plan step 11.
 
-До начала задачи 12 решить, где разместить разговор, если боковая панель будет только для диагностики и настроек. [Решение владельца и открытый вопрос](../../subtitle-tutor/HANDOFF.md#отображение-и-панель).
+~~До начала задачи 12 решить, где разместить разговор~~ — решено владельцем 2026-12-08: в боковой панели.
 
 - Conversation prompt (role `tutor`): replies in English, 1–2 corrections per learner turn as a
   natural recast (no lectures), uses up to 2 active pool terms naturally, no evaluation, no `eval`,

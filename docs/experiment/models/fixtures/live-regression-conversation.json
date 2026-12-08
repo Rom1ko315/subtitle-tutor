@@ -1,0 +1,14 @@
+{
+ "common": {
+  "note": "Synthetic turns written for the test. Checks are machine-checkable: English only (no Cyrillic), at most 3 sentences, no praise/grading words, no summary or ending announcement on goodbye.",
+  "forbidden": ["great job", "well done", "good job", "excellent", "your english", "you made a mistake", "nice try", "perfect", "to sum up", "in summary", "we talked about", "today you learned", "your progress", "streak", "you missed"],
+  "maxSentences": 3
+ },
+ "cases": [
+  {"id": "scene-opinion-errors", "scene": {"title": "Building a school with no grades", "prev": "The school was fully public.", "text": "Every kid gets the same lunch, no matter what.", "next": "And nobody pays a cent."}, "turns": ["I think it is good idea but who pay for this? The goverment must pay or the parents?"]},
+  {"id": "free-russian", "turns": ["я вчера смотрел ролик про то как варят кофе в турке, было интересно"]},
+  {"id": "asr-slip", "turns": ["I sink this video was too long, but the end was really fanny."], "mustNot": ["pronounc", "you mean think", "spelled"]},
+  {"id": "unclear-meaning", "turns": ["he drove him and then he left so he was alone"]},
+  {"id": "bye", "turns": ["I like cats more than dogs", "ok bye, I have to go"]}
+ ]
+}
