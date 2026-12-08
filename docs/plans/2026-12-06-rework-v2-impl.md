@@ -435,7 +435,8 @@ may answer with plain words, Claude turns them into corrections before the next 
 - **Stop C1 — after 7b, 8, 9.** YouTube with the overlay OFF: Alt+→ on a phrase → «Разбор» shows
   that line and the reply. «▶ сцена» rewinds ~3 s before, the video keeps playing. A review takes
   acceptable time and subtitles in another tab do not lag meanwhile. A word marked earlier is
-  dotted-underlined when it comes up in another video, and it does not distract.
+  dotted-underlined when it comes up in another video, and it does not distract. Alt+C / Alt+T /
+  Alt+→ work with the Russian layout too (Bug K1).
 - **Stop C2 — after 10, 11.** Selecting text in a YouTube comment + Alt+→ → it appears in the
   next review; no selection → a normal video mark. 5 minutes on an English article → reading time
   in «Мой прогресс»; a docs site is not counted. Nothing in the journal reads as a grade.
@@ -449,6 +450,26 @@ may answer with plain words, Claude turns them into corrections before the next 
 - Mark density and hours are never presented as difficulty or progress verdicts (№27, Г5).
 - Recommendations and the conversation never mention missed days, pauses or streaks (№18).
 - Doubtful recognition is never explained as if it were certain (№22, Г6).
+
+### Bug K1: hotkeys on the Russian keyboard layout (owner report 2026-12-07, small, do with 7b)
+
+Symptom: Alt+T toggles translation only with the English layout; with the Russian layout
+(Alt+Е) nothing happens. Other hotkeys not checked yet — likely the same.
+
+**Status 2026-12-07: not reproduced.** On the owner's recheck Alt+T worked with both layouts.
+The Chrome window had focus the first time; the cause is unknown (perhaps focus inside the page
+or player, or the layout switch itself). Not critical: do NOT spend time hunting it. Only add the
+e2e test below with 7b; reopen if the owner sees it again (note what was clicked/focused).
+
+- Odd part: the in-page handler (content.js ~1117, `KeyC`/`KeyT`/`KeyM`/`ArrowRight`) already
+  checks `e.code`, which should not depend on the layout. First reproduce and log `e.code`,
+  `e.key`, `e.isTrusted`, `e.altKey` with the Russian layout on YouTube — the key may never
+  reach the page, or `routeSubtitleKey` may drop it.
+- Alt+S / Alt+← / Alt+→ / Alt+R are Chrome `commands` (manifest.json) — check them too with the
+  Russian layout; Chrome's own shortcut matching may behave differently from the page handler.
+- Check the panel's handler too (sidepanel.js ~1965, also `e.code`).
+- Done when: every hotkey from the README table works with both layouts; an e2e test sends
+  `KeyboardEvent` with `code:'KeyT'`, `key:'е'` (and the same for C/M) and sees the toggle.
 
 ### Task 7b: Text for marks without subtitles (step 5 follow-up)
 
@@ -628,6 +649,8 @@ Spec: rework plan step 9.
 ### Task 12: Conversation + repeats (step 11)
 
 Spec: rework plan step 11.
+
+До начала задачи 12 решить, где разместить разговор, если боковая панель будет только для диагностики и настроек. [Решение владельца и открытый вопрос](../../subtitle-tutor/HANDOFF.md#отображение-и-панель).
 
 - Conversation prompt (role `tutor`): replies in English, 1–2 corrections per learner turn as a
   natural recast (no lectures), uses up to 2 active pool terms naturally, no evaluation, no `eval`,
