@@ -436,6 +436,27 @@ Alt+R).
 > - **Reports and process publication** by script at the stops only.
 > - Rename the planned `lib/sentence.js` (Task 10) to `lib/reading-sentence.js`: `lib/sentences.js`
 >   already exists (sentence mode of the translation).
+>
+> **Overrides, part 2 (decisions audit of 2026-12-08, `docs/experiment/owner-decisions.md` «Свод»).**
+> - **Owner's viewing history never enters the repo or a published folder.** Real marks, review
+>   answers on them and timings live only in `.superpowers/private/` (git-ignored, outside every
+>   plan folder that `publish-run.js collect` reads); files there are named `private-*`. Plans,
+>   briefs, journals and the experiment reports get anonymised statistics only. Codex briefs never
+>   contain real marks.
+> - **Restrictions of 2026-12-07 apply to every Wave C task:** no change to global LM Studio settings;
+>   nothing about the owner's other projects or other uses of LM Studio (see the local secrets
+>   file); Codex stays inside the repo; no refactoring of the server shutdown code beyond its own task.
+> - **Temperature:** review (Task 9) 0 — a single structured answer; conversation (Task 12) 0.5.
+> - **Process:** at most 3 Codex rounds per task, one level of agent calls, nothing irreversible
+>   through a chain; a local tag after each task (`c-7b`, `c-8a`, `c-9`, …), never pushed.
+> - **Reports:** the living report is updated during the work; `publish-run.js collect/verify` and
+>   the commit of the published process happen at the stops; push only when the owner asks.
+> - **Stop message:** one message in Russian, short: done / what to check live (steps, what to see) /
+>   owner decisions with a recommendation / what Claude decided itself (link to the journal). This
+>   replaces «1-screen checklist».
+> - **Old text below that these overrides replace** (stops C2/C3, «branch rework-v2», «one model
+>   gemma-4-12b», «Each task ends with commits on rework-v2») is kept for history only; briefs for
+>   Codex quote the overrides, not the replaced lines.
 
 Corrected 2026-12-07 from `docs/ideas/` (Astra ideas №…, similar-projects Б…/Г…; Gemini digest
 reviewed by Claude Code). Order: 7b, 8, 9, 10, 11, 12.
@@ -491,8 +512,9 @@ e2e test below with 7b; reopen if the owner sees it again (note what was clicked
 - Alt+S / Alt+← / Alt+→ / Alt+R are Chrome `commands` (manifest.json) — check them too with the
   Russian layout; Chrome's own shortcut matching may behave differently from the page handler.
 - Check the panel's handler too (sidepanel.js ~1965, also `e.code`).
-- Done when: every hotkey from the README table works with both layouts; an e2e test sends
-  `KeyboardEvent` with `code:'KeyT'`, `key:'е'` (and the same for C/M) and sees the toggle.
+- Done when (2026-12-08, e2e only): an e2e test sends `KeyboardEvent` with `code:'KeyT'`,
+  `key:'е'` (and the same for C/M) and sees the toggle. ~~every hotkey from the README table works
+  with both layouts~~ (replaced: not reproduced, do not hunt).
 
 ### Task 7b: Text for marks without subtitles (step 5 follow-up)
 
@@ -569,6 +591,12 @@ Spec: rework plan step 7.
 > (synthetic marks; real marks only in the git-ignored ledger) and adds review cases to the live
 > regression set. Start with a limit of 30 marks per review (E4B, context 8192, JSON schema) instead
 > of 60; raise only if measurements allow. Depends on 7b and 8a, not on 8b.
+>
+> Also (audit): check all three item kinds on E4B (`meaning`, `chunks`, `unclear`), with synthetic marks
+> for any kind missing among real ones (owner 2026-12-07). Temperature 0. The optional retention file is
+> NOT git-tracked: `server/tutor/private/` is git-ignored and its content never printed (roadmap §10; the
+> repo is public). Mark density stays never a reason to call a video too hard (plan rule; the roadmap's
+> «warn on high density» is replaced — question for C1).
 
 Spec: rework plan step 6, roadmap §9.
 
@@ -688,7 +716,7 @@ Spec: rework plan step 9.
 
 ### Task 12: Conversation + repeats (step 11)
 
-> **2026-12-08 (owner):** the conversation stays in the side panel as an exception to «panel = settings
+> **2026-12-08 (owner):** decided — the conversation stays in the side panel as an exception to «panel = settings
 > and diagnostics». Prompt first on the real E4B (as Task 9). Reconcile `config.json routing.chat:
 > "claude"` with `claudeEnabled:false` (local E4B) in this task.
 
@@ -732,11 +760,14 @@ rebuilding the panel.
 - Per video language (en/ru) defaults, remembered per language when changed in the panel: Russian
   videos — «Оригинал» off, «Перевод» as chosen; English videos — «Оригинал» on.
 - The translation label depends on the video language: «на русский» / «на английский».
-- Alt+C toggles «Оригинал», Alt+T toggles «Перевод» for the current video (no new key); the per-channel
-  memory of Alt+C keeps working where it exists, the per-language default applies otherwise.
+- Hotkeys per the owner's HANDOFF decision: one key for a quick on/off of the LAST chosen set
+  (reversible interpretation: Alt+C becomes that key; Alt+T toggles «Перевод» inside the set). A
+  checkbox «Запомнить для роликов на этом языке» stores the set as the default for the video language.
+  ⚠ Ask the owner at C1 before Task D starts: per-channel memory vs per-language default, and the keys.
 - Translation without the original line must work in both modes (sentence mode follows video time;
   line mode needs the line source running even when it is not shown).
-- Tests: unit for the defaults logic; e2e on video.html for the four combinations.
+- Tests: unit for the defaults logic; e2e on video.html for the four combinations, each for an
+  English AND a Russian video (both translation directions).
 
 ### Not in this plan (owner / later)
 
