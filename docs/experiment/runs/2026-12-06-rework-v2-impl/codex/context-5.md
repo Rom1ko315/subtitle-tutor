@@ -1,0 +1,11 @@
+- Server: in-process route tests pattern in server/test/quiet.test.js and server/test/local-only.test.js (temp ST_DATA_DIR / ST_LEARNING_DB set before requiring modules; server.js exports {app} and listens only when run directly).
+- config.json has `features` flags (Task 3) and `claudeEnabled:false`, `tutorProvider:"lmstudio"` (Task 4). Add the new `journal` block next to them.
+- learning/db.js: single db.exec with CREATE TABLE IF NOT EXISTS; add watch_log there the same way. Old `practice` table and learning-panel.js practiceTick stay untouched.
+- Extension: content.js currently reports only while the side panel is active (panelActive() heartbeat). Watch accounting must NOT depend on it. Extension pure logic goes to extension/lib/*.js classic scripts (globalThis.ST_<Name> + module.exports guard), listed in manifest content_scripts BEFORE content.js; node tests in server/test/*.test.js require them via relative path ../../extension/lib/...
+- MV3 service worker rule from the plan's Global constraints: queue in chrome.storage.session, flush via chrome.alarms (add "alarms" permission), long setInterval/setTimeout in the worker are not allowed.
+- A Playwright e2e harness comes in a LATER task (E1); do not create e2e tests now, but keep background flush in a named function so E1 can expose it for tests.
+- Server path helper `server/paths.js`: dataDir(), settingsFile(), logsDir(), tunedFile(), tmpDir() — use it for any new data file; never hardcode `__dirname/data`.
+- Test helpers: `server/test/helpers/server.js` startServer({env}) → {url, stop(), dataDir} (spawns a full server with temp ST_DATA_DIR, free port; env ST_SKIP_AUTOTUNE=1 supported). Prefer in-process unit tests: set process.env.ST_DATA_DIR / ST_LEARNING_DB to a fresh temp dir BEFORE requiring server modules (learning/db.js opens the DB at require time).
+- Unit tests: `cd subtitle-tutor\server; npm test` (= node --test "test/*.test.js"). Integration: `npm run test:integration` (test/integration/*.test.js). New unit test files must be named test/<name>.test.js.
+- Your sandbox cannot run the base Python / ffmpeg and .git is read-only; that is expected — the controller re-runs integration tests and commits. Do NOT modify .venv or install runtimes.
+- Extension id (stable, manifest "key"): kpamggeaafblehkjokfphbglobgbgbgm; CORS check in server/cors.js.

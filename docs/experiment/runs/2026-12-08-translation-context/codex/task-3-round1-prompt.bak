@@ -1,0 +1,40 @@
+You are implementing Task 3 of the plan docs\plans\2026-12-08-translation-context.md (overlay translation by Alt+T), in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-brief.md
+2. In docs\plans\2026-12-08-translation-context.md: the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+State: Tasks 1 and 2 are done (Task 2 may still be uncommitted in the working tree when you start — build on the working tree as it is). Read the current `ST_Sentences` API in extension/lib/sentences.js and the `[путь вне проекта]` route in server/server.js before writing code; use them as they ARE (names/semantics may have been refined: sentenceAt gap rules, no Next).
+
+Controller decisions and facts for Task 3:
+- Do NOT send `after` for sentences: the server ignores it by default (`translation.sentenceNext: false`), because on E4B the Next context made the model translate the next sentence instead of the target (measured). Send `before` = up to 2 previous sentences WITH their translations (only those already translated), plus `title`/`channel` of this video.
+- An answer of '' (e.g. a no-speech source like "[ __ ]" alone) means "nothing to show": store it as done, show nothing, do not retry.
+- `unsure: true` → show it, re-ask at most once 20 s later (same policy as line mode), then final until a reset.
+- Sentence mode must work for BOTH directions: English videos (transcript en → translation ru) and Russian videos (transcript ru → translation en). The spoken-language track may be manual OR auto (`kind: 'asr'`): the reported English video has ONLY auto-captions; YouTube's current English auto-captions are punctuated. Russian manual captions observed are punctuated too.
+- The overlay's ORIGINAL line source stays as it is (English manual captions, else Whisper). Only the translation under it switches to sentence mode. So on the reported video the original line is Whisper's while the translation comes from YouTube's auto-caption sentences — that is intended.
+- The `readTrack` PO-token fallback in yt_main.js may switch the player's captions on and back; reuse it as loadOverlay does; do not add new player-visible side effects.
+- Measured speed (E4B): ~1.0 s per English sentence, ~0.8 s per Russian one; ~20 sentences per 83 s of speech → about 20 s of model time per 83 s of video, so 60 s of prefetch keeps ahead even at 1.5×. Still keep one request at a time.
+- Hidden tab: no prefetch requests while document.hidden; resume on visibilitychange.
+- Keep the existing notices (local_busy / low_memory / down) for a failure of the FIRST sentence request the same way line mode does; do not turn Alt+T off for an `unsure` answer.
+- Add to the report a precise checklist of what must be verified live on real YouTube (EN auto-captions video, RU manual-captions video, seek, SPA navigation to the next video, translation toggled before/after subtitles on, panel reset button).
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.

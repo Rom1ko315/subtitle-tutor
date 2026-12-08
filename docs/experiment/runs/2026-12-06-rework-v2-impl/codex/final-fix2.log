@@ -1,0 +1,49 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24e49-5d45-7eb3-91b5-a079dc81812f
+--------
+user
+Re-review of your fix wave: all 11 items ADDRESSED (controller committed it as 458291c; all suites green). One NEW Important issue plus two tiny guards — fix them (working tree only, no git), run npm test, APPEND "Fix round 2" to final-fix-report.md, short status at the end.
+
+1. [Important] background.js postQueuedMarks (~148): a mark the server rejects with 4xx (validation, e.g. a word mark with an empty term) stays at the queue head forever and blocks every later mark. Rule: on a 4xx response drop that item (log a warning), continue with the next; keep the item and stop the flush only on network errors / timeouts / 5xx. Make the same rule explicit for the watch queue if it has the same shape. Add a test: if the queue logic is in background.js only, extract the decision (status → 'drop' | 'retry' | 'ok') into a pure function in extension/lib/ with a unit test, and extend the e2e fake server/marks spec: first mark answered 400, second 200 → second reaches the server.
+2. [Minor] Cap markQueue (e.g. 500 items, drop oldest with a warning).
+3. [Minor] background.js injectContent: guard `new URL(url)` for empty/invalid frame URLs (skip that frame instead of throwing).
+
+codex
+Проверю обе очереди и восстановление скриптов в открытых вкладках, затем внесу правки, запущу `npm test` и дополню отчёт.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command 'Get-Content -LiteralPath .superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md -Encoding UTF8 -Tail 13' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 178ms:
+`Fix Subtitle Tutor v2 final review findings`
+
+## Fix round 2
+
+- [x] 1. HTTP 4xx responses log a warning and remove the rejected mark or watch batch. The flush continues with the next request. Network errors, timeouts and HTTP 5xx keep entries queued for retry. The Playwright regression checks that a mark receiving 400 is followed by a distinct mark receiving 200. Evidence `subtitle-tutor/extension/background.js:57`, `subtitle-tutor/extension/background.js:105`, `subtitle-tutor/extension/background.js:173`, `subtitle-tutor/extension/lib/queue-response.js:2`, `subtitle-tutor/server/test/queue-response.test.js:7`, `subtitle-tutor/e2e/tests/fake-server.js:61`, `subtitle-tutor/e2e/tests/marks.spec.js:94`.
+- [x] 2. The mark queue retains the newest 500 entries and logs a warning when it evicts older entries. An in-flight response removes its own client ID even if the limit has already evicted that ID. Evidence `subtitle-tutor/extension/background.js:147`, `subtitle-tutor/extension/background.js:160`, `subtitle-tutor/extension/background.js:173`.
+- [x] 3. Late injection skips empty and malformed frame URLs during YouTube frame selection. Evidence `subtitle-tutor/extension/background.js:192`.
+
+| Command | Output |
+| --- | --- |
+| `cd subtitle-tutor/server; npm test` | `tests 85, pass 85, fail 0, skipped 0` |
+| `node --check` on all changed JavaScript | `5 files, 0 failures` |
+| `cd subtitle-tutor/e2e; npx --no-install playwright test --list` | `Total: 16 tests in 5 files`. Chromium execution remains with the controller. |
+
+codex
+Исправлены все три пункта. Ответы HTTP 4xx больше не блокируют очереди, очередь меток хранит до 500 записей, а поздняя инъекция пропускает некорректные URL фреймов. [Раздел Fix round 2 добавлен в отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md).
+
+`npm test` — 85/85. Синтаксис 5 файлов проверен. Playwright обнаружил 16 сценариев, включая регрессию 400 → 200. Прогон Chromium остаётся у контроллера.
+tokens used
+286 269
+Исправлены все три пункта. Ответы HTTP 4xx больше не блокируют очереди, очередь меток хранит до 500 записей, а поздняя инъекция пропускает некорректные URL фреймов. [Раздел Fix round 2 добавлен в отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/final-fix-report.md).
+
+`npm test` — 85/85. Синтаксис 5 файлов проверен. Playwright обнаружил 16 сценариев, включая регрессию 400 → 200. Прогон Chromium остаётся у контроллера.

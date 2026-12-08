@@ -1,0 +1,719 @@
+{
+  "model": "gemma-4-e4b-it-qat",
+  "at": "2026-12-08T18:38:32.868Z",
+  "runs": 3,
+  "cases": [
+    {
+      "id": "review-en-basic",
+      "run": 1,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 1,
+          "kind": "meaning",
+          "term": "that ship has sailed",
+          "meaning": "Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.",
+          "example": "The chance to buy the concert tickets is gone; that ship has sailed."
+        },
+        {
+          "mark_id": 4,
+          "kind": "meaning",
+          "term": "I'm not gonna sugarcoat it",
+          "meaning": "Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.",
+          "example": "I'm not going to sugarcoat it; the project is behind schedule."
+        },
+        {
+          "mark_id": 3,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 2,
+          "term": "have it done by"
+        },
+        {
+          "mark_id": 6,
+          "term": "get ahead of ourselves"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        3
+      ],
+      "retried": false,
+      "ms": 3565.1973000000003,
+      "retries": 0,
+      "sent": 6,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        224
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\": 1, \"kind\": \"meaning\", \"term\": \"that ship has sailed\", \"meaning\": \"Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.\", \"example\": \"The chance to buy the concert tickets is gone; that ship has sailed.\"}, {\"mark_id\": 4, \"kind\": \"meaning\", \"term\": \"I'm not gonna sugarcoat it\", \"meaning\": \"Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.\", \"example\": \"I'm not going to sugarcoat it; the project is behind schedule.\"}], \"pool\": [{\"mark_id\": 2, \"term\": \"have it done by\"}, {\"mark_id\": 6, \"term\": \"get ahead of ourselves\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Cooking show\", \"reason\": \"за два месяца ты возвращался к Cooking show в 4 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 208.9818
+      }
+    },
+    {
+      "id": "review-after-pause",
+      "run": 1,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 11,
+          "kind": "meaning",
+          "term": "Just what I needed",
+          "meaning": "Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.",
+          "example": "I got a flat tire right before my trip; just what I needed."
+        },
+        {
+          "mark_id": 12,
+          "kind": "meaning",
+          "term": "Threw me under the bus",
+          "meaning": "Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.",
+          "example": "He threw me under the bus during the meeting to save himself."
+        },
+        {
+          "mark_id": 14,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 13,
+          "term": "I wanna go home"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        14
+      ],
+      "retried": false,
+      "ms": 3353.4802,
+      "retries": 0,
+      "sent": 3,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        214
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\":11, \"kind\": \"meaning\", \"term\": \"Just what I needed\", \"meaning\": \"Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.\", \"example\": \"I got a flat tire right before my trip; just what I needed.\"}, {\"mark_id\":12, \"kind\": \"meaning\", \"term\": \"Threw me under the bus\", \"meaning\": \"Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.\", \"example\": \"He threw me under the bus during the meeting to save himself.\"}], \"pool\": [{\"mark_id\":13, \"term\": \"I wanna go home\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Gaming stream\", \"reason\": \"за два месяца ты возвращался к Gaming stream в 6 разных днях\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[14]}",
+        "finish": "stop",
+        "tokens": 7,
+        "ms": 228.51350000000002
+      }
+    },
+    {
+      "id": "review-en-basic",
+      "run": 2,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 1,
+          "kind": "meaning",
+          "term": "that ship has sailed",
+          "meaning": "Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.",
+          "example": "The chance to buy the concert tickets is gone; that ship has sailed."
+        },
+        {
+          "mark_id": 4,
+          "kind": "meaning",
+          "term": "I'm not gonna sugarcoat it",
+          "meaning": "Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.",
+          "example": "I'm not going to sugarcoat it; the project is behind schedule."
+        },
+        {
+          "mark_id": 3,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 2,
+          "term": "have it done by"
+        },
+        {
+          "mark_id": 6,
+          "term": "get ahead of ourselves"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        3
+      ],
+      "retried": false,
+      "ms": 3532.8836999999985,
+      "retries": 0,
+      "sent": 6,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        224
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\": 1, \"kind\": \"meaning\", \"term\": \"that ship has sailed\", \"meaning\": \"Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.\", \"example\": \"The chance to buy the concert tickets is gone; that ship has sailed.\"}, {\"mark_id\": 4, \"kind\": \"meaning\", \"term\": \"I'm not gonna sugarcoat it\", \"meaning\": \"Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.\", \"example\": \"I'm not going to sugarcoat it; the project is behind schedule.\"}], \"pool\": [{\"mark_id\": 2, \"term\": \"have it done by\"}, {\"mark_id\": 6, \"term\": \"get ahead of ourselves\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Cooking show\", \"reason\": \"за два месяца ты возвращался к Cooking show в 4 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 226.6965999999993
+      }
+    },
+    {
+      "id": "review-after-pause",
+      "run": 2,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 11,
+          "kind": "meaning",
+          "term": "Just what I needed",
+          "meaning": "Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.",
+          "example": "I got a flat tire right before my trip; just what I needed."
+        },
+        {
+          "mark_id": 12,
+          "kind": "meaning",
+          "term": "Threw me under the bus",
+          "meaning": "Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.",
+          "example": "He threw me under the bus during the meeting to save himself."
+        },
+        {
+          "mark_id": 14,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 13,
+          "term": "I wanna go home"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        14
+      ],
+      "retried": false,
+      "ms": 3339.6332,
+      "retries": 0,
+      "sent": 3,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        214
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\":11, \"kind\": \"meaning\", \"term\": \"Just what I needed\", \"meaning\": \"Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.\", \"example\": \"I got a flat tire right before my trip; just what I needed.\"}, {\"mark_id\":12, \"kind\": \"meaning\", \"term\": \"Threw me under the bus\", \"meaning\": \"Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.\", \"example\": \"He threw me under the bus during the meeting to save himself.\"}], \"pool\": [{\"mark_id\":13, \"term\": \"I wanna go home\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Gaming stream\", \"reason\": \"за два месяца ты возвращался к Gaming stream в 6 разных днях\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[14]}",
+        "finish": "stop",
+        "tokens": 7,
+        "ms": 209.84759999999915
+      }
+    },
+    {
+      "id": "review-en-basic",
+      "run": 3,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 1,
+          "kind": "meaning",
+          "term": "that ship has sailed",
+          "meaning": "Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.",
+          "example": "The chance to buy the concert tickets is gone; that ship has sailed."
+        },
+        {
+          "mark_id": 4,
+          "kind": "meaning",
+          "term": "I'm not gonna sugarcoat it",
+          "meaning": "Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.",
+          "example": "I'm not going to sugarcoat it; the project is behind schedule."
+        },
+        {
+          "mark_id": 3,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 2,
+          "term": "have it done by"
+        },
+        {
+          "mark_id": 6,
+          "term": "get ahead of ourselves"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Cooking show",
+          "reason": "за два месяца ты возвращался к Cooking show в 4 разных дня"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        3
+      ],
+      "retried": false,
+      "ms": 3531.463499999998,
+      "retries": 0,
+      "sent": 6,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        224
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\": 1, \"kind\": \"meaning\", \"term\": \"that ship has sailed\", \"meaning\": \"Это означает, что возможность упущена и ничего не изменится. Прошло слишком много времени.\", \"example\": \"The chance to buy the concert tickets is gone; that ship has sailed.\"}, {\"mark_id\": 4, \"kind\": \"meaning\", \"term\": \"I'm not gonna sugarcoat it\", \"meaning\": \"Это выражение используется для того, чтобы сказать правду без прикрас. Говорящий собирается быть откровенным.\", \"example\": \"I'm not going to sugarcoat it; the project is behind schedule.\"}], \"pool\": [{\"mark_id\": 2, \"term\": \"have it done by\"}, {\"mark_id\": 6, \"term\": \"get ahead of ourselves\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Cooking show\", \"reason\": \"за два месяца ты возвращался к Cooking show в 4 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 210.67139999999927
+      }
+    },
+    {
+      "id": "review-after-pause",
+      "run": 3,
+      "pass": true,
+      "problems": [],
+      "items": [
+        {
+          "mark_id": 11,
+          "kind": "meaning",
+          "term": "Just what I needed",
+          "meaning": "Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.",
+          "example": "I got a flat tire right before my trip; just what I needed."
+        },
+        {
+          "mark_id": 12,
+          "kind": "meaning",
+          "term": "Threw me under the bus",
+          "meaning": "Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.",
+          "example": "He threw me under the bus during the meeting to save himself."
+        },
+        {
+          "mark_id": 14,
+          "kind": "unclear",
+          "term": "",
+          "meaning": "Похоже на ошибку распознавания, переслушай."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 13,
+          "term": "I wanna go home"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "repeat",
+          "text": "пересмотреть сцену из Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        },
+        {
+          "type": "video",
+          "text": "ещё один выпуск Gaming stream",
+          "reason": "за два месяца ты возвращался к Gaming stream в 6 разных днях"
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [
+        14
+      ],
+      "retried": false,
+      "ms": 3356.5190000000002,
+      "retries": 0,
+      "sent": 3,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        214
+      ],
+      "raw": [
+        "{\"items\": [{\"mark_id\":11, \"kind\": \"meaning\", \"term\": \"Just what I needed\", \"meaning\": \"Фразеологизм, выражающий сарказм. Используется, когда на самом деле что-то плохое произошло.\", \"example\": \"I got a flat tire right before my trip; just what I needed.\"}, {\"mark_id\":12, \"kind\": \"meaning\", \"term\": \"Threw me under the bus\", \"meaning\": \"Обвинил меня или предал в какой-либо ситуации. Это означает, что кто-то свалил вину на говорящего.\", \"example\": \"He threw me under the bus during the meeting to save himself.\"}], \"pool\": [{\"mark_id\":13, \"term\": \"I wanna go home\"}], \"recommendations\": [{\"type\": \"repeat\", \"text\": \"Gaming stream\", \"reason\": \"за два месяца ты возвращался к Gaming stream в 6 разных днях\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[14]}",
+        "finish": "stop",
+        "tokens": 7,
+        "ms": 210.90430000000197
+      }
+    }
+  ],
+  "timing": [
+    {
+      "items": [
+        {
+          "mark_id": 1028,
+          "kind": "meaning",
+          "term": "go back to square one",
+          "meaning": "Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.",
+          "example": "After the initial failure, we had to go back to square one."
+        },
+        {
+          "mark_id": 1027,
+          "kind": "meaning",
+          "term": "be on the fence about it",
+          "meaning": "Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.",
+          "example": "I'm still on the fence about whether to move to a new city."
+        },
+        {
+          "mark_id": 1023,
+          "kind": "chunks",
+          "term": "circle back to that later",
+          "meaning": "Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.",
+          "example": "We should circle back to the budget after we finish this section."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 1029,
+          "term": "Long story short"
+        },
+        {
+          "mark_id": 1026,
+          "term": "get cold feet"
+        },
+        {
+          "mark_id": 1025,
+          "term": "not rocket science"
+        },
+        {
+          "mark_id": 1024,
+          "term": "nail the interview"
+        },
+        {
+          "mark_id": 1020,
+          "term": "beat around the bush"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "video",
+          "text": "ещё один выпуск Podcast",
+          "reason": "за два месяца ты возвращался к Podcast в 3 разных дня"
+        },
+        {
+          "type": "rest",
+          "text": "русский вечер",
+          "reason": ""
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [],
+      "retried": false,
+      "ms": 4923.137900000001,
+      "retries": 0,
+      "sent": 30,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        307
+      ],
+      "raw": [
+        "{\"items\":[{\"mark_id\":1028,\"kind\":\"meaning\",\"term\":\"go back to square one\",\"meaning\":\"Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.\",\"example\":\"After the initial failure, we had to go back to square one.\"},{\"mark_id\":1027,\"kind\":\"meaning\",\"term\":\"be on the fence about it\",\"meaning\":\"Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.\",\"example\":\"I'm still on the fence about whether to move to a new city.\"},{\"mark_id\":1023,\"kind\":\"chunks\",\"term\":\"circle back to that later\",\"meaning\":\"Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.\",\"example\":\"We should circle back to the budget after we finish this section.\"}],\"pool\":[{\"mark_id\":1029,\"term\":\"Long story short\"},{\"mark_id\":1026,\"term\":\"get cold feet\"},{\"mark_id\":1025,\"term\":\"not rocket science\"},{\"mark_id\":1024,\"term\":\"nail the interview\"},{\"mark_id\":1020,\"term\":\"beat around the bush\"}],\"recommendations\":[{\"type\":\"video\",\"text\":\"Podcast\",\"reason\":\"за два месяца ты возвращался к Podcast в 3 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 183.98019999999997
+      }
+    },
+    {
+      "items": [
+        {
+          "mark_id": 1028,
+          "kind": "meaning",
+          "term": "go back to square one",
+          "meaning": "Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.",
+          "example": "After the initial failure, we had to go back to square one."
+        },
+        {
+          "mark_id": 1027,
+          "kind": "meaning",
+          "term": "be on the fence about it",
+          "meaning": "Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.",
+          "example": "I'm still on the fence about whether to move to a new city."
+        },
+        {
+          "mark_id": 1023,
+          "kind": "chunks",
+          "term": "circle back to that later",
+          "meaning": "Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.",
+          "example": "We should circle back to the budget after we finish this section."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 1029,
+          "term": "Long story short"
+        },
+        {
+          "mark_id": 1026,
+          "term": "get cold feet"
+        },
+        {
+          "mark_id": 1025,
+          "term": "not rocket science"
+        },
+        {
+          "mark_id": 1024,
+          "term": "nail the interview"
+        },
+        {
+          "mark_id": 1020,
+          "term": "beat around the bush"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "video",
+          "text": "ещё один выпуск Podcast",
+          "reason": "за два месяца ты возвращался к Podcast в 3 разных дня"
+        },
+        {
+          "type": "rest",
+          "text": "русский вечер",
+          "reason": ""
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [],
+      "retried": false,
+      "ms": 4938.4889,
+      "retries": 0,
+      "sent": 30,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        307
+      ],
+      "raw": [
+        "{\"items\":[{\"mark_id\":1028,\"kind\":\"meaning\",\"term\":\"go back to square one\",\"meaning\":\"Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.\",\"example\":\"After the initial failure, we had to go back to square one.\"},{\"mark_id\":1027,\"kind\":\"meaning\",\"term\":\"be on the fence about it\",\"meaning\":\"Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.\",\"example\":\"I'm still on the fence about whether to move to a new city.\"},{\"mark_id\":1023,\"kind\":\"chunks\",\"term\":\"circle back to that later\",\"meaning\":\"Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.\",\"example\":\"We should circle back to the budget after we finish this section.\"}],\"pool\":[{\"mark_id\":1029,\"term\":\"Long story short\"},{\"mark_id\":1026,\"term\":\"get cold feet\"},{\"mark_id\":1025,\"term\":\"not rocket science\"},{\"mark_id\":1024,\"term\":\"nail the interview\"},{\"mark_id\":1020,\"term\":\"beat around the bush\"}],\"recommendations\":[{\"type\":\"video\",\"text\":\"Podcast\",\"reason\":\"за два месяца ты возвращался к Podcast в 3 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 157.22350000000006
+      }
+    },
+    {
+      "items": [
+        {
+          "mark_id": 1028,
+          "kind": "meaning",
+          "term": "go back to square one",
+          "meaning": "Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.",
+          "example": "After the initial failure, we had to go back to square one."
+        },
+        {
+          "mark_id": 1027,
+          "kind": "meaning",
+          "term": "be on the fence about it",
+          "meaning": "Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.",
+          "example": "I'm still on the fence about whether to move to a new city."
+        },
+        {
+          "mark_id": 1023,
+          "kind": "chunks",
+          "term": "circle back to that later",
+          "meaning": "Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.",
+          "example": "We should circle back to the budget after we finish this section."
+        }
+      ],
+      "pool": [
+        {
+          "mark_id": 1029,
+          "term": "Long story short"
+        },
+        {
+          "mark_id": 1026,
+          "term": "get cold feet"
+        },
+        {
+          "mark_id": 1025,
+          "term": "not rocket science"
+        },
+        {
+          "mark_id": 1024,
+          "term": "nail the interview"
+        },
+        {
+          "mark_id": 1020,
+          "term": "beat around the bush"
+        }
+      ],
+      "recommendations": [
+        {
+          "type": "video",
+          "text": "ещё один выпуск Podcast",
+          "reason": "за два месяца ты возвращался к Podcast в 3 разных дня"
+        },
+        {
+          "type": "rest",
+          "text": "русский вечер",
+          "reason": ""
+        }
+      ],
+      "repairs": {
+        "droppedItems": 0,
+        "droppedPool": 0,
+        "recommendations": 0
+      },
+      "flagged": [],
+      "retried": false,
+      "ms": 4936.861499999995,
+      "retries": 0,
+      "sent": 30,
+      "finish": [
+        "stop"
+      ],
+      "tokens": [
+        307
+      ],
+      "raw": [
+        "{\"items\":[{\"mark_id\":1028,\"kind\":\"meaning\",\"term\":\"go back to square one\",\"meaning\":\"Вернуться к исходной точке. Это значит начать все сначала, как будто ничего не было сделано.\",\"example\":\"After the initial failure, we had to go back to square one.\"},{\"mark_id\":1027,\"kind\":\"meaning\",\"term\":\"be on the fence about it\",\"meaning\":\"Быть в раздумьях или колебаться по какому-либо вопросу. Человек не может принять решение.\",\"example\":\"I'm still on the fence about whether to move to a new city.\"},{\"mark_id\":1023,\"kind\":\"chunks\",\"term\":\"circle back to that later\",\"meaning\":\"Вернуться к этому позже. Это означает отложить обсуждение темы на потом, чтобы вернуться к ней позже.\",\"example\":\"We should circle back to the budget after we finish this section.\"}],\"pool\":[{\"mark_id\":1029,\"term\":\"Long story short\"},{\"mark_id\":1026,\"term\":\"get cold feet\"},{\"mark_id\":1025,\"term\":\"not rocket science\"},{\"mark_id\":1024,\"term\":\"nail the interview\"},{\"mark_id\":1020,\"term\":\"beat around the bush\"}],\"recommendations\":[{\"type\":\"video\",\"text\":\"Podcast\",\"reason\":\"за два месяца ты возвращался к Podcast в 3 разных дня\"}]}"
+      ],
+      "check": {
+        "raw": "{\"bad\":[]}",
+        "finish": "stop",
+        "tokens": 5,
+        "ms": 155.3227999999981
+      }
+    }
+  ],
+  "timingSummary": {
+    "runs": 3,
+    "medianMs": 4936.861499999995,
+    "worstMs": 4938.4889,
+    "truncated": 0,
+    "retries": 0,
+    "pass": true
+  }
+}

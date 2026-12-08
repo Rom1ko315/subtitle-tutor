@@ -1,0 +1,30 @@
+{
+  "codex": [
+    {
+      "task": "task-1",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 100877,
+      "wallTimeMs": 462937,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS** — изменено 8 файлов проекта и обновлён [отчёт](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-close-window/task-1-report.md)."
+    },
+    {
+      "task": "task-1",
+      "round": 1,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 66295,
+      "wallTimeMs": 15845,
+      "wallTimeSource": "log",
+      "finalStatus": null
+    }
+  ],
+  "claude": {
+    "subagents": [],
+    "sessions": []
+  }
+}

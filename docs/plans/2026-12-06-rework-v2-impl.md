@@ -414,6 +414,50 @@ Alt+R).
 
 ## Wave C — autonomous cycle with live-check stops C1–C3 (owner decision 2026-12-07)
 
+> **Overrides of 2026-12-08 (owner decisions + Claude's plan, autonomous mode). Where the text below
+> disagrees, this block wins.** Journal: `docs/experiment/claude/decisions.md` #16–#20.
+> - **Branches:** Wave C runs on branch `wave-c` created from `diag-memory` (which holds the Alt+T
+>   translation work). Stream 2 runs in a separate git worktree on `wave-c-s2`. `rework-v2` and the
+>   WIP commit `18bf558` stay untouched; 7b is PORTED from `18bf558` (reference only).
+> - **Model:** Gemma 4 E4B for everything (`gemma-4-e4b-it-qat`); 12B only as a comparison yardstick.
+>   The «one model gemma-4-12b» lines above are outdated.
+> - **Scope frozen** until the end of Wave C: K1, 7b, 8, 9, 10, 11, 12 + Task D (display). New ideas
+>   only go to `docs/ideas`. One-button install/start and «LM Studio or own llama-server» are after
+>   Wave C.
+> - **Order.** Stream 1: K1 (e2e only) + 7b → 8a → 9 → 8b → **stop C1**. Stream 2 (worktree, forks
+>   after 7b): 10 in parallel with 8a/9; 11 after a rebase onto 8a+9, in parallel with 8b; stream 2
+>   merges into `wave-c` only after C1. Then Task D, then 12 → **final stop** (10, 11, 12, D).
+>   Never more than two Codex runs at once.
+> - **Two stops only:** C1 (K1, 7b, 8, 9 — plus the Alt+T translation work of 2026-12-08) and a final
+>   one (10, 11, 12, D). The old C2/C3 merge into the final stop.
+> - **Prompt first (9, 12):** Claude tunes the prompt on the real E4B and adds cases to
+>   `docs/experiment/models/live-regression.js` before the Codex code task.
+> - **Codex quota out:** a Claude subagent writes the task, another reviews it (#16).
+> - **Reports and process publication** by script at the stops only.
+> - Rename the planned `lib/sentence.js` (Task 10) to `lib/reading-sentence.js`: `lib/sentences.js`
+>   already exists (sentence mode of the translation).
+>
+> **Overrides, part 2 (decisions audit of 2026-12-08, `docs/experiment/owner-decisions.md` «Свод»).**
+> - **Owner's viewing history never enters the repo or a published folder.** Real marks, review
+>   answers on them and timings live only in `.superpowers/private/` (git-ignored, outside every
+>   plan folder that `publish-run.js collect` reads); files there are named `private-*`. Plans,
+>   briefs, journals and the experiment reports get anonymised statistics only. Codex briefs never
+>   contain real marks.
+> - **Restrictions of 2026-12-07 apply to every Wave C task:** no change to global LM Studio settings;
+>   nothing about the owner's other projects or other uses of LM Studio (see the local secrets
+>   file); Codex stays inside the repo; no refactoring of the server shutdown code beyond its own task.
+> - **Temperature:** review (Task 9) 0 — a single structured answer; conversation (Task 12) 0.5.
+> - **Process:** at most 3 Codex rounds per task, one level of agent calls, nothing irreversible
+>   through a chain; a local tag after each task (`c-7b`, `c-8a`, `c-9`, …), never pushed.
+> - **Reports:** the living report is updated during the work; `publish-run.js collect/verify` and
+>   the commit of the published process happen at the stops; push only when the owner asks.
+> - **Stop message:** one message in Russian, short: done / what to check live (steps, what to see) /
+>   owner decisions with a recommendation / what Claude decided itself (link to the journal). This
+>   replaces «1-screen checklist».
+> - **Old text below that these overrides replace** (stops C2/C3, «branch rework-v2», «one model
+>   gemma-4-12b», «Each task ends with commits on rework-v2») is kept for history only; briefs for
+>   Codex quote the overrides, not the replaced lines.
+
 Corrected 2026-12-07 from `docs/ideas/` (Astra ideas №…, similar-projects Б…/Г…; Gemini digest
 reviewed by Claude Code). Order: 7b, 8, 9, 10, 11, 12.
 
@@ -435,7 +479,8 @@ may answer with plain words, Claude turns them into corrections before the next 
 - **Stop C1 — after 7b, 8, 9.** YouTube with the overlay OFF: Alt+→ on a phrase → «Разбор» shows
   that line and the reply. «▶ сцена» rewinds ~3 s before, the video keeps playing. A review takes
   acceptable time and subtitles in another tab do not lag meanwhile. A word marked earlier is
-  dotted-underlined when it comes up in another video, and it does not distract.
+  dotted-underlined when it comes up in another video, and it does not distract. Alt+C / Alt+T /
+  Alt+→ work with the Russian layout too (Bug K1).
 - **Stop C2 — after 10, 11.** Selecting text in a YouTube comment + Alt+→ → it appears in the
   next review; no selection → a normal video mark. 5 minutes on an English article → reading time
   in «Мой прогресс»; a docs site is not counted. Nothing in the journal reads as a grade.
@@ -450,7 +495,36 @@ may answer with plain words, Claude turns them into corrections before the next 
 - Recommendations and the conversation never mention missed days, pauses or streaks (№18).
 - Doubtful recognition is never explained as if it were certain (№22, Г6).
 
+### Bug K1: hotkeys on the Russian keyboard layout (owner report 2026-12-07, small, do with 7b)
+
+Symptom: Alt+T toggles translation only with the English layout; with the Russian layout
+(Alt+Е) nothing happens. Other hotkeys not checked yet — likely the same.
+
+**Status 2026-12-07: not reproduced.** On the owner's recheck Alt+T worked with both layouts.
+The Chrome window had focus the first time; the cause is unknown (perhaps focus inside the page
+or player, or the layout switch itself). Not critical: do NOT spend time hunting it. Only add the
+e2e test below with 7b; reopen if the owner sees it again (note what was clicked/focused).
+
+- Odd part: the in-page handler (content.js ~1117, `KeyC`/`KeyT`/`KeyM`/`ArrowRight`) already
+  checks `e.code`, which should not depend on the layout. First reproduce and log `e.code`,
+  `e.key`, `e.isTrusted`, `e.altKey` with the Russian layout on YouTube — the key may never
+  reach the page, or `routeSubtitleKey` may drop it.
+- Alt+S / Alt+← / Alt+→ / Alt+R are Chrome `commands` (manifest.json) — check them too with the
+  Russian layout; Chrome's own shortcut matching may behave differently from the page handler.
+- Check the panel's handler too (sidepanel.js ~1965, also `e.code`).
+- Done when (2026-12-08, e2e only): an e2e test sends `KeyboardEvent` with `code:'KeyT'`,
+  `key:'е'` (and the same for C/M) and sees the toggle. ~~every hotkey from the README table works
+  with both layouts~~ (replaced: not reproduced, do not hunt).
+
 ### Task 7b: Text for marks without subtitles (step 5 follow-up)
+
+> **2026-12-08:** port from `18bf558`: keep its server part (`alt_text`, PATCH rules — by
+> `/marks/client/:clientId` as the WIP does, marks are queued), `content.js` and `background.js`;
+> rewrite the `yt_main.js` part on the current loader (`captionTracks`, `chooseTrack`, shared read
+> cache). If the sentence mode of the translation already loaded the spoken-language transcript for
+> this video, reuse it. The `fetchThroughPlayer` ban applies to MARK lookups only (sentence mode may
+> use `readTrack`). Measure on live YouTube how often the direct fetch returns nothing (PO-token
+> wall) before C1; if mostly empty, bring the choice «flashing captions vs time-only marks» to C1.
 
 Spec: rework plan step 5; Astra №21, №22, №32; similar-projects Б1, Г6. Gives «blind» marks
 (overlay off, clean screen) their line and gives ASR marks a second opinion.
@@ -474,6 +548,10 @@ Spec: rework plan step 5; Astra №21, №22, №32; similar-projects Б1, Г6. 
   e2e: on video.html a mark with empty overlay gets its text from a stubbed `yt-mark-lines` reply.
 
 ### Task 8: Pool of noticed items (step 7)
+
+> **2026-12-08: split.** **8a** = server: tables, vocab migration, add/refresh from marks,
+> `GET /pool`, in a new `server/learning/pool.js` (Task 9 needs only this). **8b** = `/pool/seen`,
+> `extension/lib/pool-match.js`, underline in overlay and panel, «Пул» list in `sidepanel.js`.
 
 Spec: rework plan step 7.
 
@@ -508,6 +586,30 @@ Spec: rework plan step 7.
   expressions).
 
 ### Task 9: Review (разбор) + recommendations (step 6 + step 9 recommendations)
+
+> **2026-12-08:** before the Codex task Claude tunes `server/tutor/review.md` on the real E4B
+> (synthetic marks; real marks only in the git-ignored ledger) and adds review cases to the live
+> regression set. Start with a limit of 30 marks per review (E4B, context 8192, JSON schema) instead
+> of 60; raise only if measurements allow. Depends on 7b and 8a, not on 8b.
+>
+> Also (audit): check all three item kinds on E4B (`meaning`, `chunks`, `unclear`), with synthetic marks
+> for any kind missing among real ones (owner 2026-12-07). Temperature 0. The optional retention file is
+> NOT git-tracked: `server/tutor/private/` is git-ignored and its content never printed (roadmap §10; the
+> repo is public). Mark density stays never a reason to call a video too hard (plan rule; the roadmap's
+> «warn on high density» is replaced — question for C1).
+>
+> **Prompt tuned by Claude on E4B (2026-12-08, `docs/experiment/models/2026-12-08-review-prompt.md`) — these
+> replace the matching lines below:** `server/tutor/review.md` is committed and is the prompt. NO
+> `response_format: json_schema`: ask for plain JSON, parse tolerantly (strip a code fence, `parseJsonLoose`),
+> validate the shape on the server, one retry on invalid JSON, then a short error. `max_tokens` ≈ 900.
+> The server sets `suspect: true` on a mark whose `alt_text` differs from `text` (word overlap low) — such
+> marks must come back as `unclear` (server enforces: a suspect mark the model explained becomes `unclear`).
+> Recommendation context goes to the model as `context.facts` (ready Russian phrases), `context.channels`,
+> `conversationAllowed`, `afterPause`; `reason` must be one of the facts (server checks, else replaces with
+> the closest fact). The model does not get `previous`; the UI shows the older own scene under the item
+> («Раньше: «line» — title»). The server drops `example` from `unclear` items. Live regression: add a runner
+> for `docs/experiment/models/fixtures/live-regression-review.json` (cases written by Claude) to
+> `live-regression.js` and keep it green on E4B.
 
 Spec: rework plan step 6, roadmap §9.
 
@@ -627,7 +729,13 @@ Spec: rework plan step 9.
 
 ### Task 12: Conversation + repeats (step 11)
 
+> **2026-12-08 (owner):** decided — the conversation stays in the side panel as an exception to «panel = settings
+> and diagnostics». Prompt first on the real E4B (as Task 9). Reconcile `config.json routing.chat:
+> "claude"` with `claudeEnabled:false` (local E4B) in this task.
+
 Spec: rework plan step 11.
+
+~~До начала задачи 12 решить, где разместить разговор~~ — решено владельцем 2026-12-08: в боковой панели.
 
 - Conversation prompt (role `tutor`): replies in English, 1–2 corrections per learner turn as a
   natural recast (no lectures), uses up to 2 active pool terms naturally, no evaluation, no `eval`,
@@ -654,6 +762,25 @@ Spec: rework plan step 11.
   kind control in 30 days) so the review may suggest it; no reminders elsewhere.
 - Tests for candidates query, repeat delta, prompt contains no eval; a scene mark is injected
   into the system prompt; no end-of-conversation summary request exists.
+
+### Task D: Display — «Оригинал» and «Перевод» checkboxes with per-language defaults (owner 2026-12-08)
+
+Spec: `subtitle-tutor/HANDOFF.md` «Отображение и панель», limited by the frozen scope: WITHOUT
+rebuilding the panel.
+- Two independent checkboxes in the panel settings: «Оригинал» (the line over the video) and
+  «Перевод» (the translation under it): both, one, or none. «Перевод» alone = reverse subtitles
+  (e.g. Russian speech with English text under nothing).
+- Per video language (en/ru) defaults, remembered per language when changed in the panel: Russian
+  videos — «Оригинал» off, «Перевод» as chosen; English videos — «Оригинал» on.
+- The translation label depends on the video language: «на русский» / «на английский».
+- Hotkeys per the owner's HANDOFF decision: one key for a quick on/off of the LAST chosen set
+  (reversible interpretation: Alt+C becomes that key; Alt+T toggles «Перевод» inside the set). A
+  checkbox «Запомнить для роликов на этом языке» stores the set as the default for the video language.
+  ⚠ Ask the owner at C1 before Task D starts: per-channel memory vs per-language default, and the keys.
+- Translation without the original line must work in both modes (sentence mode follows video time;
+  line mode needs the line source running even when it is not shown).
+- Tests: unit for the defaults logic; e2e on video.html for the four combinations, each for an
+  English AND a Russian video (both translation directions).
 
 ### Not in this plan (owner / later)
 

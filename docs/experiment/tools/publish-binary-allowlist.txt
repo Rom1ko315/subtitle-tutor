@@ -1,0 +1,8 @@
+# Exact repository-relative paths for reviewed binary assets.
+subtitle-tutor/e2e/pages/media/en-short.webm
+subtitle-tutor/extension/icons/icon128.png
+subtitle-tutor/extension/icons/icon16.png
+subtitle-tutor/extension/icons/icon32.png
+subtitle-tutor/extension/icons/icon48.png
+subtitle-tutor/server/test/fixtures/en-short.mp4
+subtitle-tutor/server/test/fixtures/en-short.wav

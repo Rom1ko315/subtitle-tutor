@@ -1,0 +1,60 @@
+{
+  "en": {
+    "title": "A greenhouse at a public school",
+    "channel": "Town garden workshop",
+    "idiomVideo": { "title": "Leaving my job at the bank", "channel": "Work stories" },
+    "passage": [
+      { "start": 0, "end": 3.8, "overlapEnd": 4.5, "text": "My first teacher had a garden. The new", "whisper": "my first teacher had a garden the new" },
+      { "start": 3.8, "end": 8, "overlapEnd": 8.7, "text": "school, however, was different. It was a fully", "whisper": "school however was different it was a fully" },
+      { "start": 8, "end": 12.1, "overlapEnd": 12.9, "text": "public school, as opposed to a private one.", "whisper": "public school as opposed to a private one" },
+      { "start": 12.5, "end": 15.9, "overlapEnd": 16.8, "text": "We grew beans behind the gym. One day,", "whisper": "we grew beans behind the gym one day" },
+      { "start": 15.9, "end": 20.2, "overlapEnd": 21.1, "text": "a storm knocked over the smallest", "whisper": "a storm knocked over the smallest" },
+      { "start": 20.2, "end": 24.9, "overlapEnd": 25.7, "text": "greenhouse. The caretaker brought 14 boards", "whisper": "greenhouse the caretaker brought 14 boards" },
+      { "start": 25.1, "end": 28.7, "overlapEnd": 29.5, "text": "and a drill. We made a new frame", "whisper": "and a drill we made a new frame" },
+      { "start": 28.7, "end": 32.5, "overlapEnd": 33.2, "text": "before lunch. I thought the beans", "whisper": "before lunch i thought the beans" },
+      { "start": 32.5, "end": 36.3, "overlapEnd": 37.2, "text": "would never recover. A week later,", "whisper": "would never recover a week later" },
+      { "start": 36.3, "end": 40.1, "overlapEnd": 41, "text": "two little shoots appeared. By June, we", "whisper": "two little shoots appeared by june we" },
+      { "start": 40.1, "end": 44.6, "overlapEnd": 45.4, "text": "had enough beans for the whole class.", "whisper": "had enough beans for the whole class" },
+      { "start": 44.8, "end": 48.5, "overlapEnd": 48.5, "text": "We left a handful for the caretaker.", "whisper": "we left a handful for the caretaker" }
+    ],
+    "idioms": [
+      { "start": 0, "end": 3.8, "text": "So I finally decided to bite the bullet and" },
+      { "start": 3.8, "end": 5.6, "text": "quit my job at the bank." },
+      { "start": 5.6, "end": 8.8, "text": "Honestly, it was a long time coming." },
+      { "start": 8.8, "end": 13.2, "text": "My boss kept moving the goalposts every single quarter." },
+      { "start": 13.2, "end": 17.5, "text": "I'm not gonna lie, I was kind of freaking out." },
+      { "start": 17.5, "end": 21, "text": "But you know what they say — no pain, no gain." },
+      { "start": 21, "end": 23.8, "text": "Anyway, let's get into it." },
+      { "start": 23.8, "end": 28.7, "text": "First up: how I actually saved enough money to make the jump." },
+      { "start": 28.7, "end": 31.7, "text": "Spoiler alert, it wasn't pretty." },
+      { "start": 31.7, "end": 35.1, "text": "Make sure to stick around till the end." }
+    ]
+  },
+  "ru": {
+    "title": "Будка паромщика",
+    "channel": "Прогулки по набережной",
+    "idiomVideo": { "title": "Последняя электричка", "channel": "Дорожные истории" },
+    "passage": [
+      { "start": 0, "end": 3.4, "overlapEnd": 4.1, "text": "Утром мы вышли к реке. Старый", "whisper": "утром мы вышли к реке старый" },
+      { "start": 3.4, "end": 7.7, "overlapEnd": 8.3, "text": "паром уже ушёл, а новый", "whisper": "паром уже ушёл а новый" },
+      { "start": 7.7, "end": 11.6, "overlapEnd": 12.7, "text": "обещали подать после обеда. Мы решили", "whisper": "обещали подать после обеда мы решили" },
+      { "start": 11.9, "end": 16.4, "overlapEnd": 17.1, "text": "дождаться его под навесом. В будке", "whisper": "дождаться его под навесом в будке" },
+      { "start": 16.4, "end": 20.8, "overlapEnd": 21.5, "text": "дежурного нашлись 3 кружки и", "whisper": "дежурного нашлись 3 кружки и" },
+      { "start": 20.8, "end": 24.8, "overlapEnd": 25.7, "text": "пакет сушек. Электрический чайник", "whisper": "пакет сушек электрический чайник" },
+      { "start": 25, "end": 29.4, "overlapEnd": 30.1, "text": "оказался сломан, т. е. чай пришлось", "whisper": "оказался сломан то есть чай пришлось" },
+      { "start": 29.4, "end": 33.1, "overlapEnd": 34.1, "text": "заварить в котелке. Дождь стих", "whisper": "заварить в котелке дождь стих" },
+      { "start": 33.4, "end": 37, "overlapEnd": 37.7, "text": "как раз к причалу. Мы допили чай", "whisper": "как раз к причалу мы допили чай" },
+      { "start": 37, "end": 41.3, "overlapEnd": 41.3, "text": "и успели на другой берег до темноты.", "whisper": "и успели на другой берег до темноты" }
+    ],
+    "idioms": [
+      { "start": 0, "end": 4, "text": "Короче, мы опоздали на последнюю электричку," },
+      { "start": 4, "end": 7.5, "text": "и пришлось ловить такси посреди ночи." },
+      { "start": 7.5, "end": 11.1, "text": "Водитель всю дорогу травил анекдоты." },
+      { "start": 11.1, "end": 14.2, "text": "Я чуть со смеху не помер." },
+      { "start": 14.2, "end": 17.9, "text": "В итоге доехали только к трём утра." },
+      { "start": 17.9, "end": 22.1, "text": "Ну и ладно, зато будет что вспомнить." },
+      { "start": 22.1, "end": 25.7, "text": "Он сказал, что это не его забота." },
+      { "start": 25.7, "end": 29.4, "text": "Давай не будем загадывать наперёд." }
+    ]
+  }
+}

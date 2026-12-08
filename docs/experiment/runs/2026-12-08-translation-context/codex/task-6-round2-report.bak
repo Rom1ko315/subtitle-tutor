@@ -1,0 +1,126 @@
+# Задача 6. Публикация процесса разработки
+
+Статус **DONE_WITH_CONCERNS**. Реализация и проверки на синтетических данных завершены. Контроллеру остаётся проверить очищенную выгрузку на реальных данных перед публикацией.
+
+## Чек-лист
+
+- [x] CLI на Node без зависимостей. Созданы утилита, тест, синтетические данные и раздел README. `docs/experiment/tools/publish-run.js:4`, `docs/experiment/tools/publish-run.test.js:1`, `docs/experiment/tools/fixtures/denylist.txt:1`, `docs/experiment/README.md:42`.
+- [x] `collect --plan <sdd-dir> --out <dir> [--subagents <dir> --since <iso> --until <iso>] [--session <jsonl>]... --denylist <file> [--repo <root>]` принимает все аргументы, включая несколько сессий. `docs/experiment/tools/publish-run.js:542`, `docs/experiment/tools/publish-run.test.js:82`.
+- [x] `verify <dir> --denylist <file> [--repo <root>]` возвращает 0 для чистой папки и 1 со списком «файл:строка: причина» при совпадениях. `docs/experiment/tools/publish-run.js:194`, `docs/experiment/tools/publish-run.js:568`, `docs/experiment/tools/publish-run.test.js:130`.
+- [x] `collect` запускает ту же проверку на своих выходных файлах и возвращает тот же код и формат сообщений. `docs/experiment/tools/publish-run.js:531`, `docs/experiment/tools/publish-run.test.js:175`.
+- [x] Текстовые `.md`, `.txt`, `.log`, `.diff`, `.bak` выгружаются в `codex/` с исходными именами и номерами раундов. `docs/experiment/tools/publish-run.js:8`, `docs/experiment/tools/publish-run.js:499`, `docs/experiment/tools/publish-run.test.js:65`.
+- [x] PDF и двоичные файлы пропускаются, в том числе PDF с расширением резервной копии. `docs/experiment/tools/publish-run.js:42`, `docs/experiment/tools/publish-run.test.js:25`.
+- [x] Для каждого запуска Codex извлекаются задача, раунд, модель, усилие, версия CLI, `tokens used` и итоговая строка из файла итога или лога. `docs/experiment/tools/publish-run.js:220`, `docs/experiment/tools/publish-run.js:230`, `docs/experiment/tools/publish-run.test.js:68`.
+- [x] Время запуска берётся по первой и последней меткам лога. Запасной вариант использует диапазон времени изменения файлов той же задачи и раунда. `docs/experiment/tools/publish-run.js:241`, `docs/experiment/tools/publish-run.test.js:68`.
+- [x] Статистика записывается в `stats.json` и русскоязычный `stats.md`. В Markdown есть отдельные таблицы Codex, субагентов и основных сессий Claude, со строками итогов. `docs/experiment/tools/publish-run.js:414`, `docs/experiment/tools/publish-run.js:515`, `docs/experiment/tools/publish-run.test.js:109`.
+- [x] `agent-*.jsonl` и соответствующий `agent-*.meta.json` обрабатываются в заданном интервале. Для публикации весь запуск субагента должен попадать в окно, включая границы. `docs/experiment/tools/publish-run.js:355`, `docs/experiment/tools/publish-run.test.js:82`, `docs/experiment/tools/publish-run.test.js:116`.
+- [x] На каждого отобранного субагента создаётся `claude/NN-<slug>.md` с описанием, моделью, известным усилием, токенами входа, чтения и записи кеша и выхода, числом вызовов инструментов и длительностью. `docs/experiment/tools/publish-run.js:373`, `docs/experiment/tools/publish-run.js:449`, `docs/experiment/tools/publish-run.js:511`, `docs/experiment/tools/publish-run.test.js:87`.
+- [x] В отчёт субагента попадает вход последнего `SubagentHandback` или последний непустой текст ассистента. Промпты, промежуточный текст, входы других инструментов, результаты и содержимое прочитанных файлов исключаются. `docs/experiment/tools/publish-run.js:373`, `docs/experiment/tools/publish-run.test.js:95`, `docs/experiment/tools/publish-run.test.js:116`.
+- [x] Из основной сессии берутся токены по моделям, число ходов ассистента, первая и последняя временные метки окна. Повторные записи одного сообщения считаются одним ходом. Тексты и путь сессии исключаются. `docs/experiment/tools/publish-run.js:304`, `docs/experiment/tools/publish-run.js:340`, `docs/experiment/tools/publish-run.test.js:98`.
+- [x] CRLF переводится в LF перед очисткой. Правила применяются к копиям Codex, отчётам Claude и обеим версиям статистики. `docs/experiment/tools/publish-run.js:37`, `docs/experiment/tools/publish-run.js:161`, `docs/experiment/tools/publish-run.js:506`, `docs/experiment/tools/publish-run.test.js:63`.
+- [x] Внешний путь в команде или её выводе скрывает весь блок с указанной в ТЗ пометкой. Путь к оболочке, автоматически добавленный Codex CLI, скрывается как отдельный путь. `docs/experiment/tools/publish-run.js:10`, `docs/experiment/tools/publish-run.js:132`, `docs/experiment/tools/publish-run.test.js:59`.
+- [x] Оставшиеся внешние пути `[путь вне проекта]`, `[путь вне проекта]`, `[путь вне проекта]`, `[путь вне проекта]`, `[путь вне проекта]` и `[путь вне проекта]` скрываются. Проверяются схожие имена папок, переходы через `..`, экранированные обратные слеши, POSIX-пути и файловые URL. `docs/experiment/tools/publish-run.js:32`, `docs/experiment/tools/publish-run.js:66`, `docs/experiment/tools/publish-run.test.js:49`, `docs/experiment/tools/publish-run.test.js:145`.
+- [x] E-mail скрывается, адреса с точным доменом `users.noreply.github.com` сохраняются. `docs/experiment/tools/publish-run.js:30`, `docs/experiment/tools/publish-run.js:117`, `docs/experiment/tools/publish-run.test.js:53`.
+- [x] Скрываются `sk-…`, `ghp_…`, `github_pat_…`, `xox?-…`, `AKIA…`, `Bearer …` и PEM-блоки ключей. `docs/experiment/tools/publish-run.js:31`, `docs/experiment/tools/publish-run.test.js:145`.
+- [x] Совпадение со списком исключений скрывает всю строку или весь командный блок. Слова и многословные фразы проверяются без учёта регистра с границами на основе Unicode. `abc` не срабатывает на `abcdef`, а `фуш` на `фушечка`. `docs/experiment/tools/publish-run.js:103`, `docs/experiment/tools/publish-run.js:112`, `docs/experiment/tools/publish-run.js:132`, `docs/experiment/tools/publish-run.test.js:55`, `docs/experiment/tools/publish-run.test.js:130`.
+- [x] `verify` использует общие правила для внешних путей, e-mail, секретов и списка исключений. Тест проверяет ошибки на неочищенной копии и отсутствие ошибок на более длинных словах. `docs/experiment/tools/publish-run.js:112`, `docs/experiment/tools/publish-run.js:194`, `docs/experiment/tools/publish-run.test.js:130`.
+- [x] Использованы только синтетические фикстуры. Есть CRLF-лог с командой для `[путь вне проекта]`, отчёт с двумя типами e-mail и ключом, два субагента с разными интервалами, основная сессия JSONL и список исключений с латиницей, кириллицей и фразой. `docs/experiment/tools/fixtures/sdd/task-1-codex.log:1`, `docs/experiment/tools/fixtures/sdd/task-1-report.md:1`, `docs/experiment/tools/fixtures/subagents/agent-in.jsonl:1`, `docs/experiment/tools/fixtures/subagents/agent-out.jsonl:1`, `docs/experiment/tools/fixtures/session.jsonl:1`, `docs/experiment/tools/fixtures/denylist.txt:1`, `docs/experiment/tools/publish-run.test.js:15`.
+- [x] README описывает публикуемые материалы Codex, задания и ревью Claude, статистику, исключение переписки основной сессии, частных файлов, PDF Gemini и материалов других проектов. Там же команды проверки и требование держать список исключений вне git. `docs/experiment/README.md:42`.
+- [x] Реальный список исключений, данные Claude Code и рабочие материалы других запусков SDD не открывались. Обработку реальных данных выполняет контроллер. Тесты читают синтетические данные и используют временные копии. `docs/experiment/tools/publish-run.test.js:10`, `docs/experiment/tools/publish-run.test.js:15`.
+
+## Проверки
+
+| Команда из корня репозитория | Итог |
+|---|---|
+| `node --test docs/experiment/tools/publish-run.test.js` | 7 тестов, 7 прошли, 0 упали, 0 пропущены |
+| `node --check docs/experiment/tools/publish-run.js` | Код 0 |
+| `node --check docs/experiment/tools/publish-run.test.js` | Код 0 |
+| `git diff --check -- docs/experiment/README.md` | Код 0 |
+
+Для серверного `npm test` два указания расходились. Применено специальное ограничение контроллера для задачи 6, которое задаёт только тест утилиты и проверку синтаксиса.
+
+## Файлы
+
+- `docs/experiment/README.md`
+- `docs/experiment/tools/publish-run.js`
+- `docs/experiment/tools/publish-run.test.js`
+- `docs/experiment/tools/fixtures/denylist.txt`
+- `docs/experiment/tools/fixtures/session.jsonl`
+- `docs/experiment/tools/fixtures/sdd/not-public.pdf`
+- `docs/experiment/tools/fixtures/sdd/task-1-codex.log`
+- `docs/experiment/tools/fixtures/sdd/task-1-report.md`
+- `docs/experiment/tools/fixtures/sdd/task-1-review.diff`
+- `docs/experiment/tools/fixtures/sdd/task-1-round1-final.txt`
+- `docs/experiment/tools/fixtures/sdd/task-1-round1-report.md.bak`
+- `docs/experiment/tools/fixtures/sdd/task-1-round1.log`
+- `docs/experiment/tools/fixtures/subagents/agent-in.jsonl`
+- `docs/experiment/tools/fixtures/subagents/agent-in.meta.json`
+- `docs/experiment/tools/fixtures/subagents/agent-out.jsonl`
+- `docs/experiment/tools/fixtures/subagents/agent-out.meta.json`
+- `.superpowers/sdd/2026-12-08-translation-context/task-6-report.md` — локальный отчёт контроллеру.
+
+Предлагаемый коммит
+
+`Эксперимент: повторяемая публикация логов Codex, ревью Claude и статистики с проверкой приватных данных`
+
+## Перед публикацией
+
+- Запустить `collect` на реальных данных в новой или пустой папке. Сверить число запусков, границы командных блоков и получение итоговых отчётов с форматами Codex CLI и Claude Code, которыми пользовался контроллер.
+- Просмотреть очищенные материалы и повторить `verify` перед добавлением в git. Утилита использует распознаваемые форматы и предоставленный список исключений. Частные сведения без этих признаков требуют ручной проверки.
+- Для этой CLI-задачи проверок браузера нет.
+
+## Round 2
+
+Статус **DONE_WITH_CONCERNS**. Все пункты второго раунда реализованы. Проверка на реальных материалах и установка локального хука выполняются контроллером.
+
+### Чек-лист
+
+- [x] `timeline --session <main-session.jsonl> --since <iso> --until <iso> --out <file.md> --denylist <file> [--repo <root>]` пишет Markdown с русским заголовком и местным временем `HH:MM`. Обе границы периода включены, сохраняется порядок записей JSONL. `docs/experiment/tools/publish-run.js:601`, `docs/experiment/tools/publish-run.js:875`, `docs/experiment/tools/publish-run.test.js:215`.
+- [x] **Владелец** включает набранные сообщения в строковом формате и текстовые блоки, в том числе уточнение в ходе работы. Исключаются результаты инструментов, уведомления задач и агентов, служебные напоминания внутри сообщения, вывод хуков, блоки локальных команд и внедрённый текст навыков. Текст вставки сохраняется без тегов `pasted_content` и их идентификаторов. `docs/experiment/tools/publish-run.js:552`, `docs/experiment/tools/publish-run.js:560`, `docs/experiment/tools/publish-run.js:609`, `docs/experiment/tools/publish-run.test.js:215`.
+- [x] **Claude** включает видимые текстовые блоки. Блоки размышлений и скрытых размышлений исключаются. Строки с заголовками инъекций `Contents of … CLAUDE.md` и `Contents of … MEMORY.md` отбрасываются. `docs/experiment/tools/publish-run.js:552`, `docs/experiment/tools/publish-run.js:556`, `docs/experiment/tools/publish-run.js:618`, `docs/experiment/tools/publish-run.test.js:215`.
+- [x] **Действие** занимает одну строку на вызов. Bash и PowerShell публикуют описание, Agent добавляет модель и усилие, Skill показывает имя навыка, Edit/Write/Read показывают относительный путь или `[путь вне проекта]`. MCP-инструменты браузера публикуют имя и хост URL без параметров и фрагмента, остальные инструменты показывают имя. Команды, промпты, содержимое файлов и результаты инструментов исключаются. `docs/experiment/tools/publish-run.js:566`, `docs/experiment/tools/publish-run.js:577`, `docs/experiment/tools/publish-run.js:621`, `docs/experiment/tools/publish-run.test.js:215`.
+- [x] Таймлайн использует общую очистку и правила `verify` для списка исключений, внешних путей, e-mail и секретов. При отказе проверки выходной файл не создаётся. Существующий таймлайн защищён от перезаписи. `docs/experiment/tools/publish-run.js:103`, `docs/experiment/tools/publish-run.js:198`, `docs/experiment/tools/publish-run.js:629`, `docs/experiment/tools/publish-run.test.js:215`.
+- [x] Синтетическая сессия JSONL покрывает все перечисленные служебные записи и поля, внешний Edit, браузерный URL с параметрами, e-mail, секрет и вымышленное слово из списка. Тест сравнивает весь допустимый результат и проверяет отказ на запрещённой строке. `docs/experiment/tools/publish-run.test.js:215`.
+- [x] README описывает отдельную папку `docs/experiment/claude/<plan>/`, очищенный `timeline.md`, авторский `decisions.md` с решениями, альтернативами и причинами, а также отчёты ревьюеров из `collect`. `docs/experiment/README.md:44`, `docs/experiment/README.md:46`.
+- [x] S1. `scan --range <a>..<b>` проверяет полные патчи каждого коммита, включая удалённые строки, через `git log -p`. Диагностика содержит `commit:file:line: reason`. `docs/experiment/tools/publish-run.js:660`, `docs/experiment/tools/publish-run.js:744`, `docs/experiment/tools/publish-run.test.js:318`.
+- [x] S1. `scan --staged` проверяет патчи `git diff --cached`. `docs/experiment/tools/publish-run.js:762`, `docs/experiment/tools/publish-run.test.js:318`.
+- [x] S1. `scan --tree` проверяет отслеживаемые и неигнорируемые неотслеживаемые текстовые файлы, пропуская PDF и двоичные файлы. Содержимое ссылки проверяется без чтения файла, на который она указывает. `docs/experiment/tools/publish-run.js:42`, `docs/experiment/tools/publish-run.js:763`, `docs/experiment/tools/publish-run.test.js:318`.
+- [x] S1. Режимы комбинируются, принимают `--denylist` и `--repo` и используют правила `verify`. Границы слов учитывают Unicode, точный домен `users.noreply.github.com` разрешён. `docs/experiment/tools/publish-run.js:103`, `docs/experiment/tools/publish-run.js:112`, `docs/experiment/tools/publish-run.js:875`.
+- [x] S1. Отслеживаемое имя с `denylist` или отслеживаемый файл списка исключений под нейтральным именем дают код 1. `docs/experiment/tools/publish-run.js:726`, `docs/experiment/tools/publish-run.test.js:365`.
+- [x] S2. `install-hook --denylist <file>` готовит локальный `pre-push`. Хук читает строки Git из stdin и проверяет дерево и диапазон для каждого отправляемого объекта. Для существующей ветки началом служит удалённый OID из stdin. Для новой ветки берётся общая база с удалённым `HEAD`. Ошибка сканирования останавливает push. `docs/experiment/tools/publish-run.js:789`, `docs/experiment/tools/publish-run.test.js:400`.
+- [x] S2. Повторная установка узнаёт управляемый хук по маркеру. Прежний хук хранится рядом и получает исходные аргументы и строки ссылок. Проверены текст и запуск сгенерированного скрипта в синтетическом репозитории без установки Git-хука. `docs/experiment/tools/publish-run.js:823`, `docs/experiment/tools/publish-run.js:831`, `docs/experiment/tools/publish-run.test.js:382`, `docs/experiment/tools/publish-run.test.js:400`.
+- [x] S3. Временный репозиторий воспроизводит запрещённое слово, внешний путь и e-mail в рабочем дереве, индексе и истории. Чистое дерево и чистый патч проходят. Утечка в промежуточном коммите выявляется после удаления строк. `абвгд` проходит при запрете `абв`. `docs/experiment/tools/publish-run.test.js:318`.
+- [x] S4. README фиксирует порядок `collect` → `verify` → `scan --tree --staged` → коммит → `scan --range origin/main..HEAD` → push с повторной проверкой хуком. `docs/experiment/README.md:52`.
+- [x] Реальные сессии и реальный список исключений не открывались. Репозиторий не индексировался, коммиты и push не выполнялись, хук не устанавливался. Синтетические патчи созданы во временных репозиториях командами Git для работы с объектами и индексом. `docs/experiment/tools/publish-run.test.js:16`, `docs/experiment/tools/publish-run.test.js:287`.
+
+### Проверки
+
+| Команда | Итог |
+|---|---|
+| `node --test docs/experiment/tools/publish-run.test.js` | 12 тестов, 12 прошли, 0 упали, 0 пропущены |
+| `node --check docs/experiment/tools/publish-run.js` | Код 0 |
+| `node --check docs/experiment/tools/publish-run.test.js` | Код 0 |
+| `git diff --check -- docs/experiment/README.md` | Код 0 |
+| `npm test` из `subtitle-tutor/server` | 222 теста, 222 прошли, 0 упали, 0 пропущены |
+
+### Файлы второго раунда
+
+- `docs/experiment/README.md`
+- `docs/experiment/tools/publish-run.js`
+- `docs/experiment/tools/publish-run.test.js`
+- `docs/experiment/tools/fixtures/excluded-terms.txt` — новое имя синтетического `fixtures/denylist.txt`. Добавлено слово `абв` для проверки Unicode.
+- `docs/experiment/tools/fixtures/sdd/task-1-codex.log`
+- `docs/experiment/tools/fixtures/sdd/task-1-report.md`
+- `.superpowers/sdd/2026-12-08-translation-context/task-6-report.md` — локальный отчёт.
+
+Синтетические адреса, ключи и абсолютные пути в фикстурах восстанавливаются во временных копиях перед тестами. Это позволяет проверять сами публикуемые файлы тем же сканером.
+
+Предлагаемый коммит
+
+`Эксперимент: очищенный таймлайн Claude и проверка приватных данных перед пушем`
+
+### Что проверить контроллеру
+
+- В реальном таймлайне сверить сообщения владельца, уточнения в ходе работы и описания действий с форматом использованной версии Claude Code. Затем просмотреть выгрузку и проверить фактическое дерево и диапазон коммитов с локальным списком исключений.
+- Установить хук локально после проверки выгрузки. Установка и цепочка с реальным прежним хуком здесь не запускались. Если объект удалённой ветки по умолчанию отсутствует локально, проверка новой ветки остановит push до получения этого объекта. При `core.hooksPath` вне локальной папки Git установка прекращается, сохраняя текущую настройку и хук.
+- Проверок в браузере для этого раунда нет.

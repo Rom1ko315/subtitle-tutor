@@ -1,0 +1,32 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C⟦drive-backslash⟧Work\SampleRepo
+model: gpt-synthetic
+reasoning effort: medium
+--------
+user
+Synthetic prompt
+[2026-12-08T10:00:00.000Z]
+exec
+Get-ChildItem 'C⟦drive-backslash⟧Users\someone\Downloads'
+ succeeded in 2ms:
+PRIVATE COMMAND OUTPUT
+exec
+"C⟦escaped-drive⟧Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-ChildItem 'C⟦drive-slash⟧Work/SampleRepo'"
+ succeeded in 2ms:
+SAFE COMMAND OUTPUT
+exec
+Get-Content 'docs/demo.md'
+ succeeded in 2ms:
+SAFE LOOKING OUTPUT IN HIDDEN BLOCK
+⟦git-drive⟧Users/someone/Downloads/only-in-output.txt
+exec
+Get-Content 'docs/second.md'
+ succeeded in 2ms:
+QUIM NERAL
+ADJACENT PRIVATE OUTPUT
+codex
+Status DONE
+[2026-12-08T10:00:03.250Z]
+tokens used
+1,234

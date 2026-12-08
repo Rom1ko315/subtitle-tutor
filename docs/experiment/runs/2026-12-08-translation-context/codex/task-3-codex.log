@@ -1,0 +1,184 @@
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.174.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2564e-bbb2-7b00-b8ec-7815acffc70a
+--------
+user
+You are implementing Task 3 of the plan docs/plans/2026-12-08-translation-context.md, in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-brief.md
+2. In that plan file (docs/plans/2026-12-08-translation-context.md): the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+## Task 3 is committed. This is the LAST allowed round (3 of 3): three small fixes from a re-check by Fable 5.2. Touch only extension/lib/sentences.js, extension/content.js and their tests. Others run in parallel in docs/experiment/ — do not touch it.
+R1 (regression): «Это было в 1990 г. Потом всё изменилось.» and «Весит 5 г. Потом…» must be TWO sentences again (they were at the previous commit). The «г.» rule `г\.(?=\s+\p{Lu})` (sentences.js ~17) must not apply after a number: a number + «г.» + capitalised word = boundary; a number + «г.» + lowercase = not a boundary; «в г. Москве» (no number before) = not a boundary. Tests.
+R2: «тыс.», «млн.», «млрд.» are not boundaries only when followed by a lowercase letter or a digit; followed by a capitalised word → boundary («Собрали 5 тыс. Потом ещё.» = two sentences). Tests.
+R3: content.js sentence mode — a sentence that already shows a non-empty (unsure) translation must keep it when its retry returns '', fails, or gets a 400: never overwrite a non-empty `done` value with ''. Test (unit-level or e2e, as the existing tests do).
+Run npm test (server) and node --check. Report with a "Fix round 3" section.
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+- Do not call other agents or agent CLIs (claude, codex) unless this task text explicitly says so.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-3-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+Сверю бриф и текущую реализацию, затем исправлю три регрессии, запущу проверки и обновлю отчёт для контроллера.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8
+rg -n '1990|г\\.|млн|unsure|once per video' subtitle-tutor/server/test/sentences-lib.test.js .superpowers/sdd/2026-12-08-translation-context/task-3-report.md
+rg -n 'MAX_SENTENCE_RETRIES|TRANSLATION_RETRY_MS' subtitle-tutor/extension/content.js
+Get-Content subtitle-tutor/server/package.json
+Get-Content subtitle-tutor/e2e/package.json
+Test-Path subtitle-tutor/e2e/node_modules/.cache/ms-playwright" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 219ms:
+subtitle-tutor/server/test/sentences-lib.test.js:21:    punctuated: ['В 1990 г. он пересчитал 3.5 тонны ржи.', 'А. С. Волин взял крупу, муку и т. д. для склада.', 'Он сказал, т. е. прошептал: «Стой…»', 'Она спросила [Уходим?!]', 'Потом мы ушли.'],
+subtitle-tutor/server/test/sentences-lib.test.js:23:    extraAbbreviations: 'В 1990г. он изучал XX в. и нашёл рукопись.',
+subtitle-tutor/server/test/sentences-lib.test.js:99:      ['Там живёт 1 млн. человек и тратится 2 млрд. рублей.'],
+subtitle-tutor/server/test/sentences-lib.test.js:100:      ['Мы встретились в г. Москве на ул. Ленина.'],
+.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:16:- [x] Передавать в `before` до двух предыдущих предложений по порядку, если есть непустой перевод без `unsure`, и в `after` до одного следующего предложения. `subtitle-tutor/extension/content.js:1107`, `subtitle-tutor/e2e/tests/overlay.spec.js:260`.
+.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:19:- [x] Сохранять и показывать ответ `unsure`, повторять его через 20 с, в том числе если ответ для речи пустой. Пустой ответ без `unsure` завершает предложение без вывода текста. `subtitle-tutor/extension/content.js:1012`, `subtitle-tutor/extension/content.js:1090`, `subtitle-tutor/extension/content.js:1123`, `subtitle-tutor/server/test/sentence-mode-lib.test.js:200`.
+.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:37:- [x] **H5** — пустой `unsure: true` для речи получает повтор, пустой `unsure: false` завершает предложение. Покрыто юнит-тестами для EN→RU и RU→EN и браузерной фикстурой с цензурированной репликой. `subtitle-tutor/extension/content.js:1123`, `subtitle-tutor/server/test/sentence-mode-lib.test.js:200`, `subtitle-tutor/e2e/tests/overlay.spec.js:207`, `subtitle-tutor/e2e/tests/overlay.spec.js:269`.
+.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:40:- [x] **H8** — `before` включает только непустые переводы без `unsure`, включая случай, когда повтор всё ещё помечен `unsure`. `subtitle-tutor/extension/content.js:1107`, `subtitle-tutor/server/test/sentence-mode-lib.test.js:200`, `subtitle-tutor/e2e/tests/overlay.spec.js:260`.
+.superpowers/sdd/2026-12-08-translation-context/task-3-report.md:41:- [x] **H9** — удалено «им.» из исключений, защищены «тыс.», «млн.», «млрд.», «г.», «ул.» и `approx. 5`. Исправлены границы после `plan B.` и `1st.`. EN/RU тесты проверяют одиночные инициалы в допустимом контексте. В тесте сохранено известное разбиение `U.S. Army`. `subtitle-tutor/extension/lib/sentences.js:13`, `subtitle-tutor/extension/lib/sentences.js:22`, `subtitle-tutor/extension/lib/sentences.js:66`, `subtitle-tutor/server/test/sentences-lib.test.js:87`.
+1012:  const TRANSLATION_RETRY_MS = 20_000;
+1015:  const MAX_SENTENCE_RETRIES = 2;
+1128:          if (!unsure.has(index)) retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
+1133:        if (result?.status === 400 || failuresForSentence > MAX_SENTENCE_RETRIES) {
+1143:            retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
+1203:      const retryAt = Date.now() + TRANSLATION_RETRY_MS;
+{
+  "name": "subtitle-tutor-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local server for Subtitle Tutor: Whisper, edge-tts, Claude Code CLI, LM Studio router",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "autotune": "python autotune.py",
+    "test": "node --test \"test/*.test.js\"",
+    "test:integration": "node --test \"test/integration/*.test.js\"",
+    "diag": "node diag-report.js"
+  },
+  "engines": {
+    "node": ">=20.3"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
+{
+  "name": "subtitle-tutor-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright end-to-end tests for the Subtitle Tutor extension (local test pages, no live sites)",
+  "type": "commonjs",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}
+True
+
+apply patch
+patch: completed
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\sentence-mode-lib.test.js
+C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server\test\sentences-lib.test.js
+diff --git a/subtitle-tutor/server/test/sentence-mode-lib.test.js b/subtitle-tutor/server/test/sentence-mode-lib.test.js
+index 04e26a7c551e1aaafd4ea73225c5412a7b90dbd9..048625200506843f9ff137adcfcd878092399060
+--- a/subtitle-tutor/server/test/sentence-mode-lib.test.js
++++ b/subtitle-tutor/server/test/sentence-mode-lib.test.js
+@@ -232,6 +232,35 @@
+     });
+   }
+ 
++  for (const [label, replies] of [
++    ['empty result', [{ translation: '', unsure: false }]],
++    ['empty unsure result', [{ translation: '', unsure: true }]],
++    ['HTTP 400', [{ status: 400 }]],
++    ['exhausted retries', [null, null, null]],
++  ]) {
++    test(`${from}>${to}: keeps the displayed unsure translation after ${label}`, async () => {
++      const { translations, clock, load, paint } = harness(from, sources.slice(0, 2));
++      const mode = load();
++      paint(0);
++      translations[0].reply({ translation: targets[0], unsure: true });
++      await settle();
++      for (const [i, reply] of replies.entries()) {
++        clock.now = 20_000 * (i + 1);
++        assert.equal(paint(0), targets[0]);
++        const request = translations[i + 1];
++        assert.equal(request.message.text, sources[0]);
++        if (reply) request.reply(reply);
++        else request.reject(new Error('message dropped'));
++        await settle();
++        assert.equal(mode.done.get(0), targets[0]);
++      }
++      assert.equal(mode.retryAt.has(0), false);
++      assert.equal(paint(0), targets[0]);
++      assert.equal(translations.at(-1).message.text, sources[1]);
++      assert.deepEqual(translations.at(-1).message.before, []);
++    });
++  }
++
+   test(`${from}>${to}: clamps sentence payloads at word boundaries and sends metadata and the next sentence`, () => {
+     const word = from === 'en' ? 'electroencephalographic' : 'высококвалифицированный';
+     const text = Array(30).fill(word).join(' ');
+diff --git a/subtitle-tutor/server/test/sentences-lib.test.js b/subtitle-tutor/server/test/sentences-lib.test.js
+index a57dfd987d3b7746805a9ed9c3fdb04e98161b22..3c4155d2f92d58c3531f1845c7187c99e0871ef2
+--- a/subtitle-tutor/server/test/sentences-lib.test.js
++++ b/subtitle-tutor/server/test/sentences-lib.test.js
+@@ -98,6 +98,17 @@
+       ['Билет стоил несколько тыс. рублей.'],
+       ['Там живёт 1 млн. человек и тратится 2 млрд. рублей.'],
+       ['Мы встретились в г. Москве на ул. Ленина.'],
++      ['Это было в 1990 г.', 'Потом всё изменилось.'],
++      ['Весит 5 г.', 'Потом…'],
++      ['Это было в 1990г.', 'Потом всё изменилось.'],
++      ['Это было в 1990 г. после переезда.'],
++      ['Весит 5 г. без упаковки.'],
++      ['Собрали 5 тыс.', 'Потом ещё.'],
++      ['Собрали 5 млн.', 'Потом ещё.'],
++      ['Собрали 5 млрд.', 'Потом ещё.'],
++      ['Собрали 5 тыс. 200 рублей.'],
++      ['Собрали 5 млн. 200 тысяч рублей.'],
++      ['Собрали 5 млрд. 200 миллионов рублей.'],
+       ['Мы выбрали план Б.', 'Потом ушли.'],
+       ['Мы нашли запись «Пушкин А. Сергеевич».'],
+       ['А. Пушкин приехал.'],
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]

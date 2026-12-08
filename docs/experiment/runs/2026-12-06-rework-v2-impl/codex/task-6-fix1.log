@@ -1,0 +1,33 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: high
+reasoning summaries: none
+session id: 01a24d91-59b7-7140-9e06-4442344fd5fb
+--------
+user
+Task review of your Task 6 changes (spec ✅, no Critical). Controller also ran your e2e 5/5 and a new real-server e2e (e2e/tests/real-server.spec.js, opt-in ST_E2E_REAL=1, written by the controller — do not modify it): Alt+C on video.html with real Whisper showed the recognized line over the video. Good.
+
+Controller ruling (no change needed): showing nothing until Alt+C, author captions included, is accepted (plan: «в полуфоне субтитры не нужны»); panel autoAsr default false accepted.
+
+Fix these (working tree only, no git), re-run covering tests (npm test in server; e2e cannot run in your sandbox — still update/add e2e specs where noted), APPEND "Fix round 1" to your report, short status contract at the end.
+
+1. [Important] content.js ~578: any change of the video's currentSrc creates a new subVideo/source → cs:asr-leave → worker stop() + [путь вне проекта], and the panel goes to stopped. On YouTube a mid-roll ad swaps the blob URL, so the job and lines are discarded and the ad audio gets recognized as a new job; panel ASR stays off after the ad. Fix: the ASR session identity is the logical video (YouTube video id / page key), NOT currentSrc. A currentSrc change on the same logical video keeps the session (worker may re-send the init segment for the new SourceBuffer); fragments are still filtered to main.currentSrc; while a YouTube ad is showing (`#movie_player.ad-showing` or `.ad-interrupting`) fragments and time reports are not sent and the overlay is hidden. Only a real logical-video change (or tab close/navigation) stops the session. Add an e2e case in overlay.spec.js: change the test video's src (re-create MediaSource) mid-session → no [путь вне проекта], pushes continue for the same videoId.
+2. [Important] bg-asr.js ~272: when the worker stops a session on its own (tab URL change, document commit), content in an iframe still has wantsStream=true and selectSubtitleStream returns early → recognition silently dead. Fix: the worker notifies the tab (port message `asr:stopped` with reason) and content resets its state; if the channel preference says on and the logical video is still current, it re-selects/re-starts.
+3. [Important] content.js ~608: on YouTube the channel key must never fall back to the hostname. If yt-meta hasn't arrived, wait for it (no 2 s hostname fallback); an Alt+C pressed before meta applies to the current video immediately and the preference is saved under the channelId when meta arrives. A stored `subsByChannel['www.youtube.com']` (or any youtube host key) must be ignored. Unit-test the key decision as a pure function in lib/.
+4. [Minor] Alt+T on a Russian line sends from:'ru', to:'ru' — translate ru lines to 'en' (or skip with no UI) instead.
+5. [Minor] Word buttons keep focus after a click, so Space no longer reaches YouTube's play/pause: blur the button after the click handler.
+6. [Minor] lib/video-id.js lacks the `if (typeof module !== 'undefined') module.exports = ...` guard required by the constraints; add it and require it in its test.
+7. [Minor] manifest web_accessible_resources: add `"use_dynamic_url": true` to the entry exposing i18n.js (and any other entry you added) so sites can't fingerprint the extension by its fixed id.
+8. [Minor] yt_main.js loadOverlay: when it returns early (video id mismatch / no track), always post a reply (with an error) so content doesn't wait the full 25 s captionDeadline before ASR fallback.
+
+codex
+Проверю, как сейчас связаны идентификатор видео, остановка воркера и настройки канала. Затем внесу исправления, добавлю тест смены MediaSource и допишу отчёт.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]

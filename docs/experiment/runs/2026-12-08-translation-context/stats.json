@@ -1,0 +1,162 @@
+{
+  "codex": [
+    {
+      "task": "task-1",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.171.0",
+      "tokensUsed": 131039,
+      "wallTimeMs": 11246925,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS.** В этом раунде обновлены 10 файлов и [отчёт F1–F8](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-1-report.md)."
+    },
+    {
+      "task": "task-1",
+      "round": 1,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.171.0",
+      "tokensUsed": 105710,
+      "wallTimeMs": 131,
+      "wallTimeSource": "mtime",
+      "finalStatus": "blocked: localBlockReason(),"
+    },
+    {
+      "task": "task-2",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 92574,
+      "wallTimeMs": 7387323,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS**"
+    },
+    {
+      "task": "task-2",
+      "round": 1,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 113906,
+      "wallTimeMs": 98,
+      "wallTimeSource": "mtime",
+      "finalStatus": null
+    },
+    {
+      "task": "task-3",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 69992,
+      "wallTimeMs": 23063,
+      "wallTimeSource": "log",
+      "finalStatus": "**DONE_WITH_CONCERNS** — изменены 4 файла кода и тестов, обновлён 1 отчёт."
+    },
+    {
+      "task": "task-3",
+      "round": 1,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 124558,
+      "wallTimeMs": 111,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS**"
+    },
+    {
+      "task": "task-3",
+      "round": 2,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 118466,
+      "wallTimeMs": 12032,
+      "wallTimeSource": "log",
+      "finalStatus": null
+    },
+    {
+      "task": "task-4",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 88300,
+      "wallTimeMs": 456153,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS** — добавлено 5 файлов, включая [отчёт задачи 4](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-4-report.md)."
+    },
+    {
+      "task": "task-5",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "low",
+      "cliVersion": "v0.171.0",
+      "tokensUsed": 34023,
+      "wallTimeMs": 75625,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE** — изменены 3 файла документации и добавлен [локальный отчёт](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-5-report.md)."
+    },
+    {
+      "task": "task-6",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 131030,
+      "wallTimeMs": 221,
+      "wallTimeSource": "log",
+      "finalStatus": "**DONE** — Round 3 завершён. Изменено 8 файлов, включая отчёт и удалённую тестовую PDF-фикстуру."
+    },
+    {
+      "task": "task-6",
+      "round": 1,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 68935,
+      "wallTimeMs": 85,
+      "wallTimeSource": "mtime",
+      "finalStatus": null
+    },
+    {
+      "task": "task-6",
+      "round": 2,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "medium",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 101188,
+      "wallTimeMs": 267547,
+      "wallTimeSource": "log",
+      "finalStatus": null
+    },
+    {
+      "task": "task-6",
+      "round": 2,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 190970,
+      "wallTimeMs": 4214450,
+      "wallTimeSource": "mtime",
+      "finalStatus": "**DONE_WITH_CONCERNS** — реализованы `timeline` и S1–S4. Во втором раунде изменено 7 файлов, включая [отчёт Round 2](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-6-report.md:72)."
+    },
+    {
+      "task": "task-7",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 151976,
+      "wallTimeMs": 113377,
+      "wallTimeSource": "log",
+      "finalStatus": "**DONE** · 5 файлов · [Отчёт по задаче 7](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-7-report.md)"
+    }
+  ],
+  "claude": {
+    "subagents": [],
+    "sessions": []
+  }
+}

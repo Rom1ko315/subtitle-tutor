@@ -1,0 +1,100 @@
+# Task 7b и K1 — `wave-c`
+
+Статус **DONE_WITH_CONCERNS**. Порт `18bf558` и проверка K1 готовы. Unit и Playwright прошли. В интеграционном прогоне отсутствовал FFmpeg, а Whisper не был готов за 60 секунд. Замер на живом YouTube остаётся за проверкой C1.
+
+## Чек-лист
+
+- [x] Бриф, оба блока Overrides, Global Constraints, K1, примечание от 2026-12-08 и проектные соглашения прочитаны. В основном плане нет заголовков Findings, Review Focus и Interfaces. Одноимённые разделы про текущий загрузчик сверены с `docs/plans/2026-12-08-translation-context.md:25`, `:63`, `:235`.
+- [x] Порт `18bf558` выполнен в `wave-c` с сохранением серверных правил, фоновой очереди и потока content.js. Ссылка сверки — `subtitle-tutor/server/learning/marks.js:19`, `subtitle-tutor/extension/background.js:175`, `subtitle-tutor/extension/content.js:1366`.
+- [x] `alt_text TEXT` и `alt_source TEXT` добавляются после проверки `PRAGMA table_info(marks)` в транзакции. Прежняя строка сохраняется при миграции — `subtitle-tutor/server/learning/db.js:63`, `subtitle-tutor/server/test/marks.test.js:111`.
+- [x] `PATCH [путь вне проекта]` адресует поставленную в очередь метку по клиентскому ID. `PATCH [путь вне проекта]` доступен для старых и сохранённых меток — `subtitle-tutor/server/learning/marks.js:78`, `:84`.
+- [x] `text`, `prev`, `next` и `source` заполняются только при пустом `text`. Первая запись побеждает при повторной доставке. `t` и `url` сохраняются — `subtitle-tutor/server/learning/marks.js:19`, `subtitle-tutor/server/test/marks.test.js:151`.
+- [x] `alt_text` и `alt_source` устанавливаются парой один раз при любом первичном тексте. Проверяются источники `youtube` и `youtube-asr` — `subtitle-tutor/server/learning/marks.js:9`, `:25`, `:59`, `subtitle-tutor/server/test/marks.test.js:163`.
+- [x] Обработчик `yt-mark-lines {videoId, t, requestId}` отвечает репликой и соседями в `yt-mark-lines-result`. Проверяется принадлежность ответа текущему видео и запросу — `subtitle-tutor/extension/yt_main.js:313`, `:325`, `:369`, `subtitle-tutor/extension/content.js:1331`.
+- [x] Первым используется уже загруженный транскрипт языка аудио из режима предложений, затем авторская дорожка оверлея. Общий кеш чтения хранит завершённые и ожидающие чтения по ключу дорожки. При переиспользовании метка обходится без нового запроса — `subtitle-tutor/extension/yt_main.js:275`, `:298`, `:320`, `:333`, `subtitle-tutor/server/test/yt-overlay.test.js:164`.
+- [x] При отсутствии загруженной дорожки метка выбирает английскую через `captionTracks` и `chooseTrack`. Авторская дорожка имеет приоритет, ASR подходит при её отсутствии. Прямое чтение вызывает `fetchTrack` — `subtitle-tutor/extension/yt_main.js:177`, `:195`, `:335`, `:340`, `subtitle-tutor/server/test/yt-overlay.test.js:143`, `:192`.
+- [x] Чтение для меток кешируется по `videoId` в MAIN, включая параллельные метки. Индекс реплик строится один раз на прочитанную дорожку — `subtitle-tutor/extension/yt_main.js:312`, `:327`, `:337`, `subtitle-tutor/server/test/yt-overlay.test.js:143`.
+- [x] `marks.lateTextViaPlayer` по умолчанию `false`. После пустого прямого ответа допускается ровно один переход к player fallback при явном `true`. `fetchThroughPlayer` использует существующую очередь плеера и его очистку, поэтому может кратко показать родные субтитры — `subtitle-tutor/server/config.json:15`, `subtitle-tutor/extension/background.js:186`, `subtitle-tutor/extension/content.js:1344`, `subtitle-tutor/extension/yt_main.js:213`, `:349`.
+- [x] Ограничение относится к поиску для меток. Режим предложений продолжает читать через `readTrack` с существующим player fallback — `subtitle-tutor/extension/yt_main.js:244`, `:299`.
+- [x] При отсутствии дорожки, реплики или доступного ответа остаётся исходная метка с временем и URL. При пустом прямом ответе поле `canUsePlayer` используется для проверки флага в фоне. Повторного поиска по таймеру или UI обогащения нет — `subtitle-tutor/extension/yt_main.js:315`, `:334`, `:347`, `subtitle-tutor/extension/content.js:1322`, `:1342`.
+- [x] Только после успешной постановки метки YouTube в очередь `source:'none'` запускает позднее заполнение полей с `source:'youtube-late'` — `subtitle-tutor/extension/content.js:1342`, `:1353`, `:1366`, `subtitle-tutor/e2e/tests/marks.spec.js:8`.
+- [x] Для `source:'asr'` добавляется отличающаяся нормализованная строка с `alt_source:'youtube'|'youtube-asr'` — `subtitle-tutor/extension/content.js:1359`, `:1370`.
+- [x] Сохранение и PATCH идут через background. PATCH становится отдельной записью в `chrome.storage.session` после исходной метки и отправляется в порядке очереди. Ошибка обогащения сохраняет исходную метку — `subtitle-tutor/extension/background.js:175`, `:193`, `:366`, `subtitle-tutor/extension/content.js:1374`.
+- [x] Локальный CORS допускает PATCH с прежней проверкой Host и Origin. Прослушивание остаётся на loopback — `subtitle-tutor/server/server.js:33`, `:46`, `:499`.
+- [x] Событие `diag.record('mark-late-text', { source })` принимает `reuse`, `direct`, `player`, `none`. В событии только результат пути без текста, URL и ID метки — `subtitle-tutor/extension/content.js:1350`, `subtitle-tutor/extension/background.js:375`, `subtitle-tutor/server/server.js:473`.
+- [x] Повторное распознавание сцены Whisper при открытии вне текущего этапа. Позднее заполнение опирается на дорожки YouTube — `subtitle-tutor/extension/yt_main.js:313`, `subtitle-tutor/extension/content.js:1342`.
+- [x] Чистая функция для реплики и соседей переиспользует `markNeighbours`, проверены начало реплики, пропуск и пустая дорожка — `subtitle-tutor/extension/lib/cues.js:54`, `subtitle-tutor/server/test/cues-lib.test.js:12`.
+- [x] Проверки сервера покрывают миграцию, заполнение пустого текста, защиту заполненного текста, однократное сохранение альтернативы, старую строку с `NULL` и ошибочные запросы — `subtitle-tutor/server/test/marks.test.js:111`, `:151`, `:163`, `:177`.
+- [x] Playwright на локальной `video.html` с пустым оверлеем проверяет постановку метки, подставной `yt-mark-lines-result` и PATCH по тому же клиентскому ID — `subtitle-tutor/e2e/tests/marks.spec.js:8`.
+- [x] Проверено переиспользование обеих заранее загруженных дорожек без нового fetch — `subtitle-tutor/server/test/yt-overlay.test.js:164`.
+- [x] Проверено, что `lateTextViaPlayer:false` оставляет плеер в покое. Для `true` проверен результат player fallback без повторного прямого запроса — `subtitle-tutor/server/test/yt-overlay.test.js:192`, `:214`.
+- [x] K1 ограничен e2e. Chromium CDP создаёт доверенные `KeyboardEvent` с `KeyT`/`е`, `KeyC`/`с`, `KeyM`/`ь`. Тест проверяет поля событий, включение субтитров и перевода и сохранение метки — `subtitle-tutor/e2e/tests/marks.spec.js:54`.
+- [x] Подключение `lib/cues.js` проверено для декларативной загрузки и восстановления из панели — `subtitle-tutor/extension/manifest.json:38`, `subtitle-tutor/server/test/injection.test.js:16`.
+- [x] Полный `npm test` и Playwright выполнены. Все 13 изменённых JS-файлов проверены `node --check`. В разделе «Проверки» приведены команды и вывод.
+- [x] Данные тестового сервера изолированы во временных каталогах. Рабочее дерево оставлено контроллеру без коммита, тега и пуша. Зависимости и настройки модели не менялись — `subtitle-tutor/server/test/marks.test.js:17`, `subtitle-tutor/server/test/helpers/server.js:13`.
+- [ ] Замер доли пустых прямых ответов на живом YouTube. Автоматические тесты используют локальные фикстуры. События для замера готовы к C1 — `subtitle-tutor/server/server.js:473`.
+
+## Проверки
+
+Из `subtitle-tutor/server`.
+
+| Команда | Итог |
+| --- | --- |
+| `node --test test/cues-lib.test.js test/injection.test.js test/marks.test.js test/yt-overlay.test.js` | 35 passed, 0 failed, 0 skipped. |
+| `npm test` | 252 passed, 0 failed, 0 skipped. |
+| `npm run test:integration` | 2 passed, 2 failed, 2 skipped. `/health` прошёл. В тестах декодирования `spawnSync` вернул `status:null`. Прямой запуск `ffmpeg -version` вернул `ENOENT`. FFmpeg из комплекта Playwright не поддержал требуемое декодирование `s16le`. Загрузка отдельного переносимого FFmpeg не установила соединение с `www.gyan.dev`. Два сценария распознавания пропущены с `Whisper did not become ready in 60 s`. |
+
+Из `subtitle-tutor/e2e`.
+
+| Команда | Итог |
+| --- | --- |
+| `npx playwright test` | Первый запуск: 0 passed, 27 failed до запуска сценариев, 1 skipped. Стандартный кеш Playwright не содержал `chromium-1255`. |
+| `[путь вне проекта]) 'node_modules/.cache/task-7b-playwright'; npx playwright install chromium --no-shell` | Chromium 1255 и вспомогательные бинарники загружены в игнорируемый кеш проекта. |
+| `[путь вне проекта]) 'node_modules/.cache/task-7b-playwright'; npx playwright test` | 27 passed, 0 failed, 1 skipped за 2.3 минуты. Пропущен сценарий на реальном Whisper, который включается через `ST_E2E_REAL=1`. |
+
+Целевой прогон из `subtitle-tutor/e2e` завершился с 2 passed, 0 failed, 0 skipped.
+
+```powershell
+[путь вне проекта] = Join-Path (Get-Location) 'node_modules/.cache/task-7b-playwright'
+npx playwright test tests/marks.spec.js --grep 'late caption patch|Russian-layout'
+```
+
+Из корня репозитория `git -c core.safecrlf=false diff --check` завершился с кодом 0. Все команды проверки синтаксиса ниже завершились с кодом 0. Изменённых ES-модулей нет.
+
+```powershell
+node --check subtitle-tutor/e2e/tests/fake-server.js
+node --check subtitle-tutor/e2e/tests/marks.spec.js
+node --check subtitle-tutor/extension/background.js
+node --check subtitle-tutor/extension/content.js
+node --check subtitle-tutor/extension/lib/cues.js
+node --check subtitle-tutor/extension/yt_main.js
+node --check subtitle-tutor/server/learning/db.js
+node --check subtitle-tutor/server/learning/marks.js
+node --check subtitle-tutor/server/server.js
+node --check subtitle-tutor/server/test/cues-lib.test.js
+node --check subtitle-tutor/server/test/injection.test.js
+node --check subtitle-tutor/server/test/marks.test.js
+node --check subtitle-tutor/server/test/yt-overlay.test.js
+```
+
+## Файлы и сообщение коммита
+
+15 файлов проекта и этот отчёт.
+
+- `subtitle-tutor/extension/` — `background.js`, `content.js`, `lib/cues.js`, `manifest.json`, `yt_main.js`.
+- `subtitle-tutor/server/` — `config.json`, `learning/db.js`, `learning/marks.js`, `server.js`.
+- `subtitle-tutor/server/test/` — `cues-lib.test.js`, `injection.test.js`, `marks.test.js`, `yt-overlay.test.js`.
+- `subtitle-tutor/e2e/tests/` — `fake-server.js`, `marks.spec.js`.
+- `.superpowers/sdd/2026-12-06-rework-v2-impl/task-7b-report.md` — отчёт контроллеру.
+
+Предлагаемое сообщение коммита
+
+```text
+Метки без субтитров получают текст из дорожек YouTube, проверены хоткеи на русской раскладке
+```
+
+## Проверка на C1
+
+- На свежих видео с английской авторской дорожкой и с ASR поставить метки на слышимых репликах с выключенным оверлеем. При `marks.lateTextViaPlayer:false` родные субтитры не должны вспыхивать от метки. Проверить текст и соседей там, где прямое чтение сработало.
+- После загрузки транскрипта режимом предложений или авторской дорожкой проверить событие `reuse`. Для метки Whisper с отличающейся строкой YouTube проверить сохранение исходной строки и `alt_text`.
+- За интервал живой проверки сгруппировать события `mark-late-text` в `server/logs/diag-YYYY-MM-DD.jsonl` по `source`. Счётчик показывает исходы меток, включая попадания в кеш. `none` включает пустой ответ, отсутствие дорожки и пропуск между репликами. Для оценки PO-token wall брать первые метки на свежих страницах с известной дорожкой и попаданием в реплику. По результату владелец решает, оставлять ли метки только со временем и URL при пустом ответе или разрешить возможную вспышку субтитров через `lateTextViaPlayer:true`.

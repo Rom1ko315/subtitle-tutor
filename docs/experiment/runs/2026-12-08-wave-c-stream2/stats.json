@@ -1,0 +1,19 @@
+{
+  "codex": [
+    {
+      "task": "task-10",
+      "round": 0,
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "cliVersion": "v0.174.0",
+      "tokensUsed": 126966,
+      "wallTimeMs": 544212,
+      "wallTimeSource": "log",
+      "finalStatus": "**BLOCKED** · Изменено 12 файлов. Реализованы учёт английского чтения и метки из выделенного текста, включая комментарии под видео."
+    }
+  ],
+  "claude": {
+    "subagents": [],
+    "sessions": []
+  }
+}

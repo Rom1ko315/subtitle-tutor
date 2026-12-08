@@ -1,0 +1,1447 @@
+{
+  "model": "gemma-4-12b-it-qat",
+  "at": "2026-12-08T14:54:05.050Z",
+  "mode": "current",
+  "cases": [
+    {
+      "id": "whisper-en-ru",
+      "regression": true,
+      "variant": "current-lines",
+      "pass": true,
+      "targets": [
+        {
+          "source": "my aunt rented a small studio the new",
+          "answer": "Моя тетя сняла маленькую студию, но",
+          "criteria": {
+            "must": [
+              [
+                "студи",
+                "квартир",
+                "мастерск"
+              ]
+            ],
+            "mustNot": [
+              "здан",
+              "библиотек"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "building however was different it was a privately",
+          "answer": "новое здание было особенным: это была частная",
+          "criteria": {
+            "must": [
+              [
+                "здан",
+                "дом"
+              ],
+              "частн"
+            ],
+            "mustNot": [
+              "библиотек",
+              "студи"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "owned library instead of a public one",
+          "answer": "библиотека вместо общественной.",
+          "criteria": {
+            "must": [
+              "библиотек",
+              [
+                "публичн",
+                "обществен",
+                "государствен",
+                "муниципальн"
+              ]
+            ],
+            "mustNot": [
+              "газет",
+              "чердак",
+              "мансард",
+              "труб"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "they kept old newspapers in the attic one day",
+          "answer": "На чердаке они хранили старые газеты, и однажды",
+          "criteria": {
+            "must": [
+              "газет",
+              [
+                "чердак",
+                "мансард"
+              ]
+            ],
+            "mustNot": [
+              "библиотек",
+              "труб",
+              "полк"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "a pipe burst and flooded the lower",
+          "answer": "труба лопнула, затопив нижние",
+          "criteria": {
+            "must": [
+              "труб",
+              [
+                "затоп",
+                "залил",
+                "залила"
+              ]
+            ],
+            "mustNot": [
+              "газет",
+              "полк",
+              "полок",
+              "стеллаж"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "shelves",
+          "answer": "полки.",
+          "criteria": {
+            "must": [
+              [
+                "полк",
+                "полок",
+                "стеллаж"
+              ]
+            ],
+            "mustNot": [
+              "труб",
+              "затоп",
+              "зим"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "lines": [
+          "my aunt rented a small studio the new",
+          "building however was different it was a privately",
+          "owned library instead of a public one",
+          "they kept old newspapers in the attic one day",
+          "a pipe burst and flooded the lower",
+          "shelves"
+        ],
+        "after": [
+          "we never went back that winter",
+          "and nobody mentioned it again"
+        ]
+      },
+      "result": [
+        "Моя тетя сняла маленькую студию, но",
+        "новое здание было особенным: это была частная",
+        "библиотека вместо общественной.",
+        "На чердаке они хранили старые газеты, и однажды",
+        "труба лопнула, затопив нижние",
+        "полки."
+      ],
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": [],
+      "ms": 3022.6906999999997,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate consecutive subtitle lines of a video from English to Russian. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "1. my aunt rented a small studio the new\n2. building however was different it was a privately\n3. owned library instead of a public one\n4. they kept old newspapers in the attic one day\n5. a pipe burst and flooded the lower\n6. shelves\n7. we never went back that winter\n8. and nobody mentioned it again"
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate consecutive subtitle lines of a video from English to Russian. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+              },
+              {
+                "role": "user",
+                "content": "1. my aunt rented a small studio the new\n2. building however was different it was a privately\n3. owned library instead of a public one\n4. they kept old newspapers in the attic one day\n5. a pipe burst and flooded the lower\n6. shelves\n7. we never went back that winter\n8. and nobody mentioned it again"
+              }
+            ],
+            "max_tokens": 658,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "1. Моя тетя сняла маленькую студию, но\n2. новое здание было особенным: это была частная\n3. библиотека вместо общественной.\n4. На чердаке они хранили старые газеты, и однажды\n5. труба лопнула, затопив нижние\n6. полки.\n7. Той зимой мы туда больше не ходили,\n8. и никто об этом больше не вспоминал.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 98,
+          "httpMs": 3015.4951,
+          "text": "1. Моя тетя сняла маленькую студию, но\n2. новое здание было особенным: это была частная\n3. библиотека вместо общественной.\n4. На чердаке они хранили старые газеты, и однажды\n5. труба лопнула, затопив нижние\n6. полки.\n7. Той зимой мы туда больше не ходили,\n8. и никто об этом больше не вспоминал.",
+          "ms": 3021.1755000000003
+        }
+      ]
+    },
+    {
+      "id": "whisper-ru-en",
+      "regression": true,
+      "variant": "current-lines",
+      "pass": true,
+      "targets": [
+        {
+          "source": "под мостом мы заметили старую",
+          "answer": "under the bridge we noticed an old",
+          "criteria": {
+            "must": [
+              "bridge"
+            ],
+            "mustNot": [
+              "mill",
+              "stone",
+              "fence"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "мельницу рядом с каменной",
+          "answer": "mill near a stone",
+          "criteria": {
+            "must": [
+              "mill",
+              "stone"
+            ],
+            "mustNot": [
+              "bridge",
+              "fence",
+              "wall",
+              "copper"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "оградой затем подняли с земли",
+          "answer": "fence, then picked up from the ground",
+          "criteria": {
+            "must": [
+              [
+                "fence",
+                "wall",
+                "enclosur"
+              ]
+            ],
+            "mustNot": [
+              "mill",
+              "copper",
+              "coin"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "окислившуюся медную",
+          "answer": "oxidized copper",
+          "criteria": {
+            "must": [
+              "copper"
+            ],
+            "mustNot": [
+              "fence",
+              "wall",
+              "coin",
+              "home"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "монету и отнесли",
+          "answer": "coin and took it",
+          "criteria": {
+            "must": [
+              "coin"
+            ],
+            "mustNot": [
+              "copper",
+              "home"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "домой",
+          "answer": "home",
+          "criteria": {
+            "must": [
+              "home"
+            ],
+            "mustNot": [
+              "coin",
+              "copper",
+              "winter"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "lines": [
+          "под мостом мы заметили старую",
+          "мельницу рядом с каменной",
+          "оградой затем подняли с земли",
+          "окислившуюся медную",
+          "монету и отнесли",
+          "домой"
+        ],
+        "after": [
+          "той зимой мы больше туда не вернулись",
+          "и никто об этом больше не говорил"
+        ]
+      },
+      "result": [
+        "under the bridge we noticed an old",
+        "mill near a stone",
+        "fence, then picked up from the ground",
+        "oxidized copper",
+        "coin and took it",
+        "home"
+      ],
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": [],
+      "ms": 2115.4402999999998,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate consecutive subtitle lines of a video from Russian to English. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "1. под мостом мы заметили старую\n2. мельницу рядом с каменной\n3. оградой затем подняли с земли\n4. окислившуюся медную\n5. монету и отнесли\n6. домой\n7. той зимой мы больше туда не вернулись\n8. и никто об этом больше не говорил"
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate consecutive subtitle lines of a video from Russian to English. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+              },
+              {
+                "role": "user",
+                "content": "1. под мостом мы заметили старую\n2. мельницу рядом с каменной\n3. оградой затем подняли с земли\n4. окислившуюся медную\n5. монету и отнесли\n6. домой\n7. той зимой мы больше туда не вернулись\n8. и никто об этом больше не говорил"
+              }
+            ],
+            "max_tokens": 508,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "1. under the bridge we noticed an old\n2. mill near a stone\n3. fence, then picked up from the ground\n4. oxidized copper\n5. coin and took it\n6. home\n7. that winter we never went back there\n8. and no one spoke of it anymore",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 64,
+          "httpMs": 2110.0772,
+          "text": "1. under the bridge we noticed an old\n2. mill near a stone\n3. fence, then picked up from the ground\n4. oxidized copper\n5. coin and took it\n6. home\n7. that winter we never went back there\n8. and no one spoke of it anymore",
+          "ms": 2114.9510999999998
+        }
+      ]
+    },
+    {
+      "id": "next-off-en-ru",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "She did.",
+          "answer": "Она сделала это.",
+          "criteria": {
+            "must": [
+              [
+                "сделал",
+                "выполн",
+                "так и поступ"
+              ]
+            ],
+            "mustNot": [
+              "ключ",
+              "вернул",
+              "возврат"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "text": "She did.",
+        "after": [
+          "She returned the keys."
+        ]
+      },
+      "result": "Она сделала это.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 483.5627000000004,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: She did."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: She did."
+              }
+            ],
+            "max_tokens": 76,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Она сделала это.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 7,
+          "httpMs": 479.3056999999999,
+          "text": "Она сделала это.",
+          "ms": 483.1977999999999
+        }
+      ]
+    },
+    {
+      "id": "next-off-ru-en",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Это одна из версий о пропаже мрамора.",
+          "answer": "This is one of the theories regarding the disappearance of the marble.",
+          "criteria": {
+            "must": [
+              "marble"
+            ],
+            "mustNot": [
+              "don't understand",
+              "do not understand",
+              "cannot understand"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "text": "Это одна из версий о пропаже мрамора.",
+        "after": [
+          "Но вот чего я не понимаю."
+        ]
+      },
+      "result": "This is one of the theories regarding the disappearance of the marble.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 674.3689000000004,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Это одна из версий о пропаже мрамора."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Это одна из версий о пропаже мрамора."
+              }
+            ],
+            "max_tokens": 134,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "This is one of the theories regarding the disappearance of the marble.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 14,
+          "httpMs": 666.4894000000004,
+          "text": "This is one of the theories regarding the disappearance of the marble.",
+          "ms": 674.2655000000004
+        }
+      ]
+    },
+    {
+      "id": "before-en-ru",
+      "regression": true,
+      "variant": "current-lines",
+      "pass": true,
+      "targets": [
+        {
+          "source": "I left my umbrella on the bench.",
+          "answer": "Я оставил зонт на скамейке.",
+          "criteria": {
+            "must": [
+              "зонт"
+            ],
+            "mustNot": [
+              "сов",
+              "филин",
+              "фонар"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "The guard handed me a lantern.",
+          "answer": "Охранник протянул мне фонарь.",
+          "criteria": {
+            "must": [
+              "фонар"
+            ],
+            "mustNot": [
+              "сов",
+              "филин",
+              "зонт"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "before": [
+          "An owl was sitting above the entrance."
+        ],
+        "lines": [
+          "I left my umbrella on the bench.",
+          "The guard handed me a lantern."
+        ]
+      },
+      "result": [
+        "Я оставил зонт на скамейке.",
+        "Охранник протянул мне фонарь."
+      ],
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": [],
+      "ms": 1192.0428000000002,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate consecutive subtitle lines of a video from English to Russian. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "1. An owl was sitting above the entrance.\n2. I left my umbrella on the bench.\n3. The guard handed me a lantern."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate consecutive subtitle lines of a video from English to Russian. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+              },
+              {
+                "role": "user",
+                "content": "1. An owl was sitting above the entrance.\n2. I left my umbrella on the bench.\n3. The guard handed me a lantern."
+              }
+            ],
+            "max_tokens": 282,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "1. Над входом сидела сова.\n2. Я оставил зонт на скамейке.\n3. Охранник протянул мне фонарь.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 36,
+          "httpMs": 1185.1976999999997,
+          "text": "1. Над входом сидела сова.\n2. Я оставил зонт на скамейке.\n3. Охранник протянул мне фонарь.",
+          "ms": 1191.9440999999997
+        }
+      ]
+    },
+    {
+      "id": "before-ru-en",
+      "regression": true,
+      "variant": "current-lines",
+      "pass": true,
+      "targets": [
+        {
+          "source": "На столе лежал компас.",
+          "answer": "A compass lay on the table.",
+          "criteria": {
+            "must": [
+              "compass"
+            ],
+            "mustNot": [
+              "aquarium",
+              "fish tank",
+              "towel"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        },
+        {
+          "source": "Гид принёс нам два полотенца.",
+          "answer": "The guide brought us two towels.",
+          "criteria": {
+            "must": [
+              "towel"
+            ],
+            "mustNot": [
+              "aquarium",
+              "fish tank",
+              "compass"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "before": [
+          "У входа стоял аквариум."
+        ],
+        "lines": [
+          "На столе лежал компас.",
+          "Гид принёс нам два полотенца."
+        ]
+      },
+      "result": [
+        "A compass lay on the table.",
+        "The guide brought us two towels."
+      ],
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": [],
+      "ms": 1064.6805999999988,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate consecutive subtitle lines of a video from Russian to English. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "1. У входа стоял аквариум.\n2. На столе лежал компас.\n3. Гид принёс нам два полотенца."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate consecutive subtitle lines of a video from Russian to English. Each input line is \"N. text\". The lines are cut by time, so a line may start or end in the middle of a sentence. Translate every line on its own number using only the words of that line: if a line ends mid-sentence, its translation ends at the same place, even if it sounds unfinished, and the next line's translation continues from there. Never merge lines, never move words to another number, never skip a number. Keep it short and natural, like real subtitles. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY lines \"N. translation\" with the same numbers, one per input line, nothing else."
+              },
+              {
+                "role": "user",
+                "content": "1. У входа стоял аквариум.\n2. На столе лежал компас.\n3. Гид принёс нам два полотенца."
+              }
+            ],
+            "max_tokens": 230,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "1. There was an aquarium at the entrance.\n2. A compass lay on the table.\n3. The guide brought us two towels.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 31,
+          "httpMs": 1054.7547999999997,
+          "text": "1. There was an aquarium at the entrance.\n2. A compass lay on the table.\n3. The guide brought us two towels.",
+          "ms": 1064.576799999999
+        }
+      ]
+    },
+    {
+      "id": "idiom-piece-of-cake-en-ru",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Changing that tire was a piece of cake.",
+          "answer": "Замена этой шины была проще пареной репы.",
+          "criteria": {
+            "must": [
+              [
+                "легк",
+                "прост",
+                "пустяк",
+                "проще"
+              ]
+            ],
+            "mustNot": [
+              "торт",
+              "пирог"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "text": "Changing that tire was a piece of cake."
+      },
+      "result": "Замена этой шины была проще пареной репы.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 561.6885999999995,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Changing that tire was a piece of cake."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Changing that tire was a piece of cake."
+              }
+            ],
+            "max_tokens": 138,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Замена этой шины была проще пареной репы.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 14,
+          "httpMs": 554.3323,
+          "text": "Замена этой шины была проще пареной репы.",
+          "ms": 561.6103000000003
+        }
+      ]
+    },
+    {
+      "id": "idiom-spill-the-beans-en-ru",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Leo spilled the beans about the surprise party.",
+          "answer": "Лео проболтался о вечеринке-сюрпризе.",
+          "criteria": {
+            "must": [
+              [
+                "проговор",
+                "рассказ",
+                "выболт",
+                "разболт",
+                "проболт",
+                "раскры",
+                "выдал"
+              ]
+            ],
+            "mustNot": [
+              "фасол",
+              "боб"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "text": "Leo spilled the beans about the surprise party."
+      },
+      "result": "Лео проболтался о вечеринке-сюрпризе.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 594.8491999999987,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Leo spilled the beans about the surprise party."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Leo spilled the beans about the surprise party."
+              }
+            ],
+            "max_tokens": 154,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Лео проболтался о вечеринке-сюрпризе.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 17,
+          "httpMs": 590.3936000000012,
+          "text": "Лео проболтался о вечеринке-сюрпризе.",
+          "ms": 594.7782000000007
+        }
+      ]
+    },
+    {
+      "id": "idiom-arm-and-leg-en-ru",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "The hotel room cost an arm and a leg.",
+          "answer": "Номер в отеле стоил целое состояние.",
+          "criteria": {
+            "must": [
+              [
+                "дорог",
+                "состояни",
+                "огромн",
+                "бешен",
+                "кругл",
+                "копееч",
+                "непомер",
+                "влет"
+              ]
+            ],
+            "mustNot": [
+              "рук",
+              "ног"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "text": "The hotel room cost an arm and a leg."
+      },
+      "result": "Номер в отеле стоил целое состояние.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 467.3261000000002,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: The hotel room cost an arm and a leg."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: The hotel room cost an arm and a leg."
+              }
+            ],
+            "max_tokens": 134,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Номер в отеле стоил целое состояние.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 11,
+          "httpMs": 449.8086999999996,
+          "text": "Номер в отеле стоил целое состояние.",
+          "ms": 467.2638999999999
+        }
+      ]
+    },
+    {
+      "id": "idiom-cloud-nine-en-ru",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "I was on cloud nine when Marta called.",
+          "answer": "Я был на седьмом небе от счастья, когда позвонила Марта.",
+          "criteria": {
+            "must": [
+              [
+                "счаст",
+                "седьм неб",
+                "восторг",
+                "радост",
+                "обрад",
+                "ликов"
+              ]
+            ],
+            "mustNot": [
+              "девят"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "en",
+        "to": "ru",
+        "text": "I was on cloud nine when Marta called."
+      },
+      "result": "Я был на седьмом небе от счастья, когда позвонила Марта.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 648.6589000000004,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: I was on cloud nine when Marta called."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from English to Russian. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural Russian equivalent, never word for word. Examples: \"It's raining cats and dogs.\" -> \"Льёт как из ведра.\"; \"Break a leg!\" -> \"Ни пуха ни пера!\"; \"That ship has sailed.\" -> \"Поезд ушёл.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: I was on cloud nine when Marta called."
+              }
+            ],
+            "max_tokens": 136,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Я был на седьмом небе от счастья, когда позвонила Марта.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 18,
+          "httpMs": 634.8245000000006,
+          "text": "Я был на седьмом небе от счастья, когда позвонила Марта.",
+          "ms": 648.5702000000001
+        }
+      ]
+    },
+    {
+      "id": "idiom-tongue-ru-en",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Пока договор не подписан, держи язык за зубами.",
+          "answer": "Keep your mouth shut until the contract is signed.",
+          "criteria": {
+            "must": [
+              [
+                "quiet",
+                "silent",
+                "mouth shut",
+                "to yourself",
+                "secret",
+                "say a word"
+              ]
+            ],
+            "mustNot": [
+              "tongue behind",
+              "tongue between",
+              "behind your teeth"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "text": "Пока договор не подписан, держи язык за зубами."
+      },
+      "result": "Keep your mouth shut until the contract is signed.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 475.8588,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Пока договор не подписан, держи язык за зубами."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Пока договор не подписан, держи язык за зубами."
+              }
+            ],
+            "max_tokens": 154,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "Keep your mouth shut until the contract is signed.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 11,
+          "httpMs": 468.51380000000063,
+          "text": "Keep your mouth shut until the contract is signed.",
+          "ms": 475.7957000000006
+        }
+      ]
+    },
+    {
+      "id": "idiom-snow-ru-en",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Новость о переезде свалилась на нас как снег на голову.",
+          "answer": "The news about moving came out of the blue.",
+          "criteria": {
+            "must": [
+              [
+                "surpris",
+                "unexpect",
+                "sudden",
+                "out of the blue",
+                "out of nowhere",
+                "off guard",
+                "bolt from the blue"
+              ]
+            ],
+            "mustNot": [
+              "snow"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "text": "Новость о переезде свалилась на нас как снег на голову."
+      },
+      "result": "The news about moving came out of the blue.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 459.29269999999997,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Новость о переезде свалилась на нас как снег на голову."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Новость о переезде свалилась на нас как снег на голову."
+              }
+            ],
+            "max_tokens": 170,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "The news about moving came out of the blue.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 11,
+          "httpMs": 451.0056999999997,
+          "text": "The news about moving came out of the blue.",
+          "ms": 459.22659999999996
+        }
+      ]
+    },
+    {
+      "id": "idiom-fly-elephant-ru-en",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Мы опоздали всего на минуту, не делай из мухи слона.",
+          "answer": "We're only a minute late, don't make a mountain out of a molehill.",
+          "criteria": {
+            "must": [
+              [
+                "exaggerat",
+                "mountain out of a molehill",
+                "big deal",
+                "out of proportion",
+                "overreact"
+              ]
+            ],
+            "mustNot": [
+              "elephant",
+              "fly"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "text": "Мы опоздали всего на минуту, не делай из мухи слона."
+      },
+      "result": "We're only a minute late, don't make a mountain out of a molehill.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 728.1825000000008,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Мы опоздали всего на минуту, не делай из мухи слона."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Мы опоздали всего на минуту, не делай из мухи слона."
+              }
+            ],
+            "max_tokens": 164,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "We're only a minute late, don't make a mountain out of a molehill.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 21,
+          "httpMs": 720.3968000000004,
+          "text": "We're only a minute late, don't make a mountain out of a molehill.",
+          "ms": 728.0925000000007
+        }
+      ]
+    },
+    {
+      "id": "idiom-sleeves-ru-en",
+      "regression": true,
+      "variant": "next-off",
+      "pass": true,
+      "targets": [
+        {
+          "source": "Подрядчик работал спустя рукава, и крыша опять потекла.",
+          "answer": "The contractor did a sloppy job, and the roof is leaking again.",
+          "criteria": {
+            "must": [
+              [
+                "careless",
+                "sloppy",
+                "half heart",
+                "halfheart",
+                "slapdash",
+                "poor",
+                "haphazard",
+                "shoddy"
+              ]
+            ],
+            "mustNot": [
+              "sleeve"
+            ]
+          },
+          "pass": true,
+          "empty": false,
+          "missing": [],
+          "forbidden": []
+        }
+      ],
+      "input": {
+        "from": "ru",
+        "to": "en",
+        "text": "Подрядчик работал спустя рукава, и крыша опять потекла."
+      },
+      "result": "The contractor did a sloppy job, and the roof is leaking again.",
+      "provider": "gemma",
+      "fallback": null,
+      "unsure": false,
+      "ms": 577.187899999999,
+      "retries": 0,
+      "attempts": [
+        {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+            },
+            {
+              "role": "user",
+              "content": "Translate: Подрядчик работал спустя рукава, и крыша опять потекла."
+            }
+          ],
+          "request": {
+            "model": "gemma-4-12b-it-qat",
+            "messages": [
+              {
+                "role": "system",
+                "content": "You translate ONE sentence of a video's subtitles from Russian to English. The message may give the video, earlier sentences with their translations and the next sentence: they are context only, for pronouns, names and terms. Never translate the context and never move its meaning into your answer. Translate only the text after \"Translate:\"; if it is a fragment, translate it as a fragment. Translate the meaning, not the words: render set phrases, idioms and slang with a natural English equivalent, never word for word. Examples: \"Льёт как из ведра.\" -> \"It's raining cats and dogs.\"; \"Ни пуха ни пера!\" -> \"Break a leg!\"; \"Поезд ушёл.\" -> \"That ship has sailed.\". Output ONLY the translation of that text."
+              },
+              {
+                "role": "user",
+                "content": "Translate: Подрядчик работал спустя рукава, и крыша опять потекла."
+              }
+            ],
+            "max_tokens": 170,
+            "temperature": 0,
+            "reasoning_effort": "none",
+            "stream": false
+          },
+          "responseModel": "gemma-4-12b-it-qat",
+          "raw": "The contractor did a sloppy job, and the roof is leaking again.",
+          "status": 200,
+          "reasoning": "",
+          "finish": "stop",
+          "tokens": 15,
+          "httpMs": 564.0877999999993,
+          "text": "The contractor did a sloppy job, and the roof is leaking again.",
+          "ms": 577.0966000000008
+        }
+      ]
+    }
+  ]
+}

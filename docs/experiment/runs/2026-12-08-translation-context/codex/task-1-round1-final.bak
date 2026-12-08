@@ -1,0 +1,5 @@
+**DONE_WITH_CONCERNS** — изменено 15 файлов проекта, отдельно подготовлен [отчёт](/C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-08-translation-context/task-1-report.md).
+
+`npm test` — 116 из 116. `node --check` — 14 из 14.
+
+E2E не запускались: в песочнице отсутствует Chromium для Playwright. В реальном браузере остаётся проверить сброс на открытой вкладке и время ответа Gemma при нескольких последовательных повторах.

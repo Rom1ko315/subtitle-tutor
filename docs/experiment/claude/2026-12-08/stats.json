@@ -1,0 +1,411 @@
+{
+  "codex": [],
+  "claude": {
+    "subagents": [
+      {
+        "description": "Review Task 1 diff",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 34,
+          "cacheRead": 1132217,
+          "cacheWrite": 96731,
+          "output": 20812
+        },
+        "toolCalls": 19,
+        "durationMs": 208948
+      },
+      {
+        "description": "Re-review Task 1 fix round",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 30,
+          "cacheRead": 932313,
+          "cacheWrite": 91184,
+          "output": 22475
+        },
+        "toolCalls": 16,
+        "durationMs": 222342
+      },
+      {
+        "description": "Review Task 2 diff",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 40,
+          "cacheRead": 1156408,
+          "cacheWrite": 153645,
+          "output": 15497
+        },
+        "toolCalls": 20,
+        "durationMs": 6049071
+      },
+      {
+        "description": "Re-review Task 2 fix round",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 18,
+          "cacheRead": 418585,
+          "cacheWrite": 59969,
+          "output": 6013
+        },
+        "toolCalls": 11,
+        "durationMs": 50926
+      },
+      {
+        "description": "Fable 5.2 high smoke test",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 6,
+          "cacheRead": 74649,
+          "cacheWrite": 43821,
+          "output": 1803
+        },
+        "toolCalls": 3,
+        "durationMs": 19054
+      },
+      {
+        "description": "Fable review of Task 3",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 28,
+          "cacheRead": 1135035,
+          "cacheWrite": 137371,
+          "output": 40919
+        },
+        "toolCalls": 19,
+        "durationMs": 418205
+      },
+      {
+        "description": "Fable re-check of Task 3 fixes",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 28,
+          "cacheRead": 1004831,
+          "cacheWrite": 106299,
+          "output": 26282
+        },
+        "toolCalls": 16,
+        "durationMs": 268081
+      },
+      {
+        "description": "Review experiment tools Tasks 4+7",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 12,
+          "cacheRead": 234290,
+          "cacheWrite": 58513,
+          "output": 6790
+        },
+        "toolCalls": 9,
+        "durationMs": 58952
+      },
+      {
+        "description": "Fable advisor: queue, stop, decisions",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 20,
+          "cacheRead": 677336,
+          "cacheWrite": 117513,
+          "output": 18691
+        },
+        "toolCalls": 19,
+        "durationMs": 190841
+      },
+      {
+        "description": "Fable: check Wave C order",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 18,
+          "cacheRead": 406641,
+          "cacheWrite": 88509,
+          "output": 11351
+        },
+        "toolCalls": 13,
+        "durationMs": 112103
+      },
+      {
+        "description": "Consolidate all owner decisions",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 38,
+          "cacheRead": 2021397,
+          "cacheWrite": 179529,
+          "output": 61545
+        },
+        "toolCalls": 35,
+        "durationMs": 515706
+      },
+      {
+        "description": "Security-focused review of publish-run",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 80,
+          "cacheRead": 3686561,
+          "cacheWrite": 239653,
+          "output": 45901
+        },
+        "toolCalls": 48,
+        "durationMs": 1429983
+      },
+      {
+        "description": "Review close-window code",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 8,
+          "cacheRead": 123773,
+          "cacheWrite": 53405,
+          "output": 6019
+        },
+        "toolCalls": 4,
+        "durationMs": 51370
+      },
+      {
+        "description": "Fable review of Task 7b port",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 42,
+          "cacheRead": 2012639,
+          "cacheWrite": 309253,
+          "output": 49220
+        },
+        "toolCalls": 29,
+        "durationMs": 1414457
+      },
+      {
+        "description": "Review Task 8a (pool server)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 22,
+          "cacheRead": 618445,
+          "cacheWrite": 76884,
+          "output": 12231
+        },
+        "toolCalls": 12,
+        "durationMs": 125982
+      },
+      {
+        "description": "Implement 8a fixes (Claude)",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 30,
+          "cacheRead": 709750,
+          "cacheWrite": 67428,
+          "output": 11489
+        },
+        "toolCalls": 17,
+        "durationMs": 153403
+      },
+      {
+        "description": "Review Task 10 (reading) in worktree",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 92,
+          "cacheRead": 3890248,
+          "cacheWrite": 319155,
+          "output": 38316
+        },
+        "toolCalls": 45,
+        "durationMs": 1889031
+      },
+      {
+        "description": "Review Claude's 8a fixes",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 8,
+          "cacheRead": 136576,
+          "cacheWrite": 29495,
+          "output": 3691
+        },
+        "toolCalls": 5,
+        "durationMs": 34868
+      },
+      {
+        "description": "Fable: plan check for Task 9",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 16,
+          "cacheRead": 549762,
+          "cacheWrite": 115530,
+          "output": 17357
+        },
+        "toolCalls": 17,
+        "durationMs": 179709
+      },
+      {
+        "description": "Implement Task 10 review fixes (Claude)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 118,
+          "cacheRead": 5616192,
+          "cacheWrite": 121862,
+          "output": 50067
+        },
+        "toolCalls": 66,
+        "durationMs": 1185522
+      },
+      {
+        "description": "Implement Task 9 review (Claude Opus)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 256,
+          "cacheRead": 29716856,
+          "cacheWrite": 968492,
+          "output": 198831
+        },
+        "toolCalls": 140,
+        "durationMs": 3282666
+      },
+      {
+        "description": "Fable: unclear-detection choice for review",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 22,
+          "cacheRead": 670357,
+          "cacheWrite": 88839,
+          "output": 20168
+        },
+        "toolCalls": 15,
+        "durationMs": 402381
+      },
+      {
+        "description": "Code review of Task 9 (Opus)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 64,
+          "cacheRead": 2751712,
+          "cacheWrite": 100109,
+          "output": 25772
+        },
+        "toolCalls": 35,
+        "durationMs": 270739
+      },
+      {
+        "description": "Fable scenario review of Task 9",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 42,
+          "cacheRead": 1954055,
+          "cacheWrite": 140278,
+          "output": 31141
+        },
+        "toolCalls": 25,
+        "durationMs": 361326
+      },
+      {
+        "description": "Final review of Task 9 round 3",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 18,
+          "cacheRead": 381945,
+          "cacheWrite": 50774,
+          "output": 7216
+        },
+        "toolCalls": 10,
+        "durationMs": 76996
+      },
+      {
+        "description": "Implement Task 8b (pool highlight)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 188,
+          "cacheRead": 18178686,
+          "cacheWrite": 276535,
+          "output": 116298
+        },
+        "toolCalls": 131,
+        "durationMs": 1785152
+      },
+      {
+        "description": "Implement Task 11 journal (Sonnet, s2)",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium",
+        "tokens": {
+          "input": 94,
+          "cacheRead": 3654599,
+          "cacheWrite": 108345,
+          "output": 30497
+        },
+        "toolCalls": 45,
+        "durationMs": 842761
+      },
+      {
+        "description": "Review Task 11 journal (Opus)",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 38,
+          "cacheRead": 1122061,
+          "cacheWrite": 59374,
+          "output": 10550
+        },
+        "toolCalls": 19,
+        "durationMs": 106167
+      },
+      {
+        "description": "Spec+code review of Task 8b",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "tokens": {
+          "input": 62,
+          "cacheRead": 2027278,
+          "cacheWrite": 149857,
+          "output": 19743
+        },
+        "toolCalls": 33,
+        "durationMs": 1017514
+      },
+      {
+        "description": "Fable scenario review of Task 8b",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 36,
+          "cacheRead": 1309363,
+          "cacheWrite": 100884,
+          "output": 23143
+        },
+        "toolCalls": 22,
+        "durationMs": 242281
+      },
+      {
+        "description": "Fable: what might I miss before C1",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "tokens": {
+          "input": 10,
+          "cacheRead": 190978,
+          "cacheWrite": 68243,
+          "output": 2060
+        },
+        "toolCalls": 9,
+        "durationMs": 21550
+      }
+    ],
+    "sessions": []
+  }
+}

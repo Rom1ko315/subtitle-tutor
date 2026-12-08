@@ -1,0 +1,1799 @@
+BASE 5f81a86368d331ca6b275a9fd86b17122e22d531 + working tree
+ subtitle-tutor/extension/i18n.js              |   8 +-
+ subtitle-tutor/extension/sidepanel.html       |   8 +-
+ subtitle-tutor/extension/sidepanel.js         |  57 ++++++--
+ subtitle-tutor/server/autotune.py             |  17 ++-
+ subtitle-tutor/server/config.json             |   3 +
+ subtitle-tutor/server/lmstudio.js             | 198 +++++++++++++++++---------
+ subtitle-tutor/server/resources.js            |  12 +-
+ subtitle-tutor/server/router.js               |  65 +++++----
+ subtitle-tutor/server/server.js               |  48 ++++---
+ subtitle-tutor/server/settings.js             |   5 +-
+ subtitle-tutor/server/test/local-only.test.js | 192 +++++++++++++++++++++++++
+ subtitle-tutor/server/test/quiet.test.js      |  11 +-
+ 12 files changed, 474 insertions(+), 150 deletions(-)
+diff --git a/subtitle-tutor/extension/i18n.js b/subtitle-tutor/extension/i18n.js
+index 129d9fe..f9d69d2 100644
+--- a/subtitle-tutor/extension/i18n.js
++++ b/subtitle-tutor/extension/i18n.js
+@@ -4,23 +4,23 @@ const STR = {
+     status_idle: 'Готов', status_listening: 'Слушаю', status_recognizing: 'Распознаю', status_thinking: 'Думаю', status_speaking: 'Говорю',
+     video_lang: 'Язык видео', source: 'Текст', answered_by: 'Ответил',
+     src_youtube: 'YouTube-субтитры', src_track: 'дорожка субтитров', src_dom: 'субтитры страницы', src_asr: 'распознавание звука', src_none: 'нет',
+     btn_play: 'Пауза / play', btn_back: '−5 с', btn_fwd: '+5 с', btn_replay: 'Повтори фразу', btn_explain: 'Объясни фразу', btn_translate: 'Переведи',
+     btn_mic: 'Микрофон (удерживайте или Alt+Space)', btn_send: 'Отправить', btn_reset: 'Новая беседа', btn_settings: 'Настройки',
+     btn_hush: 'Поставить Claude на паузу: замолчит и не будет сам задавать вопросы и останавливать видео (на ваши вопросы отвечает)',
+     hush_on: '🔕 Claude на паузе', hush_resume: 'Снять паузу: Claude снова сам задаёт вопросы',
+     placeholder: 'Напишите или удерживайте Alt+Space…',
+     no_video: 'На этой вкладке видео не найдено. Откройте страницу с видео.',
+     server_offline: 'Сервер не отвечает. Запустите start.bat в папке subtitle-tutor.',
+-    local_unavailable: 'Локальная модель недоступна — задачи Gemma выполняет Claude',
++    local_down: 'Локальная модель недоступна: перевод и словарь выключены',
+     claude_unavailable: 'Claude недоступен — разговор временно ведёт Gemma',
+-    degraded: 'Мало памяти: Whisper переключён на small, задачи Gemma переданы Claude',
++    degraded: 'Мало памяти: Whisper переключён на small',
+     autotune_running: 'Идёт автонастройка ресурсов…',
+     whisper_loading: 'Загружается модель распознавания речи…',
+     whisper_error: 'Whisper: ',
+     mismatch: 'Gemma загружена с другими параметрами ({cur}). Перезагрузить с рассчитанными ({want})?',
+     yes: 'Да', no: 'Нет',
+     asr_start: 'Распознавать звук вкладки', asr_stop: 'Остановить распознавание', asr_on: 'распознаю звук вкладки',
+     asr_failed: 'Не удалось захватить звук вкладки: ',
+     asr_need_click: 'Chrome не даёт слушать вкладку без вашего разрешения. Нажмите «Распознавать звук вкладки» — откроется окно выбора вкладки.',
+     asr_st_starting: 'Распознавание: запускаю…',
+     asr_st_paused: 'Распознавание ждёт: видео на паузе',
+@@ -118,23 +118,23 @@ const STR = {
+     status_idle: 'Ready', status_listening: 'Listening', status_recognizing: 'Recognizing', status_thinking: 'Thinking', status_speaking: 'Speaking',
+     video_lang: 'Video language', source: 'Text', answered_by: 'Answered by',
+     src_youtube: 'YouTube captions', src_track: 'subtitle track', src_dom: 'page subtitles', src_asr: 'speech recognition', src_none: 'none',
+     btn_play: 'Pause / play', btn_back: '−5 s', btn_fwd: '+5 s', btn_replay: 'Replay line', btn_explain: 'Explain line', btn_translate: 'Translate',
+     btn_mic: 'Microphone (hold, or Alt+Space)', btn_send: 'Send', btn_reset: 'New conversation', btn_settings: 'Settings',
+     btn_hush: 'Pause Claude: it stops talking and does not ask questions or pause the video by itself (still answers you)',
+     hush_on: '🔕 Claude paused', hush_resume: 'Resume: Claude asks questions by itself again',
+     placeholder: 'Type, or hold Alt+Space…',
+     no_video: 'No video found on this tab. Open a page with a video.',
+     server_offline: 'Server is not responding. Run start.bat in the subtitle-tutor folder.',
+-    local_unavailable: 'Local model unavailable — Claude handles Gemma tasks',
++    local_down: 'Local model unavailable: translation and dictionary are disabled',
+     claude_unavailable: 'Claude unavailable — Gemma leads the conversation for now',
+-    degraded: 'Low memory: Whisper switched to small, Gemma tasks moved to Claude',
++    degraded: 'Low memory: Whisper switched to small',
+     autotune_running: 'Resource auto-tuning in progress…',
+     whisper_loading: 'Loading the speech recognition model…',
+     whisper_error: 'Whisper: ',
+     mismatch: 'Gemma is loaded with other parameters ({cur}). Reload with the tuned ones ({want})?',
+     yes: 'Yes', no: 'No',
+     asr_start: 'Recognize tab audio', asr_stop: 'Stop recognition', asr_on: 'recognizing tab audio',
+     asr_failed: 'Could not capture tab audio: ',
+     asr_need_click: 'Chrome does not let the extension listen to a tab without your permission. Click "Recognize tab audio" to pick the tab.',
+     asr_st_starting: 'Recognition: starting…',
+     asr_st_paused: 'Recognition is waiting: the video is paused',
+diff --git a/subtitle-tutor/extension/sidepanel.html b/subtitle-tutor/extension/sidepanel.html
+index e85fc42..7c76980 100644
+--- a/subtitle-tutor/extension/sidepanel.html
++++ b/subtitle-tutor/extension/sidepanel.html
+@@ -112,23 +112,25 @@
+ 
+     <h3 data-i18n="s_profile"></h3>
+     <div class="seg" id="sProfile">
+       <button data-v="balance" data-i18n="p_balance"></button>
+       <button data-v="quality" data-i18n="p_quality"></button>
+       <button data-v="economy" data-i18n="p_economy"></button>
+     </div>
+     <div id="tunedInfo" class="tuned"></div>
+     <button id="btnRecalc" class="wide" data-i18n="s_recalc"></button>
+ 
+-    <h3 data-i18n="s_routing"></h3>
+-    <label class="check"><input id="sAllLocal" type="checkbox"> <span data-i18n="s_all_local"></span></label>
+-    <div id="routing" class="routing"></div>
++    <div id="routingSettings" class="hidden">
++      <h3 data-i18n="s_routing"></h3>
++      <label class="check"><input id="sAllLocal" type="checkbox"> <span data-i18n="s_all_local"></span></label>
++      <div id="routing" class="routing"></div>
++    </div>
+ 
+     <label><span data-i18n="s_server"></span><input id="sServer" type="text"></label>
+     <p class="hint" data-i18n="shortcuts"></p>
+   </aside>
+ 
+   <aside id="progress" class="settings progress hidden"></aside>
+ 
+   <div id="dict" class="dict hidden"></div>
+   <div id="recent" class="recent hidden"></div>
+ 
+diff --git a/subtitle-tutor/extension/sidepanel.js b/subtitle-tutor/extension/sidepanel.js
+index a751ffa..02d90d5 100644
+--- a/subtitle-tutor/extension/sidepanel.js
++++ b/subtitle-tutor/extension/sidepanel.js
+@@ -23,53 +23,64 @@ const DEFAULTS = {
+   autoResume: true,
+   autoAsr: true,
+   duckLevel: 0.2,
+   server: 'http://127.0.0.1:8765',
+   profile: 'balance',
+   allLocal: false,
+   routing: { translate: 'local', cleanup: 'local', segment: 'local', proactive: 'local', summarize: 'local', dictionary: 'local', chat: 'claude' },
+ };
+ let S = structuredClone(DEFAULTS);
+ let features = null;
++let claudeEnabled = false;
+ const companion = () => features?.companionMode && S.mode === 'companion';
+ const proactiveEnabled = () => features?.proactive && companion();
+ const nativeLang = () => (S.pair === 'en-ru' ? 'en' : 'ru');
+ const targetLang = () => (S.pair === 'en-ru' ? 'ru' : 'en');
+ 
+ async function loadSettings() {
+   const { settings } = await chrome.storage.local.get('settings');
+   S = { ...structuredClone(DEFAULTS), ...(settings || {}) };
+   S.voices = { ...DEFAULTS.voices, ...(settings && settings.voices) };
+   S.routing = { ...DEFAULTS.routing, ...(settings && settings.routing) };
+   setLang(S.uiLang);
+ }
+ function saveSettings() {
+   chrome.storage.local.set({ settings: S });
+ }
+ // Server-side part of the settings (routing, profile, TTS).
+ function pushServerSettings(extra = {}) {
+-  return api('/settings', { routing: S.routing, allLocal: S.allLocal, tts: { voices: S.voices, rate: S.rate }, ...extra }).catch(() => {});
++  const routing = claudeEnabled ? { routing: S.routing, allLocal: S.allLocal } : {};
++  return api('/settings', { ...routing, tts: { voices: S.voices, rate: S.rate }, ...extra }).catch(() => {});
+ }
+ 
+ // ============================================================ server API
++const isLocalDown = (error) => error.body?.error === 'local_unavailable';
++const TRANSLATION_BACKOFF_MS = 30000;
++let localRetryAfter = 0;
++
+ async function api(path, body, { timeoutMs = 120000, raw } = {}) {
++  const server = S.server;
+   const ctrl = new AbortController();
+   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+   try {
+     const opts = { signal: ctrl.signal };
+     if (raw) Object.assign(opts, { method: 'POST', body: raw, headers: { 'content-type': 'audio/wav' } });
+     else if (body !== undefined) Object.assign(opts, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+-    const r = await fetch(S.server + path, opts);
++    const r = await fetch(server + path, opts);
+     const j = await r.json().catch(() => ({}));
+     if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status, body: j });
+     return j;
+   } catch (e) {
++    if (server === S.server && isLocalDown(e)) {
++      localRetryAfter = Date.now() + TRANSLATION_BACKOFF_MS;
++      banner('lm', t('local_down'));
++    }
+     if (e.name === 'AbortError') throw new Error('timeout');
+     if (e instanceof TypeError) throw Object.assign(new Error(t('server_offline')), { offline: true });
+     throw e;
+   } finally {
+     clearTimeout(timer);
+   }
+ }
+ 
+ // ============================================================ tabs / video state
+ let windowId = null;
+@@ -1034,32 +1045,31 @@ async function sendChat(text, { voice } = {}) {
+   setActivity('thinking');
+   inFlight++;
+   lastInteraction = Date.now();
+   try {
+     const r = await api('/chat', langBody({ message: text, context: buildContext(), voice }));
+     const ts = cur();
+     if (ts && r.summarizedUntil) summaryMark.set(ts.videoId, r.summarizedUntil);
+     handleReply(r, { resume: true });
+   } catch (e) {
+     setActivity('idle');
+-    addMsg('system', t('error') + e.message);
++    if (!isLocalDown(e)) addMsg('system', t('error') + e.message);
+     maybeResume();
+   } finally {
+     inFlight--;
+   }
+ }
+ 
+ function handleReply(r, { resume = false, proactive = false } = {}) {
+   addMsg('assistant', r.show, { provider: r.provider, say: r.say });
+   setProvider(r.provider);
+   if (r.fallback === 'claude_unavailable') banner('fallback', t('claude_unavailable'), 'warn');
+-  else if (r.fallback && r.fallback !== 'economy_profile') banner('fallback', t('local_unavailable'), 'warn');
+   else clearBanner('fallback');
+ 
+   let explicitPause = false;
+   const later = [];
+   for (const a of r.actions || []) {
+     if (a.type === 'seek_relative') cmd('seekRel', a.seconds);
+     else if (a.type === 'seek_to') cmd('seekTo', a.time);
+     else if (a.type === 'set_rate') cmd('rate', a.rate);
+     else if (a.type === 'pause') {
+       explicitPause = true;
+@@ -1101,23 +1111,22 @@ function explainPrompt(line) {
+ async function translateLine() {
+   const line = currentLineText();
+   if (!line) return addMsg('system', t('no_line'));
+   const from = detectLang(line) || videoLang() || targetLang();
+   const to = from === targetLang() ? nativeLang() : targetLang();
+   setActivity('thinking');
+   try {
+     const r = await api('/translate', { text: line, from, to });
+     addMsg('assistant', `🌐 ${line}\n→ ${r.text}`, { provider: r.provider, card: true, say: [{ lang: to, text: r.text }] });
+     setProvider(r.provider);
+-    if (r.fallback) banner('fallback', t('local_unavailable'), 'warn');
+   } catch (e) {
+-    addMsg('system', t('error') + e.message);
++    if (!isLocalDown(e)) addMsg('system', t('error') + e.message);
+   } finally {
+     setActivity('idle');
+   }
+ }
+ 
+ // ============================================================ "Companion" mode: proactive questions
+ let lastQuestionAt = Date.now();
+ let lastInteraction = Date.now();
+ let lastLongLineKey = null;
+ 
+@@ -1375,50 +1384,51 @@ async function translatePaneLine(el) {
+     pending.text = r.lines[0];
+     fillTranslations(box);
+     setTimeout(() => {
+       lineTranslations.delete(cue);
+       for (const line of box.children) {
+         if (line.dataset.cue === cue) line.querySelector('.tr.temporary')?.remove();
+       }
+       fillTranslations(box);
+     }, 5000);
+   } catch (e) {
+-    if (server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
++    if (!isLocalDown(e) && server === S.server && [...box.children].some((line) => line.dataset.cue === cue)) {
+       addMsg('system', t('error') + e.message);
+     }
+   } finally {
+     if (!pending.text) lineTranslations.delete(cue);
+   }
+ }
+ 
+ // The current line and the next few first (so the translation is ready when a line starts), then the older ones.
+ async function requestTranslations(tr, shown, last) {
+   if (!paneTrans || transBusy || !tr || !shown.length) return;
+   const want = [shown[shown.length - 1], ...tr.lines.slice(last + 1, last + 9), ...shown.slice(0, -1).reverse()];
+   const t0 = Date.now();
++  if (localRetryAfter > t0) return;
+   const miss = [];
+   let to = null;
+   for (const { text } of want) {
+     if (!/\p{L}/u.test(text)) continue; // "♪", "[...]"
+     const dir = transTo(text);
+     const k = dir + '|' + text;
+     if (transCache.has(k) || (transRetry.get(k) || 0) > t0 || miss.includes(text)) continue;
+     if (to && dir !== to) continue; // one direction per request
+     to = dir;
+     miss.push(text);
+     if (miss.length >= 12) break;
+   }
+   if (!miss.length) return;
+   // in video order: neighbouring lines are context for each other
+   const order = new Map(tr.lines.map((l, i) => [l.text, i]));
+   miss.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+-  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + 30000);
++  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + TRANSLATION_BACKOFF_MS);
+   transBusy = true;
+   try {
+     const r = await api('[путь вне проекта]', { lines: miss, from: to === 'ru' ? 'en' : 'ru', to }, { timeoutMs: 30000 });
+     miss.forEach((text, i) => (r.lines[i] ? transCache.set(to + '|' + text, r.lines[i]) : failed(text)));
+     while (transCache.size > 3000) transCache.delete(transCache.keys().next().value);
+     fillTranslations($('subline'));
+   } catch {
+     miss.forEach(failed);
+   } finally {
+     transBusy = false;
+@@ -1534,20 +1544,24 @@ async function lookup(word, context) {
+     d.innerHTML =
+       `<div class="head"><span>${escapeHtml(r.word || word)}<span class="ipa">${escapeHtml(r.ipa || '')} · ${escapeHtml(r.pos || '')}</span></span>` +
+       `<span><button id="dSay" class="icon">🔊</button><button id="dClose" class="icon">✕</button></span></div>` +
+       `<div>${escapeHtml(r.meaning || '')}</div>` +
+       (r.example ? `<div class="ex">${escapeHtml(r.example)}</div><div>${escapeHtml(r.example_translation || '')}</div>` : '') +
+       `<div class="meta" style="font-size:10.5px;color:var(--muted);margin-top:4px">${r.provider === 'gemma' ? 'Gemma' : 'Claude'}</div>`;
+     $('dSay').onclick = () => speak([{ lang, text: r.word || word }]);
+     $('dClose').onclick = () => d.classList.add('hidden');
+     setProvider(r.provider);
+   } catch (e) {
++    if (isLocalDown(e)) {
++      d.classList.add('hidden');
++      return;
++    }
+     d.innerHTML = `<div class="head"><span>${escapeHtml(word)}</span><button id="dClose" class="icon">✕</button></div><div>${escapeHtml(e.message)}</div>`;
+     $('dClose').onclick = () => d.classList.add('hidden');
+   }
+ }
+ function escapeHtml(s) {
+   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+ }
+ 
+ // ---- server status (every 5 s) ----
+ let dismissedMismatch = null;
+@@ -1570,20 +1584,25 @@ async function pollStatus() {
+   try {
+     st = await api('/status', undefined, { timeoutMs: 4000 });
+   } catch {
+     if (server !== S.server) return;
+     serverOk = false;
+     $('srvDot').className = 'dot bad';
+     banner('server', t('server_offline'), 'err');
+     return;
+   }
+   if (server !== S.server) return;
++  const enabled = st.claudeEnabled === true;
++  if (enabled !== claudeEnabled) {
++    claudeEnabled = enabled;
++    renderSettings();
++  }
+   if (!serverOk || !features) {
+     try {
+       const { features: next } = await api('/settings', undefined, { timeoutMs: 4000 });
+       if (server !== S.server) return;
+       applyFeatures(next || {});
+       learning.refresh();
+     } catch {}
+   }
+   if (server !== S.server) return;
+   if (serverOk === false || serverOk === null) pushServerSettings();
+@@ -1613,23 +1632,23 @@ async function pollStatus() {
+   $('claudeChip').className = 'chip mini ' + (cl.usable ? 'on' : 'off');
+   $('claudeChip').title = cl.usable ? cl.version || '' : cl.lastError || '';
+ 
+   if (r.degraded) banner('degraded', t('degraded') + (r.reason ? ` (${r.reason})` : ''), 'warn');
+   else clearBanner('degraded');
+   if (st.autotune && st.autotune.running) banner('autotune', t('autotune_running') + ' ' + (st.autotune.log.slice(-1)[0] || ''), 'info');
+   else clearBanner('autotune');
+   if (st.whisper.status === 'starting') banner('whisper', t('whisper_loading'), 'info');
+   else if (st.whisper.status === 'error') banner('whisper', t('whisper_error') + st.whisper.error, 'err');
+   else clearBanner('whisper');
+-  if (!cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
++  if (claudeEnabled && !cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
+   else clearBanner('claude');
+-  if (st.profile !== 'economy' && lm.reachable === false && Object.values(st.routing).includes('local')) banner('lm', t('local_unavailable'), 'warn');
++  if (lm.blocked || (lm.reachable && !lm.textModel) || localRetryAfter > Date.now()) banner('lm', t('local_down'));
+   else clearBanner('lm');
+ 
+   const mm = companion() && lm.mismatch;
+   const mmKey = mm && JSON.stringify(mm);
+   if (mm && mmKey !== dismissedMismatch) {
+     const fmt = (p) => `ctx ${p.context ?? '?'}, GPU ${p.gpu != null ? Math.round(p.gpu * 100) + '%' : '?'}`;
+     banner('mismatch', t('mismatch', { cur: fmt(mm.current), want: fmt(mm.wanted) }), 'warn', [
+       { label: t('yes'), fn: () => { clearBanner('mismatch'); dismissedMismatch = mmKey; api('[путь вне проекта]', {}).catch((e) => addMsg('system', t('error') + e.message)); } },
+       { label: t('no'), fn: () => { dismissedMismatch = mmKey; clearBanner('mismatch'); } },
+     ]);
+@@ -1657,21 +1676,21 @@ function renderTuned(st) {
+   const a = tu.after || {};
+   $('tunedInfo').textContent =
+     `${t('s_tuned')}: ${tu.tunedAt || ''}\n` +
+     `Whisper: ${w.model} · ${w.device} · ${w.compute_type}\n` +
+     (g.enabled ? `Gemma: GPU ${Math.round(g.gpu * 100)}% · ctx ${g.context} · ${g.tokPerSec} tok/s\n` : `Gemma: off (${g.reason || g.note || ''})\n`) +
+     `${t('vram')} ${a.vramFreeGb ?? '?'} ${t('gb')} · ${t('ram')} ${a.ramFreeGb ?? '?'} ${t('gb')} free`;
+ }
+ 
+ // ============================================================ settings UI
+ const TASKS = ['chat', 'translate', 'cleanup', 'segment', 'proactive', 'summarize', 'dictionary'];
+-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
++const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
+ const FALLBACK_VOICES = {
+   ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural'],
+   en: ['en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-AriaNeural', 'en-GB-RyanNeural', 'en-GB-SoniaNeural', 'en-AU-NatashaNeural'],
+ };
+ 
+ function fillVoices(list) {
+   for (const [lang, sel] of [['ru', $('sVoiceRu')], ['en', $('sVoiceEn')]]) {
+     const names = list ? list.filter((v) => v.locale.startsWith(lang + '-')).map((v) => v.name) : FALLBACK_VOICES[lang];
+     if (!names.includes(S.voices[lang])) names.unshift(S.voices[lang]);
+     sel.innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join('');
+@@ -1691,24 +1710,25 @@ function renderSettings() {
+   $('sQuestions').value = S.questionEveryMin;
+   $('sAskPause').checked = S.askOnPause;
+   $('sAskLong').checked = S.askOnLongLine;
+   $('sMicMode').value = S.micMode;
+   $('sUserSpeech').value = S.userSpeech;
+   $('sAutoResume').checked = S.autoResume;
+   $('sAutoAsr').checked = S.autoAsr;
+   $('sAllLocal').checked = S.allLocal;
+   $('sServer').value = S.server;
+   renderProfile();
++  $('routingSettings').classList.toggle('hidden', !claudeEnabled);
+   const box = $('routing');
+   box.innerHTML = '';
+-  for (const task of TASKS) {
+-    if (task === 'proactive' && !features?.proactive) continue;
++  for (const task of claudeEnabled ? TASKS : []) {
++    if (task === 'chat' || (task === 'proactive' && !features?.proactive)) continue;
+     const label = document.createElement('span');
+     label.textContent = t('t_' + task);
+     const sel = document.createElement('select');
+     sel.innerHTML = `<option value="local">${t('local')}</option><option value="claude">${t('claude')}</option>`;
+     sel.value = LOCAL_ONLY_TASKS.has(task) ? 'local' : S.routing[task];
+     sel.disabled = LOCAL_ONLY_TASKS.has(task) || S.allLocal || S.profile === 'economy';
+     sel.onchange = () => {
+       S.routing[task] = sel.value;
+       saveSettings();
+       pushServerSettings();
+@@ -1739,25 +1759,34 @@ function bindSettings() {
+   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
+   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
+   on('sRate', 'change', () => { saveSettings(); pushServerSettings(); });
+   on('sQuestions', 'change', (e) => { S.questionEveryMin = Math.max(1, Number(e.target.value) || 5); saveSettings(); });
+   on('sAskPause', 'change', (e) => { S.askOnPause = e.target.checked; saveSettings(); });
+   on('sAskLong', 'change', (e) => { S.askOnLongLine = e.target.checked; saveSettings(); });
+   on('sMicMode', 'change', (e) => { S.micMode = e.target.value; saveSettings(); setHandsFree(S.micMode === 'handsfree'); });
+   on('sUserSpeech', 'change', (e) => { S.userSpeech = e.target.value; saveSettings(); });
+   on('sAutoResume', 'change', (e) => { S.autoResume = e.target.checked; saveSettings(); });
+   on('sAutoAsr', 'change', (e) => { S.autoAsr = e.target.checked; saveSettings(); });
+-  on('sAllLocal', 'change', (e) => { S.allLocal = e.target.checked; saveSettings(); pushServerSettings(); renderSettings(); });
++  on('sAllLocal', 'change', (e) => {
++    if (!claudeEnabled) return;
++    S.allLocal = e.target.checked;
++    saveSettings();
++    pushServerSettings();
++    renderSettings();
++  });
+   on('sServer', 'change', (e) => {
+     const server = e.target.value.replace(/\/+$/, '') || DEFAULTS.server;
+     if (server === S.server) return;
+     S.server = server;
++    claudeEnabled = false;
++    localRetryAfter = 0;
++    clearBanner('lm');
+     saveSettings();
+     serverOk = null;
+     applyFeatures(null);
+     learning.reset();
+     pollStatus();
+   });
+   document.querySelectorAll('#sProfile button').forEach((b) =>
+     b.addEventListener('click', () => {
+       S.profile = b.dataset.v;
+       saveSettings();
+diff --git a/subtitle-tutor/server/autotune.py b/subtitle-tutor/server/autotune.py
+index fd333a1..cec2bc4 100644
+--- a/subtitle-tutor/server/autotune.py
++++ b/subtitle-tutor/server/autotune.py
+@@ -124,26 +124,27 @@ class LMStudio:
+ 
+     def models(self):
+         return self.get("[путь вне проекта]").get("models", [])
+ 
+     def pick(self, models):
+         llms = [m for m in models if m.get("type") in ("llm", "vlm")]
+         want = self.cfg.get("model", "auto")
+         if want and want != "auto":
+             return next((m for m in llms if m["key"] == want), None)
+         match = (self.cfg.get("modelMatch") or "").lower()
+-        ok = lambda m: not match or match in m["key"].lower()
++        tutor = (self.cfg.get("tutorModelMatch") or "gemma-4-12b").lower()
++        ok = lambda m: match in m["key"].lower() if match else tutor not in m["key"].lower()
+         loaded = [m for m in llms if m.get("loaded_instances") and ok(m)]
+         if loaded:
+             return loaded[0]
+         cands = sorted([m for m in llms if ok(m)], key=lambda m: -(m.get("size_bytes") or 0))
+-        return cands[0] if cands else (llms[0] if llms else None)
++        return cands[0] if cands else None
+ 
+     def run(self, args, timeout=300):
+         p = subprocess.run([self.lms] + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=timeout)
+         out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (p.stdout or "") + (p.stderr or ""))
+         if p.returncode != 0:
+             raise RuntimeError(f"lms {' '.join(args[:2])}: {out.strip()[-400:]}")
+         return out
+ 
+     def estimate(self, key, gpu, ctx):
+@@ -304,40 +305,46 @@ def tune(args, cfg):
+         "reserve": {"vramGb": P["reserve_vram"], "ramGb": P["reserve_ram"]},
+         "whisper": {"model": whisper_model, "device": "cuda" if gpu0 else "cpu",
+                     "compute_type": compute_type if gpu0 else "int8", "cpu_threads": threads},
+         "gemma": {"enabled": False},
+         "iterations": [],
+     }
+ 
+     # ---- LM Studio model
+     model = None
+     try:
+-        model = lm.pick(lm.models())
++        models = lm.models()
++        model = lm.pick(models)
+     except Exception as e:
+         result["gemma"] = {"enabled": False, "reason": "lmstudio_unreachable", "error": str(e)}
+         log(f"LM Studio недоступна ({lm.root}): {e}")
+     if model:
+         inst = (model.get("loaded_instances") or [None])[0]
+         log(f"LM Studio: модель {model['key']} ({(model.get('size_bytes') or 0) / GIB:.1f} ГБ на диске), "
+             + (f"загружена, контекст {inst['config'].get('context_length')}, flash attention "
+                f"{inst['config'].get('flash_attention')}" if inst else "не загружена"))
+     result["signature"] = hw_signature(gpu0, ram0, model["key"] if model else None, profile)
+ 
+     if not P["gemma"] or not model:
+         if model and not P["gemma"]:
+             result["gemma"] = {"enabled": False, "reason": "economy_profile", "model": model["key"]}
+             if model.get("loaded_instances") and lcfg.get("manageLoading", True):
+                 lm.unload(model["key"])
+-                log("Профиль «Экономный»: Gemma выгружена, все задачи у Claude.")
++                log("Профиль «Экономный»: Gemma выгружена.")
+         return finish(result, args, whisper_model, compute_type, threads, None)
+ 
+     key = model["key"]
++    tutor_match = (lcfg.get("tutorModelMatch") or "gemma-4-12b").lower()
++    for candidate in models:
++        if candidate["key"] != key and tutor_match in candidate["key"].lower():
++            for instance in candidate.get("loaded_instances", []):
++                lm.run(["unload", instance.get("id") or candidate["key"]], timeout=60)
+     if model.get("loaded_instances"):
+         log("Выгружаю Gemma, чтобы измерить свободную память без неё…")
+         lm.unload(key)
+         time.sleep(2)
+     gpu_b, ram_b = gpu_mem(), ram_mem()
+     if not gpu_b:
+         result["gemma"] = {"enabled": True, "model": key, "gpu": 0.0, "context": P["context"], "note": "нет NVIDIA GPU"}
+         return finish(result, args, whisper_model, compute_type, threads, lm)
+ 
+     whisper_vram = 0.0 if args.whisper_resident else WHISPER_VRAM.get(whisper_model, 1.5)
+@@ -457,21 +464,21 @@ def report(t, tuned_file):
+     a = t.get("after", {})
+     log("")
+     log(f"=== Итог автонастройки (профиль «{t['profile']}») ===")
+     log(f"Whisper : {w.get('model')} на {w.get('device')}, {w.get('compute_type')}, потоков CPU {w.get('cpu_threads')}")
+     if g.get("enabled"):
+         log(f"Gemma   : {g.get('model')}, доля GPU {g.get('gpu')}, контекст {g.get('context')}, "
+             f"{g.get('tokPerSec')} ток/с, видеопамять {g.get('vramGb')} ГБ, ОЗУ ~{g.get('ramGb')} ГБ, "
+             f"выгрузка после {int(g.get('ttlSec', 0) / 60)} мин простоя")
+         log(f"          flash attention: {g.get('flashAttention')}; квантование KV-кэша: {g.get('kvCacheQuantization')}")
+     else:
+-        log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''}) — локальные задачи уйдут в Claude")
++        log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''})")
+     log(f"Резерв  : видеопамять {t['reserve']['vramGb']} ГБ, ОЗУ {t['reserve']['ramGb']} ГБ (не занимаются)")
+     log(f"Свободно: видеопамять {a.get('vramFreeGb')} ГБ, ОЗУ {a.get('ramFreeGb')} ГБ ({a.get('note')})")
+     for w in t.get("warnings", []):
+         log(f"ВНИМАНИЕ: {w}")
+     log(f"Сохранено в {tuned_file}")
+ 
+ 
+ def valid_existing(args, cfg, profile):
+     t = None
+     for path in (args.tuned_file, profile_cache(args.data_dir, profile)):
+diff --git a/subtitle-tutor/server/config.json b/subtitle-tutor/server/config.json
+index 06909cc..d9aed84 100644
+--- a/subtitle-tutor/server/config.json
++++ b/subtitle-tutor/server/config.json
+@@ -1,17 +1,19 @@
+ {
+   "server": {
+     "host": "127.0.0.1",
+     "port": 8765,
+     "allowedExtensionIds": ["kpamggeaafblehkjokfphbglobgbgbgm"]
+   },
+   "python": "",
++  "claudeEnabled": false,
++  "tutorProvider": "lmstudio",
+   "features": {
+     "companionMode": false,
+     "proactive": false,
+     "assessment": false,
+     "recheck": false,
+     "quiz": false,
+     "evalTracking": false,
+     "dualSubtitles": false
+   },
+   "profile": "balance",
+@@ -27,20 +29,21 @@
+   "claude": {
+     "command": "claude",
+     "model": "claude-haiku-5-5",
+     "effort": "low",
+     "timeoutMs": 90000
+   },
+   "lmstudio": {
+     "baseUrl": "http://localhost:1234/v1",
+     "model": "auto",
+     "modelMatch": "gemma-4-e4b",
++    "tutorModelMatch": "gemma-4-12b",
+     "lmsPath": "",
+     "timeoutMs": 10000,
+     "idleUnloadMinutes": 15,
+     "manageLoading": true
+   },
+   "tts": {
+     "voices": { "ru": "ru-RU-SvetlanaNeural", "en": "en-US-JennyNeural" },
+     "rate": 0,
+     "piper": {
+       "ru": "models/piper/ru_RU-irina-medium.onnx",
+diff --git a/subtitle-tutor/server/lmstudio.js b/subtitle-tutor/server/lmstudio.js
+index 587e54e..6fc4b0f 100644
+--- a/subtitle-tutor/server/lmstudio.js
++++ b/subtitle-tutor/server/lmstudio.js
+@@ -4,20 +4,24 @@ const { spawn } = require('child_process');
+ const fs = require('fs');
+ const path = require('path');
+ const settings = require('./settings');
+ const log = require('./log').logger('lmstudio');
+ 
+ const LOAD_RECORD = path.join(require('./paths').dataDir(), 'lmstudio-load.json');
+ 
+ const state = {
+   reachable: null,      // API answers
+   model: null,          // resolved model key
++  textModel: null,
++  tutorModel: null,
++  loadedModel: null,
++  loadedModels: [],
+   loaded: false,        // our model is loaded
+   loading: false,
+   loadedConfig: null,   // {context_length, flash_attention, ...} from LM Studio
+   loadedBy: null,       // record of how *we* loaded it: {key, gpu, context}
+   mismatch: null,       // {current, wanted} when loaded with other params
+   lastError: null,
+   lastOkAt: 0,
+   lastUsed: 0,
+   lastTokPerSec: null,
+ };
+@@ -42,101 +46,110 @@ async function fetchJson(url, opts = {}, timeoutMs = 5000) {
+     if (!r.ok) throw new Error(`HTTP ${r.status}: ${(j && j.error && (j.error.message || j.error)) || text.slice(0, 200)}`);
+     return j;
+   } catch (e) {
+     if (e.name === 'AbortError') throw new Error(`LM Studio не ответила за ${Math.round(timeoutMs / 1000)} с`);
+     throw e;
+   } finally {
+     clearTimeout(t);
+   }
+ }
+ 
+-// Returns [{key, type, loaded: bool, config, sizeBytes}] — all downloaded models with load state.
++// Returns downloaded models with their loaded instances.
+ async function listModels() {
+-  try {
+-    const j = await fetchJson(apiRoot() + '[путь вне проекта]');
+-    return (j.models || []).map((m) => ({
+-      key: m.key,
+-      type: m.type,
+-      sizeBytes: m.size_bytes,
+-      loaded: (m.loaded_instances || []).length > 0,
+-      instanceId: (m.loaded_instances || [])[0] && m.loaded_instances[0].id,
+-      config: (m.loaded_instances || [])[0] && m.loaded_instances[0].config,
+-    }));
+-  } catch (e) {
+-    // Older LM Studio: only the OpenAI endpoint (lists loaded models or all with JIT).
+-    const j = await fetchJson(cfg().baseUrl.replace(/\/+$/, '') + '/models');
+-    return (j.data || []).map((m) => ({ key: m.id, type: [путь вне проекта]) ? 'embedding' : 'llm', loaded: true }));
+-  }
++  const j = await fetchJson(apiRoot() + '[путь вне проекта]');
++  return (j.models || []).map((m) => ({
++    key: m.key,
++    type: m.type,
++    sizeBytes: m.size_bytes,
++    loaded: (m.loaded_instances || []).length > 0,
++    instances: m.loaded_instances || [],
++    config: m.loaded_instances?.[0]?.config,
++  }));
+ }
+ 
+-function pickModel(models) {
++function pickModel(models, role = 'text') {
+   const c = cfg();
+   const llms = models.filter((m) => m.type === 'llm' || m.type === 'vlm');
+-  if (c.model && c.model !== 'auto') return llms.find((m) => m.key === c.model) || { key: c.model, loaded: false };
+-  const match = (m) => !c.modelMatch || m.key.toLowerCase().includes(String(c.modelMatch).toLowerCase());
++  if (role === 'text' && c.model && c.model !== 'auto') return llms.find((m) => m.key === c.model) || null;
++  const prefix = role === 'tutor' ? c.tutorModelMatch : c.modelMatch;
++  const other = role === 'text' ? c.tutorModelMatch : c.model === 'auto' ? c.modelMatch : c.model;
++  const match = (m) => prefix
++    ? m.key.toLowerCase().includes(prefix.toLowerCase())
++    : !other || !m.key.toLowerCase().includes(other.toLowerCase());
+   return (
+     llms.find((m) => m.loaded && match(m)) ||
+     llms.filter(match).sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0))[0] ||
+-    llms.find((m) => m.loaded) ||
+-    llms[0] ||
+     null
+   );
+ }
+ 
+ function readLoadRecord() {
+   try {
+     return JSON.parse(fs.readFileSync(LOAD_RECORD, 'utf8'));
+   } catch {
+     return null;
+   }
+ }
+ 
+-function wantedParams() {
++function wantedParams(key) {
+   const t = settings.readTuned();
+   if (!t || !t.gemma || t.gemma.enabled === false) return null;
++  if (t.gemma.model && t.gemma.model !== key) return null;
+   return { gpu: t.gemma.gpu, context: t.gemma.context };
+ }
+ 
+ // Polls LM Studio state; cheap, called by the resource monitor.
+-async function refresh() {
++async function discover() {
+   try {
+     const models = await listModels();
+-    const m = pickModel(models);
++    const text = pickModel(models, 'text');
++    const tutor = pickModel(models, 'tutor');
++    const loaded = [text, tutor].filter((m) => m?.loaded);
++    const m = loaded[0] || text || tutor;
+     state.reachable = true;
++    state.textModel = text?.key ?? null;
++    state.tutorModel = tutor?.key ?? null;
++    state.loadedModels = [...new Set(loaded.map(({ key }) => key))];
++    state.loadedModel = state.loadedModels[0] ?? null;
+     state.model = m ? m.key : null;
+     state.loaded = !!(m && m.loaded);
+     state.loadedConfig = m && m.config ? m.config : null;
+     state.loadedBy = readLoadRecord();
+     state.lastError = m ? null : 'В LM Studio нет LLM-моделей';
+     // Mismatch: loaded with a context or GPU share different from tuned.json.
+     state.mismatch = null;
+-    const want = wantedParams();
+-    if (state.loaded && want) {
++    const want = text?.loaded && wantedParams(text.key);
++    if (want) {
+       const ctx = state.loadedConfig && state.loadedConfig.context_length;
+       const rec = state.loadedBy && state.loadedBy.key === state.model ? state.loadedBy : null;
+       const gpuDiff = rec && Math.abs((rec.gpu ?? -1) - want.gpu) > 0.011;
+       if ((ctx && ctx !== want.context) || gpuDiff || !rec) {
+         state.mismatch = {
+           current: { context: ctx || null, gpu: rec ? rec.gpu : null },
+           wanted: want,
+           reason: !rec ? 'loaded_externally' : 'different_params',
+         };
+         // Loaded by someone else but with our context: accept silently, GPU share is unknown but fine.
+         if (!rec && ctx === want.context) state.mismatch = null;
+       }
+     }
++    return { text, tutor };
+   } catch (e) {
+     state.reachable = false;
+     state.loaded = false;
++    state.loadedModel = null;
++    state.loadedModels = [];
++    state.loadedConfig = null;
++    state.mismatch = null;
+     state.lastError = `LM Studio недоступна (${cfg().baseUrl}): ${e.message}`;
++    return {};
+   }
+-  return state;
+ }
+ 
+ function runLms(args, timeoutMs = 180000) {
+   return new Promise((resolve, reject) => {
+     const p = spawn(settings.lmsPath(), args, { windowsHide: true });
+     let out = '';
+     p.stdout.on('data', (d) => (out += d));
+     p.stderr.on('data', (d) => (out += d));
+     const t = setTimeout(() => {
+       p.kill();
+@@ -148,98 +161,149 @@ function runLms(args, timeoutMs = 180000) {
+     });
+     p.on('close', (code) => {
+       clearTimeout(t);
+       // Strip progress-bar escape codes from the output.
+       const clean = out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/Loading [^\n]*?%\s*\S?/g, '').trim();
+       code === 0 ? resolve(clean) : reject(new Error(`lms ${args[0]}: ${clean.slice(-400)}`));
+     });
+   });
+ }
+ 
+-let loadPromise = null;
+-// Loads the model with tuned params (GPU share, context, TTL). Dedupes concurrent calls.
+-function load({ force = false } = {}) {
+-  if (loadPromise) return loadPromise;
+-  const want = wantedParams();
+-  loadPromise = (async () => {
+-    await refresh();
+-    if (!state.reachable) throw new Error(state.lastError);
+-    if (!state.model) throw new Error('Модель для LM Studio не найдена');
+-    if (state.loaded && !force) return state;
+-    state.loading = true;
+-    if (state.loaded) await runLms(['unload', state.model]).catch((e) => log.warn(e.message));
+-    const args = ['load', state.model, '-y'];
++// A switch, unload or autotune must wait for any active completion.
++let modelLock = Promise.resolve();
++function withModelLock(fn) {
++  const result = modelLock.then(fn);
++  modelLock = result.catch(() => {});
++  return result;
++}
++
++let refreshPromise = null;
++function refresh() {
++  if (state.loading) return Promise.resolve(state);
++  if (refreshPromise) return refreshPromise;
++  refreshPromise = withModelLock(async () => {
++    await discover();
++    return state;
++  }).finally(() => { refreshPromise = null; });
++  return refreshPromise;
++}
++
++async function unloadModel(model) {
++  for (const { id } of model.instances) await runLms(['unload', id || model.key]);
++  log.info(`unloaded ${model.key}`);
++}
++
++async function prepare(role, { force = false, manage = true } = {}) {
++  const models = await discover();
++  if (!state.reachable) throw new Error(state.lastError);
++  const model = models[role];
++  if (!model) throw new Error(`Модель LM Studio для роли ${role} не найдена`);
++  const other = models[role === 'text' ? 'tutor' : 'text'];
++  const switchModel = other?.loaded && other.key !== model.key;
++  const reload = force || (role === 'tutor' && model.loaded && model.config?.context_length !== 8192);
++  if (!manage) {
++    if (!model.loaded || switchModel || reload) throw new Error(`В LM Studio не загружена модель ${model.key} с нужными параметрами`);
++    return model.key;
++  }
++  if (model.loaded && !switchModel && !reload) return model.key;
++
++  state.loading = true;
++  try {
++    if (switchModel) await unloadModel(other);
++    if (model.loaded && !reload) return model.key;
++    if (model.loaded) await unloadModel(model);
++    const want = role === 'text' ? wantedParams(model.key) : null;
++    const args = ['load', model.key, '-y'];
+     if (want) args.push('--gpu', String(want.gpu), '-c', String(want.context));
++    if (role === 'tutor') args.push('-c', '8192');
+     const idle = cfg().idleUnloadMinutes;
+     if (idle > 0) args.push('--ttl', String(Math.round(idle * 60)));
+     log.info('lms ' + args.join(' '));
+     const t0 = Date.now();
+     await runLms(args);
+-    fs.mkdirSync(path.dirname(LOAD_RECORD), { recursive: true });
+-    fs.writeFileSync(LOAD_RECORD, JSON.stringify({ key: state.model, gpu: want ? want.gpu : null, context: want ? want.context : null, loadedAt: new Date().toISOString() }, null, 2));
++    if (role === 'text') {
++      fs.mkdirSync(path.dirname(LOAD_RECORD), { recursive: true });
++      fs.writeFileSync(LOAD_RECORD, JSON.stringify({ key: model.key, gpu: want?.gpu ?? null, context: want?.context ?? null, loadedAt: new Date().toISOString() }, null, 2));
++    }
+     log.info(`model loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+-    await refresh();
+-    return state;
+-  })().finally(() => {
++  } finally {
++    await discover();
+     state.loading = false;
+-    loadPromise = null;
++  }
++  return model.key;
++}
++
++function load({ role = 'text', force = false } = {}) {
++  return withModelLock(async () => {
++    await prepare(role, { force });
++    state.lastUsed = Date.now();
++    return state;
+   });
+-  return loadPromise;
+ }
+ 
+-async function unload() {
+-  await refresh();
+-  if (!state.loaded || !state.model) return false;
+-  await runLms(['unload', state.model]);
+-  log.info(`unloaded ${state.model}`);
+-  await refresh();
+-  return true;
++function unload({ idleBefore } = {}) {
++  return withModelLock(async () => {
++    if (idleBefore !== undefined && state.lastUsed > idleBefore) return false;
++    const { text, tutor } = await discover();
++    const loaded = [text, tutor].filter((m) => m?.loaded);
++    try {
++      for (const model of new Map(loaded.map((m) => [m.key, m])).values()) await unloadModel(model);
++    } finally {
++      if (loaded.length) await discover();
++    }
++    return loaded.length > 0;
++  });
++}
++
++function stripReasoning(text) {
++  return String(text ?? '')
++    .replace(/<\|channel>\s*thought\b[[путь вне проекта]]*?(?:<channel\|>|$)/gi, '')
++    .replace(/<think>[[путь вне проекта]]*?(?:<\/think>|$)/gi, '')
++    .replace(/^\s*thought[ \t]*\r?\n[[путь вне проекта]]*?(?:\r?\n[ \t]*\r?\n|$)/i, '')
++    .trim();
+ }
+ 
+ // Chat completion. Throws on timeout/unavailability so the router can fall back.
+-async function chat(messages, { maxTokens = 400, temperature = 0.3, timeoutMs } = {}) {
++function chat(messages, options) {
++  return withModelLock(() => complete(messages, options));
++}
++
++async function complete(messages, { role = 'text', maxTokens = 400, temperature = 0.3, timeoutMs } = {}) {
+   const c = cfg();
+   timeoutMs = timeoutMs || c.timeoutMs || 10000;
+-  if (state.reachable === null || !state.model) await refresh();
+-  if (!state.reachable) throw new Error(state.lastError || 'LM Studio недоступна');
+-  if (!state.loaded && c.manageLoading) {
+-    // Load in the background with tuned params; this request falls back if loading takes longer than the timeout.
+-    load().catch((e) => log.warn('load failed: ' + e.message));
+-    const deadline = Date.now() + timeoutMs;
+-    while (state.loading && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+-    if (!state.loaded) throw new Error('Gemma загружается в память, запрос передан Claude');
+-  }
++  const model = await prepare(role, { manage: c.manageLoading });
+   const t0 = Date.now();
+   state.lastUsed = Date.now();
+   try {
+     const j = await fetchJson(
+       c.baseUrl.replace(/\/+$/, '') + '[путь вне проекта]',
+       {
+         method: 'POST',
+         headers: { 'content-type': 'application/json' },
+         body: JSON.stringify({
+-          model: state.model,
++          model,
+           messages,
+           max_tokens: maxTokens,
+           temperature,
+           reasoning_effort: 'none', // Gemma 4 thinks by default; disabling makes it ~10x faster for these tasks
+           stream: false,
+         }),
+       },
+       timeoutMs
+     );
+     const ms = Date.now() - t0;
+-    const text = ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
++    const text = stripReasoning(j.choices?.[0]?.message?.content);
++    if (!text) throw new Error('LM Studio вернула пустой ответ');
+     const tokens = j.usage && j.usage.completion_tokens;
+     if (tokens && ms > 0) state.lastTokPerSec = Math.round((tokens / ms) * 1000 * 10) / 10;
+     state.lastOkAt = Date.now();
+     state.lastError = null;
+     state.lastUsed = Date.now();
+     return { text, ms, tokens };
+   } catch (e) {
+     state.lastError = e.message;
+     if (/ECONNREFUSED|fetch failed|не ответила/i.test(e.message)) state.reachable = false;
+     throw e;
+   }
+ }
+ 
+-module.exports = { state, refresh, chat, load, unload, listModels, runLms };
++module.exports = { state, refresh, chat, load, unload, listModels, pickModel, runLms, stripReasoning, withModelLock };
+diff --git a/subtitle-tutor/server/resources.js b/subtitle-tutor/server/resources.js
+index 3367ade..900ac9b 100644
+--- a/subtitle-tutor/server/resources.js
++++ b/subtitle-tutor/server/resources.js
+@@ -1,16 +1,16 @@
+ 'use strict';
+ // Resource monitor (every 10 s):
+-//  - free VRAM < 1 GB or free RAM < 6 GB  -> Whisper switches to `small`, Gemma tasks go to Claude;
++//  - free VRAM < 1 GB or free RAM < 6 GB -> Whisper switches to `small` and local model work is blocked;
+ //    restored when memory is back (with hysteresis, 3 calm checks in a row);
+ //  - Gemma is unloaded after N idle minutes and loaded again on the next request;
+-//  - "economy" profile: Whisper small, Gemma unloaded, everything goes to Claude.
++//  - "economy" profile: Whisper small and Gemma unloaded.
+ const { execFile } = require('child_process');
+ const os = require('os');
+ const settings = require('./settings');
+ const whisper = require('./whisper');
+ const lm = require('./lmstudio');
+ const claude = require('./claude');
+ const router = require('./router');
+ const log = require('./log').logger('resources');
+ 
+ const GB = 1024 ** 3;
+@@ -63,21 +63,21 @@ async function tick() {
+   state.ram = { totalGb: round1(os.totalmem() / GB), freeGb: round1(os.freemem() / GB) };
+   state.updatedAt = Date.now();
+ 
+   const lowVram = gpu && gpu.freeGb < m.minFreeVramGb;
+   const lowRam = os.freemem() / GB < m.minFreeRamGb;
+   if (lowVram || lowRam) {
+     state.calmChecks = 0;
+     if (!state.degraded) {
+       state.degraded = true;
+       state.reason = lowVram ? `мало видеопамяти: ${gpu.freeGb.toFixed(1)} ГБ` : `мало ОЗУ: ${(os.freemem() / GB).toFixed(1)} ГБ`;
+-      log.warn(`degraded mode ON (${state.reason}): Whisper -> ${s.whisper.degradedModel}, Gemma tasks -> Claude`);
++      log.warn(`degraded mode ON (${state.reason}): Whisper -> ${s.whisper.degradedModel}`);
+       whisper.switchModel(s.whisper.degradedModel).catch((e) => log.error(e.message));
+     }
+   } else if (state.degraded) {
+     // Coming back costs ~1 GB VRAM (turbo vs small) — require headroom for that, 3 checks in a row.
+     const calm = (!gpu || gpu.freeGb >= m.minFreeVramGb + 1.5) && os.freemem() / GB >= m.minFreeRamGb + 2;
+     state.calmChecks = calm ? state.calmChecks + 1 : 0;
+     if (state.calmChecks >= 3) {
+       state.degraded = false;
+       state.reason = null;
+       log.info('degraded mode OFF: resources are back');
+@@ -86,26 +86,26 @@ async function tick() {
+   }
+ 
+   await lm.refresh();
+   // Idle unload of Gemma (and immediate unload in the economy profile).
+   if (lm.state.loaded && s.lmstudio.manageLoading) {
+     if (!lm.state.lastUsed) lm.state.lastUsed = Date.now();
+     const idleMin = (Date.now() - lm.state.lastUsed) / 60000;
+     const limit = s.lmstudio.idleUnloadMinutes;
+     if (s.profile === 'economy' || (limit > 0 && idleMin >= limit)) {
+       log.info(s.profile === 'economy' ? 'economy profile: unloading Gemma' : `Gemma idle ${idleMin.toFixed(0)} min: unloading`);
+-      lm.unload().catch((e) => log.warn('unload: ' + e.message));
+-      lm.state.lastUsed = 0;
++      const idleBefore = s.profile === 'economy' ? undefined : Date.now() - limit * 60000;
++      lm.unload({ idleBefore }).catch((e) => log.warn('unload: ' + e.message));
+     }
+   }
+ 
+-  if (claude.state.available === false && Date.now() - claude.state.checkedAt > 60000) claude.check();
++  if (s.claudeEnabled === true && claude.state.available === false && Date.now() - claude.state.checkedAt > 60000) claude.check();
+ }
+ 
+ let timer = null;
+ function start() {
+   const run = () => tick().catch((e) => log.error('tick: ' + e.message));
+   run();
+   timer = setInterval(run, settings.get().monitor.intervalSec * 1000);
+ }
+ 
+ function applyProfile(profile) {
+diff --git a/subtitle-tutor/server/router.js b/subtitle-tutor/server/router.js
+index cfe7e24..8c11268 100644
+--- a/subtitle-tutor/server/router.js
++++ b/subtitle-tutor/server/router.js
+@@ -1,19 +1,12 @@
+ 'use strict';
+-// Task router: decides whether a task runs on the local model (LM Studio / Gemma) or on Claude Code,
+-// and handles fallbacks in both directions.
+-//
+-//   local by default : translate, cleanup, segment, proactive, summarize, dictionary
+-//   Claude by default: chat (the live conversation)
+-//   LM Studio unavailable -> Claude fallback for tasks that allow it
+-//   Claude unavailable (no CLI, limits, errors)            -> Gemma leads the conversation
+-//   cleanup/segment have a cheaper fallback than a Claude call: raw text / split by alphabet.
++// Route text work locally and keep Claude opt-in for tutor and legacy learning tasks.
+ const fs = require('fs');
+ const path = require('path');
+ const settings = require('./settings');
+ const lm = require('./lmstudio');
+ const claude = require('./claude');
+ const prompts = require('./prompts');
+ const { normalizeSegments, segmentByScript, detectLang } = require('./lang');
+ const adapt = require('./learning/adapt');
+ const passive = require('./learning/passive');
+ const recheck = require('./learning/recheck');
+@@ -38,83 +31,97 @@ function video(id) {
+ let resourceGuard = () => null;
+ function setResourceGuard(fn) {
+   resourceGuard = fn;
+ }
+ 
+ // Serialize work per video so two Claude calls never --resume the same session at once.
+ const locks = new Map();
+ function withLock(key, fn) {
+   const prev = locks.get(key) || Promise.resolve();
+   const next = prev.catch(() => {}).then(fn);
+-  locks.set(key, next.finally(() => locks.get(key) === next && locks.delete(key)));
++  locks.set(key, next);
++  const release = () => { if (locks.get(key) === next) locks.delete(key); };
++  next.then(release, release);
+   return next;
+ }
+ 
+ // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
+-const CLAUDE_TASKS = ['chat', 'evaluate', 'summary', 'insight'];
+-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary']);
++const CLAUDE_TASKS = ['evaluate', 'summary', 'insight'];
++const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize']);
++const TUTOR_TASKS = new Set(['chat', 'review']);
++
++function allowsClaude(task, config) {
++  if (config.claudeEnabled !== true || LOCAL_ONLY_TASKS.has(task)) return false;
++  return !TUTOR_TASKS.has(task) || config.tutorProvider === 'claude';
++}
+ 
+ function wantedProvider(task) {
+-  if (LOCAL_ONLY_TASKS.has(task)) return 'local';
+   const s = settings.get();
++  if (!allowsClaude(task, s)) return 'local';
++  if (TUTOR_TASKS.has(task)) return 'claude';
+   if (s.profile === 'economy') return 'claude';
+   if (s.allLocal) return 'local';
+   return (s.routing && s.routing[task]) || (CLAUDE_TASKS.includes(task) ? 'claude' : 'local');
+ }
+ 
+ function localBlockReason() {
+   const s = settings.get();
+   if (s.profile === 'economy') return 'economy_profile';
+   const r = resourceGuard();
+   if (r) return r;
+   if (lm.state.reachable === false) return 'local_unavailable';
+   return null;
+ }
+ 
+ function localStatus() {
+   return {
+     reachable: lm.state.reachable,
+     loaded: lm.state.loaded,
+     loading: lm.state.loading,
+     model: lm.state.model,
++    textModel: lm.state.textModel,
++    tutorModel: lm.state.tutorModel,
++    loadedModel: lm.state.loadedModel,
++    loadedModels: lm.state.loadedModels,
+     blocked: localBlockReason(),
+     error: lm.state.lastError,
+   };
+ }
+ 
+ async function gemma(system, user, opts = {}) {
+   const messages = [{ role: 'system', content: system }];
+   if (opts.history) messages.push(...opts.history);
+   messages.push({ role: 'user', content: user });
+   const r = await lm.chat(messages, opts);
+   return r.text;
+ }
+ 
+ /**
+  * Generic runner. impl = {local: async () => result, claude: async () => result, cheap?: () => result}
+  * Returns {result, provider, fallback}.
+  */
+ async function run(task, impl) {
+   const wanted = wantedProvider(task);
++  const claudeAllowed = allowsClaude(task, settings.get());
+   const block = localBlockReason();
+   let order;
+   if (wanted === 'local') {
+     order = block ? [] : ['local'];
+     if (impl.cheap) order.push('cheap');
+-    else if (!LOCAL_ONLY_TASKS.has(task)) order.push('claude');
++    else if (claudeAllowed) order.push('claude');
+   } else {
+     order = ['claude'];
+     if (!block) order.push('local');
+     if (impl.cheap) order.push('cheap');
+   }
+ 
+-  const errors = block && LOCAL_ONLY_TASKS.has(task) ? [block] : [];
++  const errors = block ? [block] : [];
+   for (let i = 0; i < order.length; i++) {
+     const provider = order[i];
+     try {
+       const fn = provider === 'local' ? impl.local : provider === 'claude' ? impl.claude : impl.cheap;
+       if (!fn) continue;
+       // Known-missing CLI: skip straight to the next option instead of waiting for a spawn error.
+       if (provider === 'claude' && !claude.usable() && i < order.length - 1) {
+         errors.push('claude: ' + (claude.state.lastError || 'unavailable'));
+         continue;
+       }
+@@ -122,20 +129,21 @@ async function run(task, impl) {
+       const fallback = i === 0 && !(wanted === 'local' && block) ? null : wanted === 'local' ? block || 'local_failed' : 'claude_unavailable';
+       if (fallback) log.info(`${task}: ${provider} (wanted ${wanted}; ${fallback}; ${errors.join(' | ')})`);
+       return { result, provider: provider === 'local' ? 'gemma' : provider === 'cheap' ? 'rules' : 'claude', fallback, errors };
+     } catch (e) {
+       errors.push(`${provider}: ${e.message}`);
+       log.warn(`${task} via ${provider} failed: ${e.message}`);
+     }
+   }
+   const err = new Error(`Задача «${task}» не выполнена: ${errors.join(' | ')}`);
+   err.errors = errors;
++  if (!claudeAllowed) Object.assign(err, { message: 'local_unavailable', code: 'local_unavailable', status: 503 });
+   throw err;
+ }
+ 
+ // ---------------- tasks ----------------
+ 
+ async function translate({ text, from, to }) {
+   from = from || detectLang(text);
+   to = to || (from === 'ru' ? 'en' : 'ru');
+   const sys = prompts.local.translate(from, to);
+   return run('translate', {
+@@ -243,21 +251,21 @@ function sanitizeActions(actions) {
+ }
+ 
+ // JSON tasks of the learning module: runner(task, system, user) -> parsed object (+ _provider).
+ async function learningTask(task, system, user) {
+   const parse = (out) => {
+     const j = claude.parseJsonLoose(out);
+     if (!j || typeof j !== 'object') throw new Error(`bad ${task} output: ${String(out).slice(0, 160)}`);
+     return j;
+   };
+   const r = await run(task, {
+-    local: async () => parse(await gemma(system, user, { maxTokens: 600, temperature: 0.2, timeoutMs: 40000 })),
++    local: async () => parse(await gemma(system, user, { role: TUTOR_TASKS.has(task) ? 'tutor' : 'text', maxTokens: 600, temperature: 0.2, timeoutMs: 40000 })),
+     claude: async () => parse(await claude.oneShot(system, user, { json: true })),
+   });
+   return { ...r.result, _provider: r.provider };
+ }
+ 
+ const REASSESS_RE = /переоцени|(провер|определ|оцени)\w*\s+(мой\s+|мне\s+)?уровень|re-?assess|(check|test)\s+my\s+level/i;
+ 
+ // Level-related hint for Claude in the per-message context (not in the system prompt: keeps the cache warm).
+ function levelNote(target) {
+   try {
+@@ -327,66 +335,69 @@ function gemmaHistory(v) {
+ 
+ function tutorPrompt(req) {
+   const features = settings.get().features;
+   const profile = features.evalTracking ? adapt.promptBlock(req.targetLang, req.nativeLang) : '';
+   return prompts.tutorSystemPrompt(req.nativeLang, req.targetLang, profile, features);
+ }
+ 
+ async function gemmaConversation(req, v, instruction) {
+   const sys = tutorPrompt(req) + '\nOutput ONLY the JSON object.';
+   const user = prompts.contextBlock(req, { summary: v.summary }) + '[путь вне проекта]' + instruction;
+-  const out = await gemma(sys, user, { history: gemmaHistory(v), maxTokens: 700, temperature: 0.5, timeoutMs: 30000 });
++  const out = await gemma(sys, user, { role: 'tutor', history: gemmaHistory(v), maxTokens: 700, temperature: 0.5, timeoutMs: 30000 });
+   return claude.parseReply(out);
+ }
+ 
+-// Main conversation.
+-async function chat(req) {
++async function conversation(req, task) {
+   const videoId = req.videoId || 'default';
+   return withLock(videoId, async () => {
+     const v = video(videoId);
+     const { assessment, evalTracking, recheck: recheckEnabled } = settings.get().features;
+     const sys = tutorPrompt(req);
+     const t0 = Date.now();
+-    const r = await run('chat', {
++    const instruction = task === 'review'
++      ? 'Give a brief review of the requested material, with at most three points and no playback actions.\n\n' + prompts.userBlock(req)
++      : prompts.userBlock(req);
++    const r = await run(task, {
+       claude: async () => {
+         const extra = claudeExtras(v, videoId);
+-        const note = evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
++        const note = task === 'chat' && evalTracking && assessment && recheckEnabled && levelNote(req.targetLang);
+         if (note) extra.notes.push(note);
+-        const msg = prompts.contextBlock(req, extra) + '[путь вне проекта]' + prompts.userBlock(req);
++        const msg = prompts.contextBlock(req, extra) + '[путь вне проекта]' + instruction;
+         const res = await claude.ask(videoId, sys, msg);
+         v.notes = [];
+         if (extra.summary) v.summarySent = v.summaryVersion;
+         return res.reply;
+       },
+-      local: async () => {
+-        const reply = await gemmaConversation(req, v, prompts.userBlock(req));
+-        return reply;
+-      },
++      local: () => gemmaConversation(req, v, instruction),
+     });
+     const out = await finalizeReply(r.result, req.nativeLang);
+     if (!assessment) out.actions = out.actions.filter((a) => a.type !== 'open_assessment');
+-    if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
++    if (task === 'review') out.actions = [];
++    else if (evalTracking && assessment && REASSESS_RE.test(req.message) && !out.actions.some((a) => a.type === 'open_assessment')) out.actions.push({ type: 'open_assessment' });
+     pushHistory(v, 'user', req.message);
+     pushHistory(v, 'assistant', out.show);
+     if (r.provider === 'gemma') addNote(v, `User: "${req.message}" -> local assistant replied: "${out.show.slice(0, 300)}"`);
+     if (evalTracking) {
+       try {
+         passive.noteUtterance(videoId, { target: req.targetLang, native: req.nativeLang, text: req.message, voice: !!req.voice });
+         passive.recordEval(req.targetLang, r.result?.eval, { videoId });
+       } catch (e) {
+         log.warn('passive: ' + e.message);
+       }
+     }
+     return { ...out, provider: r.provider, fallback: r.fallback, ms: Date.now() - t0, summarizedUntil: v.summarizedUntil };
+   });
+ }
+ 
++const chat = (req) => conversation(req, 'chat');
++const review = (req) => conversation(req, 'review');
++
+ // "Companion" mode: ask the user a question about the latest fragment.
+ async function proactive(req) {
+   const videoId = req.videoId || 'default';
+   return withLock(videoId, async () => {
+     const v = video(videoId);
+     const t0 = Date.now();
+     const r = await run('proactive', {
+       local: async () => {
+         const sys = prompts.local.proactive(req.nativeLang, req.targetLang) + adapt.shortHint(req.targetLang, req.nativeLang);
+         const user = prompts.contextBlock(req, { summary: v.summary });
+@@ -413,13 +424,13 @@ function reset(videoId) {
+   saveVideos();
+   return claude.reset(videoId);
+ }
+ 
+ function videoInfo(videoId) {
+   const v = videos[videoId];
+   return v ? { summarizedUntil: v.summarizedUntil, hasSummary: !!v.summary, turns: v.history.length } : null;
+ }
+ 
+ module.exports = {
+-  translate, translateLines, cleanup, segment, dictionary, summarize, chat, proactive, reset, videoInfo,
++  translate, translateLines, cleanup, segment, dictionary, summarize, chat, review, proactive, reset, videoInfo,
+   wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt,
+ };
+diff --git a/subtitle-tutor/server/server.js b/subtitle-tutor/server/server.js
+index 47053d8..8f7f1f1 100644
+--- a/subtitle-tutor/server/server.js
++++ b/subtitle-tutor/server/server.js
+@@ -47,38 +47,49 @@ app.use((req, res, next) => {
+ 
+ app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+ app.use(express.json({ limit: '5mb' }));
+ app.use('/local', local.router);
+ app.use('/assess', learning.assess);
+ app.use('/learning', learning.learning);
+ 
+ const wrap = (fn) => (req, res) =>
+   Promise.resolve(fn(req, res)).catch((e) => {
+     log.error(`${req.method} ${req.path}: ${e.message}`);
++    if (e.code === 'local_unavailable') return res.status(503).json({ error: e.code });
+     res.status(e.status || 500).json({ error: e.message, errors: e.errors });
+   });
+ 
+ function bad(msg) {
+   return Object.assign(new Error(msg), { status: 400 });
+ }
+ 
+ // ---------- autotune ----------
+ const autotune = { running: false, lastRunAt: null, error: null, result: null, log: [] };
+ 
+-function runAutotune({ force = false, quick = false, profile } = {}) {
++let pendingAutotunes = 0;
++function runAutotune(options = {}) {
++  if (!options.quick) {
++    pendingAutotunes++;
++    autotune.running = true;
++  }
++  return lm.withModelLock(() => startAutotune(options)).finally(() => {
++    if (!options.quick) autotune.running = --pendingAutotunes > 0;
++  });
++}
++
++function startAutotune({ force = false, quick = false, profile } = {}) {
+   return new Promise((resolve) => {
+     const args = [path.join(__dirname, 'autotune.py'), '--json'];
+     if (force) args.push('--force');
+     if (quick) args.push('--quick');
+     if (profile) args.push('--profile', profile);
+     if (whisper.state.status === 'ready') args.push('--whisper-resident');
+-    autotune.running = !quick;
+     autotune.error = null;
+     autotune.log = [];
+     log.info('autotune ' + args.slice(1).join(' '));
+     if (process.env.ST_DATA_DIR) {
+       args.push('--data-dir', dataDir(), '--settings-file', settingsFile(), '--tuned-file', tunedFile());
+     }
+     const p = spawn(settings.pythonPath(), args, { cwd: __dirname, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+     let result = null;
+     let err = '';
+     let buf = '';
+@@ -93,43 +104,41 @@ function runAutotune({ force = false, quick = false, profile } = {}) {
+             result = JSON.parse(line.slice(9));
+           } catch {}
+         } else if (line) {
+           autotune.log.push(line);
+           log.info('[autotune] ' + line);
+         }
+       }
+     });
+     p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
+     p.on('error', (e) => {
+-      autotune.running = false;
+       autotune.error = `Python не найден: ${e.message}`;
+       resolve(null);
+     });
+     p.on('close', (code) => {
+-      autotune.running = false;
+       autotune.lastRunAt = new Date().toISOString();
+       if (code !== 0 || !result) {
+         autotune.error = `autotune завершился с кодом ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`;
+         log.error(autotune.error);
+       } else autotune.result = result;
+       resolve(result);
+     });
+   });
+ }
+ 
+ // Loads Gemma with tuned parameters unless it is already loaded (mismatch is reported to the panel).
+ async function ensureGemma() {
+   const s = settings.get();
+   const t = settings.readTuned();
+   if (s.profile === 'economy' || !s.lmstudio.manageLoading || !t || !t.gemma || !t.gemma.enabled) return;
+   await lm.refresh();
+-  if (lm.state.reachable && !lm.state.loaded) {
++  if (lm.state.reachable && !lm.state.loaded && lm.state.textModel) {
+     lm.load().catch((e) => log.warn('Gemma load: ' + e.message));
+   } else if (lm.state.mismatch) {
+     log.warn(`Gemma loaded with other params: ${JSON.stringify(lm.state.mismatch)} — asking in the panel`);
+   }
+ }
+ 
+ async function applyTuned(prevWhisperModel) {
+   const t = settings.readTuned();
+   if (!t) return;
+   const want = whisper.effectiveParams().model;
+@@ -139,46 +148,48 @@ async function applyTuned(prevWhisperModel) {
+ }
+ 
+ // ---------- routes ----------
+ app.get('/health', (req, res) => res.json({ ok: true, version: VERSION }));
+ 
+ app.get('/status', (req, res) => {
+   const s = settings.get();
+   const t = settings.readTuned();
+   const routing = {};
+   for (const task of settings.TASKS) routing[task] = router.wantedProvider(task);
++  routing.review = router.wantedProvider('review');
+   res.json({
+     version: VERSION,
+     uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+     profile: s.profile,
+     allLocal: s.allLocal,
++    claudeEnabled: s.claudeEnabled === true,
+     routing,
+     routingSettings: s.routing,
+     whisper: whisper.state,
+     tts: tts.state,
+-    claude: { ...claude.state, usable: claude.usable(), model: s.claude.model || 'default' },
++    claude: { ...claude.state, usable: s.claudeEnabled === true && claude.usable(), model: s.claude.model || 'default' },
+     lmstudio: { ...router.localStatus(), mismatch: lm.state.mismatch, tokPerSec: lm.state.lastTokPerSec, idleUnloadMinutes: s.lmstudio.idleUnloadMinutes, baseUrl: s.lmstudio.baseUrl },
+     resources: resources.state,
+     ffmpeg: path.isAbsolute(media.ffmpeg()) ? media.ffmpeg() : null,
+     autotune: {
+       running: autotune.running, lastRunAt: autotune.lastRunAt, error: autotune.error, log: autotune.log.slice(-30),
+       tuned: t && { profile: t.profile, tunedAt: t.tunedAt, whisper: t.whisper, gemma: t.gemma, after: t.after, reserve: t.reserve, warnings: t.warnings || [] },
+     },
+   });
+ });
+ 
+ app.get('/settings', (req, res) => res.json(settings.get()));
+ 
+ app.post('/settings', wrap(async (req, res) => {
+   const prev = settings.get();
+   const next = settings.update(req.body || {});
+-  if (next.claude.command !== prev.claude.command) claude.check();
++  if (next.claudeEnabled === true && next.claude.command !== prev.claude.command) claude.check();
+   if (next.profile !== prev.profile) {
+     log.info(`profile ${prev.profile} -> ${next.profile}`);
+     resources.applyProfile(next.profile);
+     const prevModel = whisper.state.model;
+     runAutotune({ profile: next.profile }).then(async () => {
+       await applyTuned(prevModel);
+       if (next.profile !== 'economy') {
+         await lm.refresh();
+         if (lm.state.mismatch || !lm.state.loaded) lm.load({ force: !!lm.state.mismatch }).catch((e) => log.warn(e.message));
+       }
+@@ -212,29 +223,31 @@ function langPair(body) {
+ 
+ function maybeSummarize(body) {
+   const older = body.context && body.context.older;
+   if (!Array.isArray(older) || older.length < 15) return;
+   router
+     .summarize({ videoId: body.videoId, lines: older, videoLang: body.context.videoLang, nativeLang: body.nativeLang })
+     .then((r) => r.provider && log.info(`summary updated by ${r.provider}`))
+     .catch((e) => log.warn('summarize: ' + e.message));
+ }
+ 
+-app.post('/chat', wrap(async (req, res) => {
+-  const b = req.body || {};
+-  if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
+-  const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000) };
+-  const out = await router.chat(body);
+-  log.info(`chat [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+-  res.json({ ...out, localStatus: router.localStatus() });
+-  maybeSummarize(body);
+-}));
++for (const task of ['chat', 'review']) {
++  app.post('/' + task, wrap(async (req, res) => {
++    const b = req.body || {};
++    if (!b.message || !String(b.message).trim()) throw bad('Пустое сообщение');
++    const body = { ...b, ...langPair(b), videoId: b.videoId || 'default', message: String(b.message).slice(0, 4000) };
++    const out = await router[task](body);
++    log.info(`${task} [${out.provider}${out.fallback ? ', ' + out.fallback : ''}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
++    res.json({ ...out, localStatus: router.localStatus() });
++    if (task === 'chat') maybeSummarize(body);
++  }));
++}
+ 
+ app.post('/proactive', wrap(async (req, res) => {
+   if (!settings.get().features.proactive) return res.json({ skipped: true });
+   const b = req.body || {};
+   const body = { ...b, ...langPair(b), videoId: b.videoId || 'default' };
+   const out = await router.proactive(body);
+   log.info(`proactive [${out.provider}] ${out.ms} ms: ${out.show.slice(0, 80)}`);
+   res.json({ ...out, localStatus: router.localStatus() });
+ }));
+ 
+@@ -362,22 +375,21 @@ app.post('[путь вне проекта]', wrap(async (req, res) => res.json({ ok: await lm.un
+ 
+ app.use((req, res) => res.status(404).json({ error: `Нет такого метода: ${req.method} ${req.path}` }));
+ 
+ // ---------- startup ----------
+ async function main() {
+   try {
+     os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+   } catch {}
+   const s = settings.get();
+   log.info(`Subtitle Tutor server ${VERSION}, Node ${process.version}, python: ${settings.pythonPath()}`);
+-  claude.check();
+-  if (claude.state.available) log.info(`Claude CLI: ${claude.state.version}`);
++  if (s.claudeEnabled === true) claude.check();
+ 
+   const port = process.env.ST_PORT ? Number(process.env.ST_PORT) : s.server.port;
+   const server = app.listen(port, '127.0.0.1', () => log.info(`listening on http://127.0.0.1:${server.address().port}`));
+   server.on('error', (e) => {
+     log.error(e.code === 'EADDRINUSE' ? `Порт ${port} занят — сервер уже запущен?` : e.message);
+     process.exit(1);
+   });
+ 
+   tts.start().catch((e) => log.error('TTS: ' + e.message));
+   if (process.env.ST_SKIP_AUTOTUNE !== '1') {
+diff --git a/subtitle-tutor/server/settings.js b/subtitle-tutor/server/settings.js
+index d012405..5e3e60d 100644
+--- a/subtitle-tutor/server/settings.js
++++ b/subtitle-tutor/server/settings.js
+@@ -38,21 +38,24 @@ let config = readJson(CONFIG_FILE, null);
+ if (!config) throw new Error(`Не удалось прочитать ${CONFIG_FILE}`);
+ let overrides = readJson(OVERRIDES_FILE, {});
+ let current = deepMerge(config, overrides);
+ 
+ function get() {
+   return current;
+ }
+ 
+ function update(patch) {
+   const clean = {};
+-  for (const k of PANEL_KEYS) if (patch[k] !== undefined) clean[k] = patch[k];
++  for (const k of PANEL_KEYS) {
++    if (current.claudeEnabled !== true && ['routing', 'allLocal', 'claude'].includes(k)) continue;
++    if (patch[k] !== undefined) clean[k] = patch[k];
++  }
+   if (clean.profile && !PROFILES.includes(clean.profile)) delete clean.profile;
+   if (clean.routing) {
+     for (const k of Object.keys(clean.routing)) {
+       if (!TASKS.includes(k) || !['local', 'claude'].includes(clean.routing[k])) delete clean.routing[k];
+     }
+   }
+   const prev = current;
+   const next = deepMerge(overrides, clean);
+   fs.mkdirSync(path.dirname(OVERRIDES_FILE), { recursive: true });
+   fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(next, null, 2));
+diff --git a/subtitle-tutor/server/test/local-only.test.js b/subtitle-tutor/server/test/local-only.test.js
+new file mode 100644
+index 0000000..24d67de
+--- [путь вне проекта]
++++ b/subtitle-tutor/server/test/local-only.test.js
+@@ -0,0 +1,192 @@
++'use strict';
++
++const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const os = require('node:os');
++const path = require('node:path');
++const { EventEmitter, once } = require('node:events');
++const { PassThrough } = require('node:stream');
++const childProcess = require('node:child_process');
++const { before, after, test, mock } = require('node:test');
++
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-tutor-local-only-'));
++process.env.ST_DATA_DIR = tmp;
++process.env.ST_LEARNING_DB = path.join(tmp, 'learning.db');
++process.env.ST_LOG_DIR = path.join(tmp, 'logs');
++
++const spawn = mock.method(childProcess, 'spawn');
++const { app } = require('../server');
++spawn.mock.restore();
++const settings = require('../settings');
++const lm = require('../lmstudio');
++const claude = require('../claude');
++const router = require('../router');
++const store = require('../learning/db');
++
++let server;
++let url;
++before(async () => {
++  server = app.listen(0, '127.0.0.1');
++  await once(server, 'listening');
++  url = 'http://127.0.0.1:' + server.address().port;
++});
++
++after(async () => {
++  await new Promise((resolve) => server.close(resolve));
++  store.db.close();
++  fs.rmSync(tmp, { recursive: true, force: true });
++});
++
++async function post(route, body) {
++  const response = await fetch(url + route, {
++    method: 'POST',
++    headers: { 'content-type': 'application/json' },
++    body: JSON.stringify(body),
++    signal: AbortSignal.timeout(5000),
++  });
++  return { status: response.status, body: await response.json() };
++}
++
++const translation = { text: 'Hello', from: 'en', to: 'ru' };
++const transcript = { lines: [{ start: 1.23, text: 'Raw Whisper text.' }] };
++const chat = { videoId: 'local-only', nativeLang: 'ru', targetLang: 'en', message: 'Hello' };
++const down = { code: 'local_unavailable', status: 503 };
++
++test('default routing never invokes Claude while LM Studio is down', async (t) => {
++  assert.equal(settings.get().claudeEnabled, false);
++  assert.equal(settings.get().tutorProvider, 'lmstudio');
++  t.mock.method(lm, 'chat', async () => { throw new Error('LM Studio down'); });
++  const ask = t.mock.method(claude, 'ask');
++  const oneShot = t.mock.method(claude, 'oneShot');
++  await assert.rejects(router.translate(translation), down);
++  await assert.rejects(router.translateLines({ ...translation, lines: ['Hello'] }), down);
++  await assert.rejects(router.dictionary({ word: 'hello' }), down);
++  await assert.rejects(router.chat(chat), down);
++  await assert.rejects(router.review(chat), down);
++  await assert.rejects(router.proactive(chat), down);
++  await assert.rejects(router.summarize({ ...chat, ...transcript }), down);
++  await assert.rejects(router.learningTask('evaluate', 'system', 'text'), down);
++  const raw = await router.cleanup(transcript);
++  assert.equal(raw.result, transcript.lines);
++  assert.equal(raw.provider, 'rules');
++  const segmented = await router.segment({ text: 'Hello. Привет.', nativeLang: 'ru' });
++  assert.equal(segmented.provider, 'rules');
++  assert.deepEqual(segmented.result.map(({ lang }) => lang), ['en', 'ru']);
++  assert.equal(ask.mock.callCount(), 0);
++  assert.equal(oneShot.mock.callCount(), 0);
++});
++
++test('HTTP returns a single error code and keeps the raw cleanup fallback', async (t) => {
++  t.mock.property(lm.state, 'reachable', false);
++  const ask = t.mock.method(claude, 'ask');
++  const oneShot = t.mock.method(claude, 'oneShot');
++  for (const [route, body] of [
++    ['/translate', translation], ['[путь вне проекта]', { lines: ['Hello'] }],
++    ['/dictionary', { word: 'hello' }], ['/chat', chat], ['/review', chat], ['/summarize', transcript],
++  ]) {
++    assert.deepEqual(await post(route, body), { status: 503, body: { error: 'local_unavailable' } });
++  }
++  assert.deepEqual(await post('/cleanup', transcript), {
++    status: 200, body: { ...transcript, provider: 'rules', fallback: 'local_unavailable' },
++  });
++  assert.equal(ask.mock.callCount(), 0);
++  assert.equal(oneShot.mock.callCount(), 0);
++});
++
++test('only explicit tutor opt-in reaches Claude, even with legacy translation routing', async (t) => {
++  const config = settings.get();
++  const policy = { ...config, claudeEnabled: true, routing: { ...config.routing, translate: 'claude' } };
++  t.mock.method(settings, 'get', () => policy);
++  t.mock.property(lm.state, 'reachable', false);
++  const reply = { say: [{ lang: 'en', text: 'Hello' }], show: 'Hello' };
++  const ask = t.mock.method(claude, 'ask', async () => ({ reply }));
++  const oneShot = t.mock.method(claude, 'oneShot', async () => '{"ok":true}');
++  await assert.rejects(router.chat(chat), down);
++  assert.equal(ask.mock.callCount(), 0);
++  policy.tutorProvider = 'claude';
++  policy.claudeEnabled = false;
++  await assert.rejects(router.review(chat), down);
++  assert.equal(ask.mock.callCount(), 0);
++  policy.claudeEnabled = true;
++  await assert.rejects(router.translate(translation), down);
++  assert.equal(oneShot.mock.callCount(), 0);
++  assert.equal((await router.chat(chat)).provider, 'claude');
++  assert.equal((await router.review(chat)).provider, 'claude');
++  assert.equal(ask.mock.callCount(), 2);
++  assert.equal((await router.learningTask('evaluate', 'system', 'text'))._provider, 'claude');
++  assert.equal(oneShot.mock.callCount(), 1);
++});
++
++const textKey = 'gemma-4-e4b-it-qat';
++const tutorKey = 'gemma-4-12b-it-qat';
++
++test('pickModel selects the requested role and never substitutes the other role', () => {
++  const text = { key: textKey, type: 'llm', loaded: true };
++  const tutor = { key: tutorKey, type: 'llm', loaded: false };
++  assert.equal(lm.pickModel([text, tutor], 'text'), text);
++  assert.equal(lm.pickModel([text, tutor], 'tutor'), tutor);
++  assert.equal(lm.pickModel([text], 'tutor'), null);
++  assert.equal(lm.pickModel([tutor], 'text'), null);
++});
++
++test('stripReasoning removes Gemma and think blocks and a leading thought paragraph', () => {
++  const answer = '{"show":"Hello"}';
++  assert.equal(lm.stripReasoning(`<|channel>thought\nprivate analysis<channel|>\n${answer}`), answer);
++  assert.equal(lm.stripReasoning(`<think>private\nanalysis</think>${answer}`), answer);
++  assert.equal(lm.stripReasoning(`thought\r\nprivate analysis\r\n\r\n${answer}`), answer);
++  assert.equal(lm.stripReasoning('Public <think>unfinished analysis'), 'Public');
++  assert.equal(lm.stripReasoning('I thought\nabout it.'), 'I thought\nabout it.');
++  assert.equal(lm.stripReasoning(answer), answer);
++});
++
++test('switches serialize inference, apply role-specific params and report both keys', async (t) => {
++  let loaded = textKey;
++  let context = 4096;
++  const calls = [];
++  t.mock.method(settings, 'readTuned', () => ({ gemma: { enabled: true, model: textKey, gpu: 0.6, context: 4096 } }));
++  t.mock.method(globalThis, 'fetch', async (address, options) => {
++    if (address.startsWith(url)) return realFetch(address, options);
++    if (address.endsWith('[путь вне проекта]')) {
++      return Response.json({ models: [textKey, tutorKey].map((key) => ({
++        key, type: 'llm', loaded_instances: loaded === key ? [{ id: key, config: { context_length: context } }] : [],
++      })) });
++    }
++    assert.match(address, [путь вне проекта]);
++    const body = JSON.parse(options.body);
++    assert.equal(body.model, loaded);
++    assert.equal(body.reasoning_effort, 'none');
++    calls.push(['complete', body.model]);
++    return Response.json({ choices: [{ message: { content: '<think>hidden</think>Hello', reasoning_content: 'also hidden' } }] });
++  });
++  spawn.mock.mockImplementation((_command, args) => {
++    calls.push(args);
++    if (args[0] === 'unload') {
++      assert.equal(args[1], loaded);
++      loaded = null;
++    } else {
++      assert.equal(loaded, null);
++      loaded = args[1];
++      context = Number(args[args.indexOf('-c') + 1]);
++    }
++    const process = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
++    queueMicrotask(() => process.emit('close', 0));
++    return process;
++  });
++  t.after(() => spawn.mock.restore());
++
++  const messages = [{ role: 'user', content: 'Hello' }];
++  const replies = await Promise.all([lm.chat(messages, { role: 'tutor' }), lm.chat(messages, { role: 'text' })]);
++  assert.deepEqual(replies.map(({ text }) => text), ['Hello', 'Hello']);
++  assert.deepEqual(calls, [
++    ['unload', textKey], ['load', tutorKey, '-y', '-c', '8192', '--ttl', '900'], ['complete', tutorKey],
++    ['unload', tutorKey], ['load', textKey, '-y', '--gpu', '0.6', '-c', '4096', '--ttl', '900'], ['complete', textKey],
++  ]);
++  const response = await fetch(url + '/status');
++  const { lmstudio } = await response.json();
++  assert.equal(lmstudio.textModel, textKey);
++  assert.equal(lmstudio.tutorModel, tutorKey);
++  assert.equal(lmstudio.loadedModel, textKey);
++  assert.deepEqual(lmstudio.loadedModels, [textKey]);
++});
++
++const realFetch = globalThis.fetch;
+diff --git a/subtitle-tutor/server/test/quiet.test.js b/subtitle-tutor/server/test/quiet.test.js
+index 99f7adb..f5fd701 100644
+--- a/subtitle-tutor/server/test/quiet.test.js
++++ b/subtitle-tutor/server/test/quiet.test.js
+@@ -119,37 +119,38 @@ test('enabled proactive and assessment flags restore their routes', async (t) =>
+   assert.equal(proactive.mock.callCount(), 1);
+   assert.equal(proactive.mock.calls[0].arguments[0].videoId, 'enabled-proactive');
+   assert.deepEqual(reply, { ...expected, localStatus: router.localStatus() });
+   assert.deepEqual(await request('[путь вне проекта]'), { inProgress: false });
+ });
+ 
+ test('quiet chat does not log evaluations or open a level check', async (t) => {
+   const recordEval = t.mock.method(passive, 'recordEval', () => {});
+   const noteUtterance = t.mock.method(passive, 'noteUtterance', () => {});
+   const evaluate = t.mock.method(recheck, 'evaluate', () => ({}));
+-  t.mock.method(claude, 'ask', async (_id, system) => {
+-    assert.doesNotMatch(system, /"eval"|LEARNER PROFILE/);
+-    return { reply: {
++  t.mock.method(lm, 'chat', async (messages, options) => {
++    assert.doesNotMatch(messages[0].content, /"eval"|LEARNER PROFILE/);
++    assert.equal(options.role, 'tutor');
++    return { text: JSON.stringify({
+       say: [{ lang: 'en', text: 'Let’s keep chatting.' }],
+       show: 'Let’s keep chatting.',
+       eval: { correct: true },
+       actions: [{ type: 'open_assessment' }],
+-    } };
++    }) };
+   });
+   const reply = await request('/chat', { message: 'check my level', videoId: 'quiet-chat' });
+   assert.deepEqual(reply.actions, []);
+   assert.equal(recordEval.mock.callCount(), 0);
+   assert.equal(noteUtterance.mock.callCount(), 0);
+   assert.equal(evaluate.mock.callCount(), 0);
+ });
+ 
+ test('single-line translation uses the local model and has no Claude fallback', async (t) => {
+   const oneShot = t.mock.method(claude, 'oneShot', async () => '1. unexpected fallback');
+   t.mock.method(lm, 'chat', async (_messages, _options) => ({ text: '1. Привет' }));
+   const result = await request('[путь вне проекта]', { lines: ['Hello'], from: 'en', to: 'ru' });
+   assert.equal(result.provider, 'gemma');
+   assert.deepEqual(result.lines, ['Привет']);
+ 
+   lm.chat.mock.mockImplementation(async () => { throw new Error('test LM Studio unavailable'); });
+-  await assert.rejects(router.translateLines({ lines: ['Bye'], from: 'en', to: 'ru' }), /test LM Studio unavailable/);
++  await assert.rejects(router.translateLines({ lines: ['Bye'], from: 'en', to: 'ru' }), { code: 'local_unavailable', status: 503 });
+   assert.equal(oneShot.mock.callCount(), 0);
+ });

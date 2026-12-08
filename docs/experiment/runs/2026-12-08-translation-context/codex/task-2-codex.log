@@ -1,0 +1,101 @@
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.174.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: high
+reasoning summaries: none
+session id: 01a255f7-b3fe-7be2-bded-8b1815c7fd3e
+--------
+user
+You are implementing Task 2 of the plan docs\plans\2026-12-08-translation-context.md (overlay translation by Alt+T), in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-2-brief.md
+2. In docs\plans\2026-12-08-translation-context.md: the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+## Task 2 is ALREADY implemented in the working tree (uncommitted). This run is a FIX ROUND.
+Do not start over. Read `git diff` and the new files (extension/lib/sentences.js, server/test/sentences-lib.test.js, translate-sentence.test.js, overlay-translation.test.js) and apply the fixes below; keep everything else. Write the report with a section "Fix round" listing G1..G9 with file:line evidence and the tests added (each EN and RU where it applies). Run npm test.
+
+G1 (important, measured live by the controller on E4B with real subtitles): the `Next:` context leaks. RU sentence «Это одна из гипотез, куда всё движется.» was translated as its NEXT sentence ("But what I don't understand is this."); without Next it was correct ("It is one of the hypotheses to which everything is heading."), and English quality did not change without Next. Decision: by default the sentence request carries NO `Next:` part. Add `translation: { "sentenceNext": false }` to server/config.json (new key only; do not touch other keys) and put `Next:` into the user message only when it is true. The endpoint keeps accepting `after` (ignored while the flag is false). Update tests and the prompt only as far as needed (the system text may keep mentioning "the next sentence"; that is fine). Task 3 (content.js) will not send `after` — do not change content.js for that now.
+
+G2 (important): "punctuated" must not be decided once for the whole transcript (sentences.js ~45,69,126-127). Failing input: unpunctuated lines 0–4 s, a 2 s pause, 6–12 s, plus one line "okay." at 12 s → one sentence 0–12 s across the pause. Rules after the fix:
+- a pause ≥ 0.8 s between lines (next.start − effective end) is ALWAYS a sentence boundary, punctuated or not;
+- while the sentence being built has no terminal punctuation yet and has reached ≥ 20 words, cut at the next line boundary if the text of that line and the previous 3 lines has no terminal punctuation (local density), otherwise allow up to the punctuated caps (30 EN / 25 RU words, 12 s);
+- tests: the failing input above (EN and RU variants) splits at 4 s.
+
+G3: `sentenceAt` follows the plan: inside a sentence (−0.1 s early tolerance) → it; after its end, keep it until the next sentence starts (−0.1 s) if that gap ≤ 1.5 s; if the gap > 1.5 s, keep it only +0.5 s after its end, then −1. Tests for gaps of 0.6, 1.4, 1.6 and 3 s.
+
+G4: zero-length or negative-length sentences (duplicate starts) must not exist: merge their text into the neighbour or give them a positive span; test with duplicate starts.
+
+G5: abbreviations. Not a boundary: «1990г.» without a space before «г.», «XX в.», "ch. 5", "No. 3" (case-insensitive no., ch.). After "U.S." / "a.m." / "p.m." / "etc." followed by a space and a CAPITAL letter → boundary; followed by a lowercase letter or digit → not. Tests for each, both languages where it applies.
+
+G6: collapse all whitespace (newlines included) in `text`, context texts and translations before building the sentence prompt (as translateLines does), so a newline cannot forge a prompt section. Test.
+
+G7: `translateSentence` gets a `claude:` branch like translateLines (`claude.oneShot(sys, user)`), for parity; translation stays local-only by routing as today.
+
+G8: content.js line-mode context neighbours: only lines whose start is within 10 s of the target batch (before and after); test via the existing overlay-translation test style or explain.
+
+G9: server/package.json "engines": "node": ">=20.3" (AbortSignal.any and toSorted need it). README mentions of the Node version: update only if they state 18.
+
+Note for later (no change now): an empty answer for a no-speech source returns '' with unsure:false — Task 3 treats '' as "nothing to show".
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-08-translation-context\task-2-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+Я сверю текущий diff с брифом и внесу правки G1–G9 поверх существующей реализации. Затем проверю синтаксис, запущу тесты и подготовлю отчёт со ссылками на строки.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$report = '"'.superpowers/sdd/2026-12-08-translation-context/task-2-report.md'; rg -n '"'^## |''^'"\\- \\[x\\] \\*\\*G' "'$report; git diff --check; git -c core.excludesFile=NUL status --short --branch' in C:\Users\adm\Desktop\subTutorV2
+ exited 1 in 94ms:
+5:## Чек-лист брифа
+33:## Fix round
+35:- [x] **G1.** В `config.json` добавлен ключ `translation.sentenceNext: false`. API принимает `after`, а `Next:` включается только при `true`. Тесты EN→RU и RU→EN проверяют умолчание, включённый режим и удаление `Next:` при повторе. `subtitle-tutor/server/config.json:74`, `subtitle-tutor/server/router.js:275`, `subtitle-tutor/server/server.js:374`, `subtitle-tutor/server/test/translate-sentence.test.js:92`, `subtitle-tutor/server/test/translate-sentence.test.js:113`, `subtitle-tutor/server/test/translate-sentence.test.js:131`.
+36:- [x] **G2.** Пауза от 0,8 с всегда ставит границу. После 20 слов проверяется входящая реплика и три предыдущие. Локальная пунктуация разрешает верхний предел 30 слов EN / 25 слов RU при 12 с. Добавлены EN и RU регрессии с секциями 0–4 с и 6–12 с и финальной репликой с точкой на 12 с, с короткой фразой перед обязательной паузой, с далёкой пунктуацией и с точкой в третьей предыдущей реплике. `subtitle-tutor/extension/lib/sentences.js:166`, `subtitle-tutor/server/test/sentences-lib.test.js:100`, `subtitle-tutor/server/test/sentences-lib.test.js:108`, `subtitle-tutor/server/test/sentences-lib.test.js:132`, `subtitle-tutor/server/test/sentences-lib.test.js:147`.
+37:- [x] **G3.** `sentenceAt` держит предыдущую реплику до раннего порога следующей на паузах до 1,5 с, на длинных паузах держит до +0,5 с, далее возвращает `-1` до следующего предложения. Добавлены EN и RU тесты на паузы 0,6, 1,4, 1,5, 1,6 и 3 с. `subtitle-tutor/extension/lib/sentences.js:211`, `subtitle-tutor/server/test/sentences-lib.test.js:199`.
+38:- [x] **G4.** Реплики с одинаковым стартом делят один положительный видимый интервал. Текст сохраняется в исходном порядке. Добавлены EN и RU тесты на сохранение текста, положительную длительность и отсутствие пересечения. `subtitle-tutor/extension/lib/sentences.js:28`, `subtitle-tutor/server/test/sentences-lib.test.js:164`.
+39:- [x] **G5.** `1990г.`, `XX в.`, `ch. 5` и `No. 3` внутри фразы сохраняются. `U.S.`, `a.m.`, `p.m.` и `etc.` ставят границу перед заглавной буквой и сохраняются перед строчной или цифрой. Добавлены языковые тесты сокращений по применимости и все три случая продолжения для EN и RU. `subtitle-tutor/extension/lib/sentences.js:13`, `subtitle-tutor/extension/lib/sentences.js:64`, `subtitle-tutor/server/test/sentences-lib.test.js:69`.
+40:- [x] **G6.** Текст, метаданные, соседние реплики и предыдущие переводы нормализуются перед подстановкой. Добавлены тесты EN→RU и RU→EN с CRLF, табуляцией, пробелами и вложенной строкой `Next:`. `subtitle-tutor/server/router.js:258`, `subtitle-tutor/server/router.js:279`, `subtitle-tutor/server/test/translate-sentence.test.js:145`.
+41:- [x] **G7.** `translateSentence` передаёт `claude.oneShot(sys, user)` как ветку общего роутера. Правило local-only для `translate` сохраняет фактический вызов в LM Studio даже при `routing.translate = 'claude'`. Добавлены тесты EN→RU и RU→EN с проверкой нуля вызовов Claude. `subtitle-tutor/server/router.js:51`, `subtitle-tutor/server/router.js:271`, `subtitle-tutor/server/test/translate-sentence.test.js:160`.
+42:- [x] **G8.** В построчном режиме контекст берётся в пределах 10 с от начала первой или последней речевой реплики запроса соответственно. Добавлены EN→RU и RU→EN тесты на соседей ровно в 10 с, сразу за границей и после служебных реплик. `subtitle-tutor/extension/content.js:1027`, `subtitle-tutor/server/test/overlay-translation.test.js:54`.
+43:- [x] **G9.** Установлено `engines.node: ">=20.3"` в манифесте и lock-файле. В двух README с упоминанием Node 18 указан проверенный Node.js 24 и требование `node:sqlite`. `subtitle-tutor/server/package.json:16`, `subtitle-tutor/server/package-lock.json:14`, `README-detailed.md:129`, `README-detailed.md:136`, `subtitle-tutor/README.md:19`.
+45:## Тесты
+71:## Файлы раунда
+94:## Что проверить в браузере
+fatal: cannot use NUL as an exclude file
+
+[скрыто при публикации: касалось файлов и путей вне проекта]

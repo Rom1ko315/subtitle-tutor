@@ -1,0 +1,102 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24db3-0a2d-7961-b7d0-6e254cceb46e
+--------
+user
+Task review of your Task 7 changes: spec ✅, no Critical; controller ran e2e 8/8 incl. marks.spec. Controller ruling: the top-frame selection "page" mark is accepted as is (belongs to a later task, harmless).
+
+Fix these (working tree only, no git), re-run covering tests (npm test; e2e specs may be updated but the controller runs them), APPEND "Fix round 1" to the report, short status contract at the end.
+
+1. [Important] sidepanel.js ~1110 `onAsrResult` now returns early when `videoId !== ts.videoId`. If the capture config videoId is empty or formatted differently (local file / player / fileurl paths), every ASR line is silently dropped. Only drop when BOTH ids are non-empty and refer to different logical videos (normalize with lib/video-id.js where applicable). Same check for the tabasr.js change. Add a unit test for the comparison if it is a pure function.
+2. [Important] content.js ~718: the in-page Alt+Right / Alt+M handler calls preventDefault on every page even when this frame has no main video, is not the subtitle owner and there is no non-empty selection → Chrome's history-forward is blocked on ordinary pages and nothing is saved. Intercept (preventDefault/stopPropagation + mark) ONLY when this frame owns the main video (subtitle owner / has `main`) or there is a non-empty selection in this frame; otherwise let the key through untouched. Add an e2e case: on a page without video and without selection, Alt+Right is NOT prevented (e.g. a listener after the extension sees defaultPrevented === false) and no /marks request is made.
+3. [Minor] server.js /dictionary: wrap `marks.saveMark` in try/catch (log.warn) so a DB error never turns a successful lookup into a 500.
+4. [Minor] Check whether `subVideo.capture` lines (tab-capture fallback) are already timed on the VIDEO clock. If yes, the `t - captureLag` correction double-corrects: then set the mark's t from the video clock without lag and use the lag only to pick the neighbouring lines if needed; explain in the report what you found. Also cap `subVideo.capture` (e.g. keep the last 400 lines).
+
+codex
+Проверю, как tab capture сопоставляет видео и рассчитывает время субтитров, затем исправлю обработку горячих клавиш и повторно запущу юнит-тесты.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command 'npm test | Select-Object -Last 14
+exit $LASTEXITCODE' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\server
+exec
+"[путь вне проекта]" -Command '$classic = @('"'subtitle-tutor/extension/content.js', 'subtitle-tutor/extension/lib/video-id.js', 'subtitle-tutor/server/server.js', 'subtitle-tutor/server/test/marks.test.js', 'subtitle-tutor/server/test/video-id-lib.test.js', 'subtitle-tutor/e2e/tests/marks.spec.js')
+foreach ("'$file in $classic) {
+  node --check $file
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  Write-Output "OK $file"
+}
+foreach ($file in @('"'subtitle-tutor/extension/sidepanel.js','subtitle-tutor/extension/tabasr.js')) {
+  "'$copy = Join-Path ([System.IO.Path]::GetTempPath()) "task7-fix1-$PID.mjs"
+  Copy-Item -LiteralPath $file -Destination $copy
+  node --check $copy
+  $code = $LASTEXITCODE
+  Remove-Item -LiteralPath $copy
+  if ($code -ne 0) { exit $code }
+  Write-Output "OK $file"
+}' in C:\Users\adm\Desktop\subTutorV2
+exec
+"[путь вне проекта]" -Command 'npx --no-install playwright test tests/marks.spec.js --list' in C:\Users\adm\Desktop\subTutorV2\subtitle-tutor\e2e
+ succeeded in 562ms:
+OK subtitle-tutor/extension/content.js
+OK subtitle-tutor/extension/lib/video-id.js
+OK subtitle-tutor/server/server.js
+OK subtitle-tutor/server/test/marks.test.js
+OK subtitle-tutor/server/test/video-id-lib.test.js
+OK subtitle-tutor/e2e/tests/marks.spec.js
+OK subtitle-tutor/extension/sidepanel.js
+OK subtitle-tutor/extension/tabasr.js
+
+ succeeded in 1631ms:
+Listing tests:
+  marks.spec.js:8:1 › Alt+M and Alt+Right save cue context while the video keeps playing
+  marks.spec.js:67:1 › Alt+Right is not cancelled on a page without video or selected text
+  marks.spec.js:95:1 › tab-capture lag can select recent text without shifting the saved playback time
+Total: 3 tests in 1 file
+
+ succeeded in 2051ms:
+✔ excludes Music and configured channel names and IDs before normalizing languages (0.3633ms)
+✔ drops a chunk when the tab is currently muted (0.172ms)
+✔ prorates the seconds after the last tab transition in the chunk when unmuted (0.122ms)
+✔ keeps unmuted chunks when timestamps are unavailable or the transition is outside the window (0.158ms)
+✔ the overlay request replies for a mismatched video or a missing author track (2.463ms)
+✔ the overlay request responds if navigation happens during timedtext fetch (3.5553ms)
+ℹ tests 71
+ℹ suites 0
+ℹ pass 71
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1431.2285
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$report = '"'.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md'
+rg -n '"'^## Fix round 1$|71 passes|Changed 8 source'"' "'$report' in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 17ms:
+62:## Fix round 1
+71:- From `subtitle-tutor/server`, `npm test | Select-Object -Last 14` finished with 71 passes, 0 failures, and 0 skips.
+75:Changed 8 source and test files plus this report. All changes are in the working tree.
+
+codex
+**DONE_WITH_CONCERNS** — исправлены все четыре замечания. Изменено 8 файлов и дополнен [отчёт Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md:62).
+
+`npm test` — 71 тест прошёл. Проверка синтаксиса — 8 файлов прошли. Playwright обнаружил 3 теста меток, запуск обновлённых сценариев остаётся за контроллером.
+
+Tab capture сохраняет фактическое время видео. Поправка применяется только при поиске недавней реплики, когда распознавание ещё не дошло до текущей позиции.
+tokens used
+141 206
+**DONE_WITH_CONCERNS** — исправлены все четыре замечания. Изменено 8 файлов и дополнен [отчёт Fix round 1](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7-report.md:62).
+
+`npm test` — 71 тест прошёл. Проверка синтаксиса — 8 файлов прошли. Playwright обнаружил 3 теста меток, запуск обновлённых сценариев остаётся за контроллером.
+
+Tab capture сохраняет фактическое время видео. Поправка применяется только при поиске недавней реплики, когда распознавание ещё не дошло до текущей позиции.

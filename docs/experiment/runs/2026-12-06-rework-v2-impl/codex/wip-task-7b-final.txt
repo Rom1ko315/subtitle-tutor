@@ -1,0 +1,5 @@
+**DONE_WITH_CONCERNS** — 15 project files changed, plus the [Task 7b report](C:/Users/adm/Desktop/subTutorV2/.superpowers/sdd/2026-12-06-rework-v2-impl/task-7b-report.md).
+
+YouTube marks now get late caption context or a write-once alternate for differing ASR text. The caption lookup runs silently, skips ads, and shares successful transcripts across marks for the same video.
+
+**Tests** — 99 unit tests passed and all syntax checks passed. Integration had 2 passes, 2 ffmpeg failures, and 2 Whisper skips. Playwright stopped at launch because Chromium was missing, so real-browser verification remains pending.

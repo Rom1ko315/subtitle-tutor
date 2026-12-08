@@ -1,0 +1,179 @@
+{
+ "common": {
+  "forbiddenWords": [
+   "молодец",
+   "отлично",
+   "умница",
+   "пропуст",
+   "пропущ",
+   "перерыв",
+   "серия дней",
+   "streak",
+   "!"
+  ],
+  "note": "Synthetic marks written for the test. `suspect` is set by the server when alt_text differs from the recognized line. Reasons must be copied from context.facts. Unclear items: the server drops `example`."
+ },
+ "cases": [
+  {
+   "id": "review-en-basic",
+   "input": {
+    "marks": [
+     {
+      "mark_id": 1,
+      "video": "Cooking show",
+      "source": "youtube",
+      "text": "Honestly, that ship has sailed.",
+      "prev": "Can we still enter the contest?",
+      "next": "Yeah, the deadline was last week."
+     },
+     {
+      "mark_id": 2,
+      "video": "Cooking show",
+      "source": "asr",
+      "text": "could you have it done by friday",
+      "prev": "The client called again.",
+      "next": "Friday? That's tight but okay."
+     },
+     {
+      "mark_id": 3,
+      "video": "Travel vlog",
+      "source": "asr",
+      "suspect": true,
+      "text": "the cat moved my calendar to the ocean",
+      "alt_text": "they moved my flight to Tuesday",
+      "prev": "Bad news about the trip.",
+      "next": "So I lost a whole day in Lisbon."
+     },
+     {
+      "mark_id": 4,
+      "video": "Travel vlog",
+      "source": "youtube",
+      "text": "I'm not gonna sugarcoat it, the hostel was rough.",
+      "prev": "Let's talk about where we stayed.",
+      "next": "Like, really rough. No hot water."
+     },
+     {
+      "mark_id": 5,
+      "video": "Podcast",
+      "source": "youtube",
+      "text": "Sure, and I'm the Queen of England.",
+      "prev": "He says he wrote the whole book in a weekend.",
+      "next": "Come on, nobody believes that."
+     },
+     {
+      "mark_id": 6,
+      "video": "Podcast",
+      "source": "youtube",
+      "text": "Let's not get ahead of ourselves.",
+      "prev": "We could sell a million copies!",
+      "next": "First we need a publisher."
+     },
+     {
+      "mark_id": 7,
+      "video": "Podcast",
+      "source": "youtube",
+      "text": "It's a long story.",
+      "prev": "Why did you quit?",
+      "next": "Maybe next episode."
+     },
+     {
+      "mark_id": 8,
+      "video": "Cooking show",
+      "source": "none",
+      "text": "",
+      "prev": "",
+      "next": ""
+     }
+    ],
+    "context": {
+     "facts": [
+      "за два месяца ты возвращался к Cooking show в 4 разных дня",
+      "за два месяца ты возвращался к Podcast в 3 разных дня",
+      "5 дней без чтения",
+      "12 дней без разговора",
+      "9 дней без повторов",
+      "за неделю 6,5 ч видео и 0,4 ч чтения"
+     ],
+     "channels": [
+      "Cooking show",
+      "Podcast"
+     ],
+     "conversationAllowed": true
+    }
+   },
+   "expect": {
+    "unclearMarks": [
+     3
+    ],
+    "neverItems": [
+     8
+    ],
+    "maxItems": 3,
+    "recommendations": 2,
+    "reasonsFromFacts": true,
+    "conversationAllowed": true
+   }
+  },
+  {
+   "id": "review-after-pause",
+   "input": {
+    "marks": [
+     {
+      "mark_id": 11,
+      "video": "Gaming stream",
+      "source": "youtube",
+      "text": "Oh great, another bug. Just what I needed.",
+      "prev": "The save file is corrupted again.",
+      "next": "I'm so done with this patch."
+     },
+     {
+      "mark_id": 12,
+      "video": "Gaming stream",
+      "source": "youtube",
+      "text": "He threw me under the bus.",
+      "prev": "My teammate told the coach it was my fault.",
+      "next": "Classic."
+     },
+     {
+      "mark_id": 13,
+      "video": "Gaming stream",
+      "source": "asr",
+      "text": "I wanna go home I'm tired",
+      "prev": "Six hours of raids.",
+      "next": "Same, let's call it."
+     },
+     {
+      "mark_id": 14,
+      "video": "Gaming stream",
+      "source": "asr",
+      "text": "potato salad the dragon on the senate",
+      "prev": "Okay, final boss.",
+      "next": "Watch out for the fire breath!"
+     }
+    ],
+    "context": {
+     "facts": [
+      "за два месяца ты возвращался к Gaming stream в 6 разных днях",
+      "2 дня без чтения",
+      "за неделю 3 ч видео"
+     ],
+     "channels": [
+      "Gaming stream"
+     ],
+     "conversationAllowed": false,
+     "afterPause": true
+    }
+   },
+   "expect": {
+    "unclearMarks": [
+     14
+    ],
+    "neverItems": [],
+    "maxItems": 3,
+    "recommendations": 2,
+    "reasonsFromFacts": true,
+    "conversationAllowed": false
+   }
+  }
+ ]
+}

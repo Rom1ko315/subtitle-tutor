@@ -1,0 +1,244 @@
+OpenAI Codex v0.171.0
+--------
+workdir: C:\Users\adm\Desktop\subTutorV2
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, [путь вне проекта], $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a24d66-1801-7a03-ba39-27c6eab12c8b
+--------
+user
+You are implementing Task 4 of the Subtitle Tutor v2 rework, in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): wrote C[путь вне проекта]
+2. Global constraints: section "Global constraints" and "Owner decisions" of docs\plans\2026-12-06-rework-v2-impl.md (read ONLY those two sections, not other tasks).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from earlier tasks / controller rulings
+- Task 3 ALREADY added in server/router.js a `LOCAL_ONLY_TASKS` set (translate, cleanup, segment, dictionary) forcing them local-only without Claude fallback, and a matching `LOCAL_ONLY_TASKS` in extension/sidepanel.js. Build on it (extend to the brief's full list via the claudeEnabled flag) instead of duplicating it.
+- Task 3 added `config.features.*` flags and gated old features; `/chat` replies may carry actions; evalTracking is off. Do not undo any of that.
+- server.js now exports `{app}` and only starts listening when `require.main === module`; in-process route tests can require it (see server/test/quiet.test.js for the pattern with temp ST_DATA_DIR and module mocks).
+- LM Studio model keys on this machine: `gemma-4-e4b-it-qat` (text tasks) and `gemma-4-12b-it-qat` (tutor). `lms` CLI at [путь вне проекта]
+- Server path helper `server/paths.js`: dataDir(), settingsFile(), logsDir(), tunedFile(), tmpDir() — use it for any new data file; never hardcode `__dirname/data`.
+- Test helpers: `server/test/helpers/server.js` startServer({env}) → {url, stop(), dataDir} (spawns a full server with temp ST_DATA_DIR, free port; env ST_SKIP_AUTOTUNE=1 supported). Prefer in-process unit tests: set process.env.ST_DATA_DIR / ST_LEARNING_DB to a fresh temp dir BEFORE requiring server modules (learning/db.js opens the DB at require time).
+- Unit tests: `cd subtitle-tutor\server; npm test` (= node --test "test/*.test.js"). Integration: `npm run test:integration` (test/integration/*.test.js). New unit test files must be named test/<name>.test.js.
+- Your sandbox cannot run the base Python / ffmpeg and .git is read-only; that is expected — the controller re-runs integration tests and commits. Do NOT modify .venv or install runtimes.
+- Extension id (stable, manifest "key"): kpamggeaafblehkjokfphbglobgbgbgm; CORS check in server/cors.js.
+
+## How to work
+- Implement EVERY numbered/bulleted requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs (use temp dirs in tests).
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-4-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.
+
+codex
+I’ll read the Task 4 brief and project constraints first, then implement the changes, run the tests, and write the controller report.
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+exec
+"[путь вне проекта]" -Command '$p=Get-Content subtitle-tutor/server/server.js -Encoding utf8; $p[46..80]; $p[206..220]; $p[379..410]; $p=Get-Content subtitle-tutor/extension/sidepanel.js -Encoding utf8; $p[1135..1158]; $p[1219..1258]; rg -n '"'lmstudio|lms.*load|Claude' subtitle-tutor/server/test/integration subtitle-tutor/server/autotune.py subtitle-tutor/server/claude.js; rg -n 'transRetry|renderSettings\\(' subtitle-tutor/extension/sidepanel.js" in C:\Users\adm\Desktop\subTutorV2
+ succeeded in 216ms:
+
+app.use('/transcribe', express.raw({ type: () => true, limit: '30mb' }));
+app.use(express.json({ limit: '5mb' }));
+app.use('/local', local.router);
+app.use('/assess', learning.assess);
+app.use('/learning', learning.learning);
+
+const wrap = (fn) => (req, res) =>
+  Promise.resolve(fn(req, res)).catch((e) => {
+    log.error(`${req.method} ${req.path}: ${e.message}`);
+    res.status(e.status || 500).json({ error: e.message, errors: e.errors });
+  });
+
+function bad(msg) {
+  return Object.assign(new Error(msg), { status: 400 });
+}
+
+// ---------- autotune ----------
+const autotune = { running: false, lastRunAt: null, error: null, result: null, log: [] };
+
+function runAutotune({ force = false, quick = false, profile } = {}) {
+  return new Promise((resolve) => {
+    const args = [path.join(__dirname, 'autotune.py'), '--json'];
+    if (force) args.push('--force');
+    if (quick) args.push('--quick');
+    if (profile) args.push('--profile', profile);
+    if (whisper.state.status === 'ready') args.push('--whisper-resident');
+    autotune.running = !quick;
+    autotune.error = null;
+    autotune.log = [];
+    log.info('autotune ' + args.slice(1).join(' '));
+    if (process.env.ST_DATA_DIR) {
+      args.push('--data-dir', dataDir(), '--settings-file', settingsFile(), '--tuned-file', tunedFile());
+    }
+    const p = spawn(settings.pythonPath(), args, { cwd: __dirname, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+function langPair(body) {
+  const nativeLang = body.nativeLang === 'en' ? 'en' : 'ru';
+  const targetLang = body.targetLang === 'ru' ? 'ru' : body.targetLang === 'en' ? 'en' : nativeLang === 'ru' ? 'en' : 'ru';
+  return { nativeLang, targetLang };
+}
+
+function maybeSummarize(body) {
+  const older = body.context && body.context.older;
+  if (!Array.isArray(older) || older.length < 15) return;
+  router
+    .summarize({ videoId: body.videoId, lines: older, videoLang: body.context.videoLang, nativeLang: body.nativeLang })
+    .then((r) => r.provider && log.info(`summary updated by ${r.provider}`))
+    .catch((e) => log.warn('summarize: ' + e.message));
+}
+
+  });
+
+  tts.start().catch((e) => log.error('TTS: ' + e.message));
+  if (process.env.ST_SKIP_AUTOTUNE !== '1') {
+    const quick = await runAutotune({ quick: true });
+    if (quick && quick.needsTuning) {
+      log.info('first start / hardware changed: running full autotune before loading Whisper');
+      await runAutotune({});
+    }
+  }
+  whisper.start(settings.get().profile === 'economy' ? s.whisper.degradedModel : undefined);
+  await ensureGemma();
+  resources.start();
+  learning.startBackground();
+  // the server has nothing more to say until the extension connects: make that obvious
+  log.info('========================================================================');
+  log.info('Сервер готов и ждёт расширение. Не закрывайте это окно.');
+  log.info('Дальше: Chrome → значок Subtitle Tutor на панели расширений → откроется боковая панель.');
+  log.info('Расширение ещё не загружено? chrome://extensions → Режим разработчика → Загрузить распакованное → папка extension');
+  log.info('========================================================================');
+}
+
+function shutdown() {
+  log.info('shutting down');
+  whisper.stop();
+  tts.stop();
+  resources.stop();
+  setTimeout(() => process.exit(0), 300);
+}
+if (require.main === module) {
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+    }
+    if (!proactiveEnabled()) return setActivity('idle');
+    setActivity('thinking');
+    const r = await api('/proactive', langBody({ trigger, context: buildContext() }));
+    // paused by the user while the question was being prepared
+    if (!proactiveEnabled() || r.skipped) return setActivity('idle');
+    handleReply(r, { proactive: pauseFirst });
+    pausedHere = false;
+  } catch (e) {
+    setActivity('idle');
+  } finally {
+    if (pausedHere) cmd('play');
+    inFlight--;
+  }
+}
+
+// "Claude paused" (quiet mode): stops talking right away and takes no initiative (no questions,
+// no pauses of its own) until resumed; questions from the user are still answered.
+function toggleHush() {
+  if (!features?.companionMode) return;
+  S.mode = S.mode === 'companion' ? 'quiet' : 'companion';
+  saveSettings();
+  renderMode();
+  lastQuestionAt = Date.now();
+    case 'ptt':
+      if (phase === 'down') startRecording('ptt');
+      else stopRecording();
+      break;
+  }
+}
+
+// ============================================================ UI: banners, status, subtitle line
+const banners = new Map();
+function banner(id, text, kind = 'warn', buttons = []) {
+  banners.set(id, { text, kind, buttons });
+  renderBanners();
+}
+function clearBanner(id) {
+  if (banners.delete(id)) renderBanners();
+}
+function renderBanners() {
+  const box = $('banners');
+  box.innerHTML = '';
+  for (const [, b] of banners) {
+    const el = document.createElement('div');
+    el.className = 'banner ' + b.kind;
+    el.textContent = b.text;
+    for (const btn of b.buttons) {
+      const x = document.createElement('button');
+      x.textContent = btn.label;
+      x.onclick = btn.fn;
+      el.appendChild(x);
+    }
+    box.appendChild(el);
+  }
+}
+
+function updateSourceUi() {
+  const ts = cur();
+  const tr = activeTranscript();
+  // lines kept from earlier (e.g. page subtitles that stopped coming) are not a current source
+  const src = tr && usable(trStore(ts.videoId), tr.source) ? tr.source : null;
+  $('source').textContent = src ? t('src_' + src) + (src === 'asr' && asrRunning ? ' ●' : '') : asrRunning ? t('asr_on') : t('src_none');
+  $('videoLang').textContent = (videoLang() || '—').toUpperCase();
+subtitle-tutor/server/autotune.py:109:        self.load_record = os.path.join(data_dir, "lmstudio-load.json")
+subtitle-tutor/server/autotune.py:112:        lms = cfg.get("lmsPath") or os.path.join(os.path.expanduser("~"), ".lmstudio", "bin",
+subtitle-tutor/server/autotune.py:135:        loaded = [m for m in llms if m.get("loaded_instances") and ok(m)]
+subtitle-tutor/server/autotune.py:287:    lcfg = cfg.get("lmstudio", {})
+subtitle-tutor/server/autotune.py:316:        result["gemma"] = {"enabled": False, "reason": "lmstudio_unreachable", "error": str(e)}
+subtitle-tutor/server/autotune.py:330:                log("Профиль «Экономный»: Gemma выгружена, все задачи у Claude.")
+subtitle-tutor/server/autotune.py:365:            lm.unload(key)      # `lms load` of a loaded model would create a second instance
+subtitle-tutor/server/autotune.py:467:        log(f"Gemma   : выключена ({g.get('reason') or g.get('note') or ''}) — локальные задачи уйдут в Claude")
+subtitle-tutor/server/autotune.py:494:    if (t.get("gemma") or {}).get("reason") == "lmstudio_unreachable":
+subtitle-tutor/server/autotune.py:496:            LMStudio(cfg.get("lmstudio", {}), args.data_dir).models()
+subtitle-tutor/server/autotune.py:504:            lm = LMStudio(cfg.get("lmstudio", {}), args.data_dir)
+subtitle-tutor/server/claude.js:2:// Claude Code CLI wrapper with one persistent session per video:
+subtitle-tutor/server/claude.js:31:class ClaudeError extends Error {
+subtitle-tutor/server/claude.js:54:        ? 'Claude Code CLI не найден в PATH. Установите: npm i -g @anthropic-ai/claude-code (или https://claude.ai/code), затем выполните `claude` один раз для входа.'
+subtitle-tutor/server/claude.js:55:        : `Claude CLI не запускается: ${e.message}`;
+subtitle-tutor/server/claude.js:69:      reject(new ClaudeError(`Claude не ответил за ${Math.round(timeoutMs / 1000)} с`, 'timeout'));
+subtitle-tutor/server/claude.js:77:        state.lastError = 'Claude Code CLI не найден в PATH';
+subtitle-tutor/server/claude.js:79:      reject(new ClaudeError(state.lastError || e.message, e.code === 'ENOENT' ? 'not_found' : 'spawn'));
+subtitle-tutor/server/claude.js:87:      if (!j) return reject(new ClaudeError(`Claude CLI вернул не-JSON (код ${code}): ${(err || out).slice(0, 400)}`, 'bad_output'));
+subtitle-tutor/server/claude.js:91:        // Usage limits: give Claude a 5-minute break, Gemma leads the conversation meanwhile.
+subtitle-tutor/server/claude.js:93:        return reject(new ClaudeError(`Claude: ${msg.slice(0, 300)}`, limit ? 'limit' : 'api'));
+subtitle-tutor/server/claude.js:146:// One-off call without session (used when a router task falls back to Claude).
+subtitle-tutor/server/claude.js:207:module.exports = { ask, oneShot, reset, check, state, usable, hasSession, parseJsonLoose, parseReply, ClaudeError };
+1340:const transRetry = new Map(); // same key -> not asked again before this time (the model failed on it)
+1404:    if (transCache.has(k) || (transRetry.get(k) || 0) > t0 || miss.includes(text)) continue;
+1414:  const failed = (text) => transRetry.set(to + '|' + text, Date.now() + 30000);
+1564:  renderSettings();
+1686:function renderSettings() {
+1737:  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
+1749:  on('sAllLocal', 'change', (e) => { S.allLocal = e.target.checked; saveSettings(); pushServerSettings(); renderSettings(); });
+1764:      renderSettings();
+2013:  renderSettings();
+
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]
+[скрыто при публикации: касалось файлов и путей вне проекта]

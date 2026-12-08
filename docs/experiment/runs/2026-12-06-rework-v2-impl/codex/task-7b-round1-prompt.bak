@@ -1,0 +1,45 @@
+You are implementing Task 7b of the plan docs/plans/2026-12-06-rework-v2-impl.md, in the git repo at [путь вне проекта]).
+
+## Read first
+1. Your task brief (the binding requirements, exact values verbatim): C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-7b-brief.md
+2. In that plan file (docs/plans/2026-12-06-rework-v2-impl.md): the sections "Findings", "Global Constraints" and "Review Focus", and the Interfaces blocks of the other tasks (read other tasks only for their interfaces).
+3. subtitle-tutor\CLAUDE.md (project conventions).
+
+## Context from the controller
+## Wave C, stream 1, first task: K1 (e2e only) + Task 7b, on branch `wave-c` (created from diag-memory)
+
+Read the Wave C section of docs/plans/2026-12-06-rework-v2-impl.md INCLUDING both «Overrides of 2026-12-08» blocks (they win over older text), the Bug K1 section and Task 7b with its 2026-12-08 note.
+
+7b is a PORT, not a fresh design. Reference implementation: the unreviewed WIP commit `18bf558` (read it with `git show 18bf558`; do NOT cherry-pick, do NOT touch branch rework-v2). Keep its server part (`alt_text`, `alt_source` columns guarded by a column check; `PATCH [путь вне проекта]` — marks are queued offline, so the client id is the key; PATCH rules: fills `text/prev/next/source` only when `text` is empty; `alt_text/alt_source` set once) and its content.js/background.js flow. Rewrite the yt_main.js part on the CURRENT loader: `captionTracks`, `chooseTrack`, `readTrack`/`fetchTrack` as they are now, and the shared read cache used by the translation's sentence mode.
+
+Transcript source for a mark, in this order:
+1. the spoken-language transcript already loaded for this video by the translation's sentence mode or by the overlay author track (reuse, no new request);
+2. a direct `fetchTrack` of the English track (author track preferred, `asr` allowed) — NO player fallback;
+3. only if config `marks.lateTextViaPlayer` is true (new key, default **false**): the player fallback (`fetchThroughPlayer`), which may flash YouTube's own captions. The owner decides at stop C1 whether to switch it on.
+Nothing found → the mark keeps time + url only (no retry loop, no UI).
+
+Measure for the report (not in tests): add a debug counter in diag (server `diag.record('mark-late-text', {source: 'reuse'|'direct'|'player'|'none'})`) so the controller can count at C1 how often each path delivered text.
+
+K1: only the e2e test from the plan (KeyboardEvent `code:'KeyT'`, `key:'е'`, and the same for C and M → the toggle / mark happens). No hunting.
+
+Tests: the plan's 7b tests (pure helper for cue+neighbours at t reusing `markNeighbours`; server PATCH rules; e2e on video.html: a mark with empty overlay gets its text from a stubbed `yt-mark-lines` reply) + reuse path (a stubbed already-loaded transcript is used without a fetch) + `lateTextViaPlayer:false` never calls the player path. Run npm test (server) and the e2e if Chromium runs in your sandbox (else say so). Do not add a tag; the controller tags `c-7b`.
+
+## How to work
+- Implement EVERY requirement of the brief completely. No stubs, no TODO placeholders, no "left for later", no partial implementations described as done. If something truly cannot be done, say so explicitly with the reason — that is acceptable; silently skipping is not.
+- Follow existing code patterns. Do not refactor outside the task. Do not delete old features (disable by flags).
+- Write the tests the brief asks for; run them; make them pass. Run the full unit suite once at the end: cd subtitle-tutor\server; npm test
+- Use node --check on every changed classic JS file. For ES modules copy to a temp .mjs and node --check it.
+- Never touch subtitle-tutor/server/data, server/settings.json, server/logs, server/tuned.json (use temp dirs in tests).
+- Stay inside the repository: do not list or read Desktop, Downloads, [путь вне проекта]
+- Do NOT run git add/commit (the .git dir is read-only in your sandbox); leave changes in the working tree — the controller reviews and commits them. Put a proposed commit message (Russian, one line, like the recent ones in git log) in the report.
+- Do not install anything system-wide and do not add npm/pip dependencies.
+- Do not call other agents or agent CLIs (claude, codex) unless this task text explicitly says so.
+
+## Report
+Write the full report to C:\Users\adm\Desktop\subTutorV2\.superpowers\sdd\2026-12-06-rework-v2-impl\task-7b-report.md containing:
+1. A requirement checklist: EVERY requirement from the brief, one line each, marked [x] done with file:line evidence, or [ ] not done with the reason.
+2. Tests: exact commands run and their final output summary (pass/fail counts).
+3. Files changed; proposed commit message.
+4. Concerns / doubts / anything the controller must check in a real browser.
+
+Your final message: Status (DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT), files changed count, one-line test summary, concerns — under 15 lines.

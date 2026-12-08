@@ -39,6 +39,9 @@ Subtitle Tutor v2 — личный инструмент для изучения 
 - **Идеи развития** — в папке [`docs/ideas/`](docs/ideas/README.md). По просьбе владельца Codex (модель Astra) в духе дивергентного мышления и мышления роста предложил [32 идеи](docs/ideas/astra-ideas.md), а отдельной задачей с интернетом (Sol) [разобрал похожие проекты](docs/ideas/similar-projects.md): что взять и на какие чужие грабли не наступить. Идеи для волны C отобрал Claude по выжимке Gemini и самим отчётам (владелец решил отчёты не читать).
 - **Итоги эксперимента** — в папке [`docs/experiment/`](docs/experiment/README.md):
   - [как работал Codex](docs/experiment/codex-report.md): 8 задач, 17 запусков, 6 возвратов на доработку, 38 замечаний (14 настоящих ошибок), ни одного «отметил, но не сделал»; главную ошибку (субтитры на YouTube) нашла только живая проверка;
+  - [что дало подключение Fable 5.2](docs/experiment/fable-report.md): ревью «глазами пользователя» и советник вместо владельца — что нашёл, что исправили, чего не закрыл;
+  - [живой отчёт о работе 8 декабря](docs/experiment/2026-12-08-translation-work.md) (перевод по Alt+T): задачи, раунды Codex, находки ревью и Fable, ошибки Claude;
+  - [журнал решений Claude](docs/experiment/claude/decisions.md): что решено самостоятельно, почему и что отклонено;
   - [что дали Superpowers и deep research](docs/experiment/superpowers-and-deep-research.md) и прогноз, что было бы без них;
   - [все решения и корректировки владельца](docs/experiment/owner-decisions.md) по времени;
   - сырые материалы: задания, полные логи и отчёты Codex по каждой задаче и доработке (`codex-run/`);
@@ -126,14 +129,14 @@ Chrome-расширение (subtitle-tutor/extension)          Локальны
 ```
 
 - **Расширение:** Chrome MV3, ES-модули без сборщика. Content-скрипты обращаются к серверу только через `background.js`.
-- **Сервер:** Node ≥ 18 (`node:sqlite`), Express, CommonJS; Python-воркеры (faster-whisper, edge-tts) в `server/.venv`.
+- **Сервер:** Node.js с `node:sqlite` (проверено на Node.js 24), Express, CommonJS; Python-воркеры (faster-whisper, edge-tts) в `server/.venv`.
 - **Модели:** Whisper `large-v3-turbo` на GPU для речи; одна модель LM Studio `gemma-4-12b-it-qat` для чистки, перевода, словаря, разбора и разговора. Для текстовых задач можно вернуть e4b через `lmstudio.modelMatch`. Claude (через Claude Code CLI) по умолчанию выключен.
 - **Безопасность:** сервер слушает только `127.0.0.1`, CORS разрешает только ID расширения `kpamggeaafblehkjokfphbglobgbgbgm`, проверяется заголовок Host.
 - **Данные:** `server/data/learning.db` (метки, журнал, словарь). Тесты работают на временных каталогах и БД и реальный профиль не трогают.
 
 ## 5. Установка и запуск
 
-Требования: Windows 11, Chrome, Node.js 18+, Python 3.9+, ffmpeg, видеокарта NVIDIA (без неё Whisper работает на CPU, медленнее), LM Studio.
+Требования: Windows 11, Chrome, Node.js с `node:sqlite` (проверено на Node.js 24), Python 3.9+, ffmpeg, видеокарта NVIDIA (без неё Whisper работает на CPU, медленнее), LM Studio.
 
 1. Установка (один раз):
    ```powershell
