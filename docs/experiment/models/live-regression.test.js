@@ -130,3 +130,37 @@ test('review capture: the recognition check is reported apart and is not a retry
     check: { raw: '{"bad":[14]}', finish: 'stop', tokens: 8, ms: 700 },
   });
 });
+
+test('conversation checks: Cyrillic, sentence count, forbidden phrases, must and mustNot stems', () => {
+  const { checkConversation, p95 } = require('./live-regression.js');
+  const common = { forbidden: ['great job', 'your progress'], maxSentences: 3 };
+  assert.deepEqual(checkConversation('Fair point. Who pays then?', {}, common), { pass: true, problems: [] });
+  assert.match(checkConversation('Привет there.', {}, common).problems[0], /кириллиц/);
+  assert.match(checkConversation('One. Two. Three. Four.', {}, common).problems[0], /предложений 4 > 3/);
+  assert.match(checkConversation('Great job today!', {}, common).problems[0], /great job/);
+  assert.match(checkConversation('He is a hypocrite.', { must: ['liar'] }, common).problems[0], /liar/);
+  assert.equal(checkConversation('He is a hypocrite.', { must: ['hypocrit'] }, common).pass, true);
+  assert.match(checkConversation('I think you mean think.', { mustNot: ['you mean think'] }, common).problems[0], /you mean think/);
+  assert.match(checkConversation('  ', {}, common).problems[0], /пуст/);
+  assert.equal(p95([5, 1, 3, 2, 4, 9, 8, 7, 6, 10]), 10);
+  assert.equal(p95([100]), 100);
+});
+
+test('conversation set runs the real core with an injected model, three runs per case', async () => {
+  const { runConversationCases } = require('./live-regression.js');
+  const seen = [];
+  const fixture = { common: { forbidden: [], maxSentences: 3 }, cases: [
+    { id: 'a', scene: { text: 'Line.' }, turns: ['one', 'two'] }, { id: 'b', turns: ['x'] },
+  ] };
+  const converse = async (request) => {
+    seen.push(request);
+    return { reply: request.history.length ? 'Second.' : 'First.', ms: 10 };
+  };
+  const result = await runConversationCases(fixture, converse, 3);
+  assert.equal(result.cases.length, 6);
+  assert.equal(seen.length, 9);
+  assert.deepEqual(seen[1].history, [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'First.' }]);
+  assert.deepEqual(seen[1].scene, { text: 'Line.' });
+  assert.ok(result.cases.every(({ pass }) => pass));
+  assert.equal(result.p95Ms, 10);
+});

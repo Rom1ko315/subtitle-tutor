@@ -471,8 +471,8 @@ function buildContext(now = Date.now()) {
     channels: channels.map(({ name, days }) => ({ name, days: Number(days) })),
     weekVideoHours: week.video / 3600, weekReadingHours: week.reading / 3600,
   });
-  // Conversation (Task 12) does not exist yet.
-  return { facts, channels: names, conversationAllowed: false, afterPause };
+  // controlSceneDue: a boolean only, no counts or dates. The review itself never starts a conversation.
+  return { facts, channels: names, conversationAllowed: false, afterPause, controlSceneDue: require('./repeat').controlSceneDue(now) };
 }
 
 function scene(mark) {

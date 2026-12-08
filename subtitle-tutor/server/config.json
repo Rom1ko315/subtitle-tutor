@@ -76,7 +76,7 @@
     "proactive": "local",
     "summarize": "local",
     "dictionary": "local",
-    "chat": "claude"
+    "chat": "local"
   },
   "translation": {
     "sentenceNext": false

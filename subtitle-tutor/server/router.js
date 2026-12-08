@@ -12,6 +12,7 @@ const adapt = require('./learning/adapt');
 const passive = require('./learning/passive');
 const recheck = require('./learning/recheck');
 const diag = require('./diag');
+const conversationCore = require('./conversation');
 const log = require('./log').logger('router');
 
 const VIDEOS_FILE = path.join(require('./paths').dataDir(), 'videos.json');
@@ -48,7 +49,7 @@ function withLock(key, fn) {
 
 // Tasks that need judgement go to Claude unless routed otherwise (level evaluation, test summary, profile notes).
 const CLAUDE_TASKS = ['evaluate', 'summary', 'insight'];
-const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize', 'review-marks', 'review-check']);
+const LOCAL_ONLY_TASKS = new Set(['translate', 'cleanup', 'segment', 'dictionary', 'summarize', 'review-marks', 'review-check', 'conversation']);
 const TUTOR_TASKS = new Set(['chat', 'review']);
 
 function allowsClaude(task, config) {
@@ -526,6 +527,15 @@ function reviewMarks({ system, user, signal, task = 'review-marks', role = 'tuto
   }, signal);
 }
 
+// Free conversation (conversation.js): local tutor model only, nothing stored, no per-video lock.
+async function converse(req) {
+  const t0 = Date.now();
+  const out = await run('conversation', {
+    local: () => conversationCore.converse(req, (messages, options) => lm.chat(messages, options).then((r) => r.text)),
+  }, req.signal);
+  return { ...out.result, ms: Date.now() - t0 };
+}
+
 const chat = (req) => conversation(req, 'chat');
 const review = (req) => conversation(req, 'review');
 
@@ -571,5 +581,5 @@ function videoInfo(videoId) {
 
 module.exports = {
   translate, translateLines, translateSentence, cleanup, segment, dictionary, summarize, chat, review, proactive, reset, videoInfo,
-  wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt, reviewMarks,
+  wantedProvider, localStatus, setResourceGuard, finalizeReply, learningTask, tutorPrompt, reviewMarks, converse,
 };

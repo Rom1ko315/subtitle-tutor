@@ -77,6 +77,7 @@ try {
 
 require('./pool').init(db);
 require('./progress').init(db); // channel_fit (Task 11)
+require('./repeat').init(db); // repeats (Task 12)
 
 const now = () => Date.now();
 function day(ts = now()) {

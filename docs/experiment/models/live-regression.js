@@ -7,8 +7,10 @@ const { withModel, translateOld, esc } = require('./translate-context.js');
 
 const reviewFixtures = require('./fixtures/live-regression-review.json');
 
+const conversationFixtures = require('./fixtures/live-regression-conversation.json');
+
 const usage = 'Usage: node live-regression.js run <model-key> <out.json> [--prompts <old-prompts.js>] | table <a.json> [<b.json>]' +
-  ' | review <model-key> <out.json> [--runs <n>]';
+  ' | review <model-key> <out.json> [--runs <n>] | conversation <model-key> <out.json> [--runs <n>]';
 
 function words(text) {
   return text.normalize('NFC').toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -242,9 +244,76 @@ async function runReviewSet(model, outFile, runs) {
   return passed === summary.cases.length && t.pass ? 0 : 1;
 }
 
+// ---------------------------------------------------------------- conversation (Task 12)
+
+function p95(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.ceil(0.95 * sorted.length) - 1] : 0;
+}
+
+// One reply against the fixture's common rules and the case's must / mustNot stems.
+function checkConversation(reply, { must = [], mustNot = [] }, { forbidden = [], maxSentences = 3 }) {
+  const text = String(reply ?? '').trim();
+  if (!text) return { pass: false, problems: ['пустой ответ'] };
+  const problems = [];
+  if (/[Ѐ-ӿ]/.test(text)) problems.push('кириллица в ответе');
+  const sentences = text.split(/(?<=[.!?…])\s+/).filter((part) => /[\p{L}\p{N}]/u.test(part)).length;
+  if (sentences > maxSentences) problems.push(`предложений ${sentences} > ${maxSentences}`);
+  const lower = text.toLowerCase();
+  for (const phrase of forbidden) if (lower.includes(phrase.toLowerCase())) problems.push(`запрещено «${phrase}»`);
+  const { missing, forbidden: banned } = scoreAnswer(text, { must, mustNot });
+  for (const stems of missing) problems.push(`нет ${[stems].flat().join('/')}`);
+  for (const stem of banned) problems.push(`лишнее «${stem}»`);
+  return { pass: problems.length === 0, problems };
+}
+
+// converse({message, history, scene}) -> {reply, ms}: the real core in production, a stub in tests.
+async function runConversationCases(fixture, converse, runs = 3) {
+  const cases = [];
+  for (let run = 1; run <= runs; run++) {
+    for (const item of fixture.cases) {
+      const history = [];
+      const turns = [];
+      for (const message of item.turns) {
+        const { reply, ms } = await converse({ message, history: history.slice(), scene: item.scene });
+        history.push({ role: 'user', text: message }, { role: 'assistant', text: reply });
+        turns.push({ message, reply, ms, ...checkConversation(reply, item, fixture.common) });
+      }
+      cases.push({ id: item.id, run, pass: turns.every(({ pass }) => pass), turns });
+    }
+  }
+  const times = cases.flatMap(({ turns }) => turns.map(({ ms }) => ms));
+  return { cases, p95Ms: p95(times), maxMs: Math.max(0, ...times) };
+}
+
+async function runConversationSet(model, outFile, runs) {
+  const summary = await withModel(model, async ({ router, observer }) => {
+    const result = await runConversationCases(conversationFixtures, async (request) => {
+      const { reply, ms } = await observer.measure({ turns: 1 }, () => router.converse(request));
+      return { reply, ms };
+    }, runs);
+    return { model, at: new Date().toISOString(), runs, ...result };
+  }, { tutor: true });
+  fs.writeFileSync(outFile, JSON.stringify(summary, null, 2) + '\n');
+  const row = (cells) => `| ${cells.map(esc).join(' | ')} |`;
+  process.stdout.write([
+    row(['Случай', 'Прогон', 'Итог', 'мс']), row(['---', '---', '---', '---']),
+    ...summary.cases.map(({ id, run, pass, turns }) => row([id, String(run),
+      pass ? 'PASS' : 'FAIL · ' + turns.flatMap(({ problems }) => problems).join(', '),
+      turns.map(({ ms }) => Math.round(ms)).join('/')])),
+  ].join('\n') + '\n');
+  const passed = summary.cases.filter(({ pass }) => pass).length;
+  console.log(`p95 ${Math.round(summary.p95Ms)} мс, худший ${Math.round(summary.maxMs)} мс`);
+  console.log(`PASS ${passed}/${summary.cases.length}  FAIL ${summary.cases.length - passed}`);
+  return passed === summary.cases.length ? 0 : 1;
+}
+
 async function main([command, first, second, flag, value, ...extra]) {
   if (command === 'review' && first && second && !extra.length && (!flag || (flag === '--runs' && /^[1-9]\d?$/.test(value ?? '')))) {
     return runReviewSet(first, second, flag ? Number(value) : 3);
+  }
+  if (command === 'conversation' && first && second && !extra.length && (!flag || (flag === '--runs' && /^[1-9]\d?$/.test(value ?? '')))) {
+    return runConversationSet(first, second, flag ? Number(value) : 3);
   }
   if (command === 'run' && first && second && (!flag || (flag === '--prompts' && value && !extra.length))) {
     return run(first, second, value);
@@ -264,4 +333,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { scoreAnswer, table, checkReview, syntheticMarks, timingSummary, briefReview };
+module.exports = { checkConversation, runConversationCases, p95, scoreAnswer, table, checkReview, syntheticMarks, timingSummary, briefReview };
