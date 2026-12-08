@@ -29,7 +29,8 @@ function harness(lang, texts) {
     location: { href: '' },
     main: { currentTime: 0.5, paused: true, ended: false },
     Date: { now: () => clock.now },
-    translationGeneration: 0, translateOn: true, translationNotice: null,
+    translationGeneration: 0, translationNotice: null,
+    translationWanted: () => true, translationPause: { until: 0, streak: 0, timer: 0 },
     renderOverlay() {},
     clearTimeout(id) { timers.delete(id); },
     setTimeout(callback, delay) {
@@ -100,7 +101,7 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
         timer.callback();
       } else receive({ error });
       assert.equal(paint(0), null);
-      assert.equal(context.translateOn, true);
+      assert.equal(context.translationPause.until, 0);
       assert.equal(context.translationNotice, null);
       assert.equal(transcriptRequests.length, 1);
       context.allowTranscriptRetry(video);
@@ -128,36 +129,41 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
     assert.ok(context.activeSentenceMode(video));
   });
 
-  test(`${from}>${to}: only the first failure disables translation and 400 is terminal and silent`, async () => {
-    const { context, translations, clock, load, paint } = harness(from, sources);
+  test(`${from}>${to}: a failure pauses translation on the page (choice kept); failures during the pause only extend it; 400 is terminal and silent`, async () => {
+    const { context, translations, clock, timers, load, paint } = harness(from, sources);
     const mode = load();
     paint(0);
     translations[0].reply({ error: 'local_busy' });
     await settle();
-    assert.equal(context.translateOn, false);
-    assert.equal(context.translationNotice.key, 'local_busy');
-    context.translateOn = true;
+    assert.equal(context.translationPause.until, 20_000);
+    assert.equal(context.translationPause.streak, 1);
+    assert.ok([...timers.values()].some(({ delay }) => delay >= 20_000), 'a retry is scheduled');
+    assert.equal(context.translationNotice.key, 'overlay_trans_busy');
     context.translationNotice = null;
+    clock.now = 20_000;
     paint(0);
     translations[1].reply({ error: 'local_down' });
     await settle();
+    // during a pause a failure is not counted against the sentence: no blank, no per-sentence retry
     assert.equal(mode.done.size, 0);
-    assert.equal(context.translateOn, true);
-    assert.equal(context.translationNotice, null);
-    assert.equal(mode.retryAt.get(0), 20_000);
-    clock.now = 20_000;
-    paint(0);
-    translations[2].reply({ error: 'local_down' });
-    await settle();
-    assert.equal(mode.done.get(0), '');
+    assert.equal(mode.failures.size, 0);
     assert.equal(mode.retryAt.has(0), false);
+    assert.equal(context.translationPause.streak, 2);
+    assert.equal(context.translationPause.until, 20_000 + 40_000);
+    assert.equal(context.translationNotice, null, 'one notice per row of failures');
+    clock.now = 60_000;
+    paint(0);
+    translations[2].reply({ translation: targets[0] });
+    await settle();
+    assert.equal(mode.done.get(0), targets[0]);
+    assert.equal(context.translationPause.streak, 0, 'a fresh answer resets the back-off');
     paint(0);
     assert.equal(translations[3].message.text, sources[1]);
     translations[3].reply({ status: 400, error: 'Invalid sentence' });
     await settle();
     assert.equal(mode.done.get(1), '');
     assert.equal(mode.retryAt.has(1), false);
-    assert.equal(context.translateOn, true);
+    assert.equal(context.translationPause.streak, 0);
     assert.equal(context.translationNotice, null);
 
     const fresh = harness(from, sources);
@@ -166,11 +172,11 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
     fresh.translations[0].reply({ status: 400 });
     await settle();
     assert.equal(freshMode.done.get(0), '');
-    assert.equal(fresh.context.translateOn, true);
+    assert.equal(fresh.context.translationPause.until, 0);
     assert.equal(fresh.context.translationNotice, null);
   });
 
-  test(`${from}>${to}: later failures back off a sentence through two retries while other sentences translate`, async () => {
+  test(`${from}>${to}: one sentence that keeps failing while the model answers others is left blank, with no notice and no page pause`, async () => {
     const { translations, clock, context, load, paint } = harness(from, sources);
     const mode = load();
     paint(0);
@@ -182,8 +188,6 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
       assert.equal(translations.at(-1).message.text, sources[1]);
       translations.at(-1).reply({ error: 'local_busy' });
       await settle();
-      assert.equal(context.translateOn, true);
-      assert.equal(context.translationNotice, null);
       if (now === 0) {
         clock.now = 19_999;
         paint(1);
@@ -194,7 +198,43 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
     }
     assert.equal(mode.done.get(1), '');
     assert.equal(mode.retryAt.has(1), false);
+    assert.equal(context.translationPause.until, 0);
+    assert.equal(context.translationPause.streak, 0);
+    assert.equal(context.translationNotice, null);
     assert.equal(translations.filter(({ message }) => message.text === sources[1]).length, 3);
+  });
+
+  test(`${from}>${to}: when nothing answers since a sentence first failed, its third failure pauses the page (notice, no blank) and it is retried when the model answers`, async () => {
+    const { translations, clock, context, load, paint } = harness(from, sources);
+    const mode = load();
+    paint(0);
+    translations[0].reply({ translation: targets[0] });
+    await settle();
+    for (const now of [0, 20_000, 40_000]) {
+      clock.now = now;
+      paint(1);
+      assert.equal(translations.at(-1).message.text, sources[1]);
+      translations.at(-1).reply({ error: 'local_busy' });
+      await settle();
+      if (now < 40_000) {
+        assert.equal(context.translationPause.until, 0);
+        assert.equal(context.translationNotice, null);
+      }
+    }
+    assert.equal(mode.done.has(1), false, 'no permanent blank');
+    assert.equal(mode.retryAt.has(1), false);
+    assert.equal(context.translationPause.streak, 1);
+    assert.equal(context.translationPause.until, 60_000);
+    assert.equal(context.translationNotice.key, 'overlay_trans_busy');
+    assert.equal(translations.filter(({ message }) => message.text === sources[1]).length, 3);
+    // the model answers again: the failed sentence is asked again
+    clock.now = 60_000;
+    assert.equal(paint(1), '');
+    assert.equal(translations.at(-1).message.text, sources[1]);
+    translations.at(-1).reply({ translation: targets[1] });
+    await settle();
+    assert.equal(paint(1), targets[1]);
+    assert.equal(context.translationPause.streak, 0);
   });
 
   for (const unsureText of [targets[1], '']) {

@@ -9,6 +9,7 @@ import { createPoolList } from './pool-panel.js';
 import { createTabAsr } from './tabasr.js';
 import './lib/video-id.js';
 import './lib/pool-match.js';
+import './lib/display.js';
 
 const $ = (id) => document.getElementById(id);
 const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
@@ -1881,8 +1882,57 @@ function renderMode() {
   $('btnMic').classList.toggle('hands', S.micMode === 'handsfree' && handsFree);
 }
 
+// ============================================================ «Оригинал» / «Перевод» over the video
+// The checkboxes edit the set of the active tab's video language (English without a video).
+// The content script of the video's frame reports the language, the source and the state.
+let displayView = null;
+
+// Returns false when the active tab changed meanwhile.
+async function updateDisplayView() {
+  const id = tabId;
+  const ts = id != null ? tabState(id) : null;
+  const state = ts && !isPlayerUrl(ts.url)
+    ? await chrome.tabs.sendMessage(id, { type: 'display:state' }).catch(() => null) : null;
+  if (id !== tabId) return false;
+  displayView = state?.video ? state : null;
+  return true;
+}
+
+async function refreshDisplay() {
+  if (!(await updateDisplayView())) return;
+  const { display } = await chrome.storage.local.get('display');
+  renderDisplay(display);
+}
+
+function renderDisplay(display) {
+  const { displaySet, translationLabelKey } = globalThis.ST_Display;
+  const view = displayView;
+  const lang = view?.lang || 'en';
+  const set = displaySet(display, lang);
+  $('sShowOrig').checked = set.orig;
+  $('sShowTrans').checked = set.trans;
+  $('sShowTransLabel').textContent = t(translationLabelKey(lang));
+  const parts = [!view ? t('display_no_video') : view.lang ? t('display_lang_' + view.lang) : t('display_lang_unknown')];
+  if (view) {
+    const shown = [set.orig && t('display_set_orig'), set.trans && t('display_set_trans')].filter(Boolean).join(' + ');
+    const reason = view.reason ? t('display_reason_' + view.reason, { gb: view.gb ?? '?' }) : '';
+    parts.push(t('display_state_' + view.state, { set: shown, reason }));
+    if (view.source) parts.push(t('display_src_' + view.source));
+  }
+  $('displayStatus').textContent = parts.join(' · ');
+}
+
 function bindSettings() {
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  for (const [id, name] of [['sShowOrig', 'orig'], ['sShowTrans', 'trans']]) {
+    on(id, 'change', async (e) => {
+      const checked = e.target.checked;
+      // The tab may have moved to a video in another language since the last look.
+      await updateDisplayView();
+      const lang = displayView?.lang || 'en';
+      chrome.runtime.sendMessage({ type: 'bg:display', lang, patch: { [name]: checked } }).catch(() => {});
+    });
+  }
   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
   on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); learning.renderWatchSummary(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
@@ -1940,6 +1990,7 @@ function bindSettings() {
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.translationsResetAt) clearPanelTranslations(changes.translationsResetAt.newValue);
+    if (area === 'local' && changes.display) renderDisplay(changes.display.newValue);
   });
   on('btnResetTranslations', 'click', async (event) => {
     const button = event.currentTarget;
@@ -1958,7 +2009,14 @@ function bindSettings() {
       button.disabled = false;
     }
   });
-  on('btnSettings', 'click', () => $('settings').classList.remove('hidden'));
+  on('btnSettings', 'click', () => {
+    $('settings').classList.remove('hidden');
+    void refreshDisplay();
+  });
+  // The state over the video changes on its own (lines arrive, translation pauses): follow it while open.
+  setInterval(() => {
+    if (!$('settings').classList.contains('hidden')) void refreshDisplay();
+  }, 1000);
   on('btnCloseSettings', 'click', () => $('settings').classList.add('hidden'));
 }
 

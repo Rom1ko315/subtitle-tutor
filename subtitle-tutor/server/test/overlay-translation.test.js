@@ -29,6 +29,7 @@ for (const [from, to, sources, translations] of [['en', 'ru', english, russian],
     const context = {
       main: { paused: false, ended: false },
       translating: false, translationGeneration: 0, subVideo: {}, canRetryShownCue: false,
+      translationPause: { until: 0, streak: 0 },
       translations: new Map(), translationAttempts: attempts, renderOverlay() {},
       chrome: { runtime: { async sendMessage(message) {
         calls.push(structuredClone(message));
@@ -56,6 +57,7 @@ for (const [from, to, sources, translations] of [['en', 'ru', english, russian],
     const context = {
       main: { paused: false, ended: false },
       translating: false, translationGeneration: 0, subVideo: {}, canRetryShownCue: false,
+      translationPause: { until: 0, streak: 0 },
       translations: new Map(), translationAttempts: new Map(), renderOverlay() {},
       chrome: { runtime: { async sendMessage(message) {
         calls.push(structuredClone(message));

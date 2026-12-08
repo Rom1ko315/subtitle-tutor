@@ -70,12 +70,19 @@ test('Alt+C streams without the panel and selects the cue at the video clock', a
   await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text });
   await page.evaluate(() => document.exitFullscreen());
 
-  // the local model is down: one notice, and the switch turns itself off instead of asking every frame
+  // the local model is down: one notice, and the translation pauses on this page instead of asking every
+  // frame; the stored «Перевод» stays on
   fakeServer.setUnavailable('/translate/lines', true);
   await page.keyboard.press('Alt+t');
-  await expect.poll(async () => (await readOverlay(cdp)).translation).toMatch(/Local model|Локальная модель/);
+  await expect.poll(async () => (await readOverlay(cdp)).translation).toMatch(/Model unavailable|Модель недоступна/);
   await expect.poll(() => readOverlay(cdp), { timeout: 8000 }).toMatchObject({ cue: streamLines[0].text, translation: '' });
+  expect(byPath('/translate/lines')).toHaveLength(1);
+  expect(await extension.sw.evaluate(async () => (await chrome.storage.local.get('display')).display))
+    .toEqual({ en: { orig: true, trans: true } });
   fakeServer.setUnavailable('/translate/lines', false);
+  await page.keyboard.press('Alt+t');
+  await expect.poll(() => extension.sw.evaluate(async () => (await chrome.storage.local.get('display')).display))
+    .toEqual({ en: { orig: true, trans: false } });
 
   // Alt+T is a switch: every line gets its translation until it is pressed again
   const failed = byPath('/translate/lines').length;
@@ -121,6 +128,8 @@ test.describe('translation retry and reset', () => {
           start: times[i], end: times[i + 1], text, lang: from, seq: i + 1,
         })));
         fakeServer.setTranslationReplies(target, replies);
+        // the original stays visible for Russian too (its default shows nothing)
+        await extension.sw.evaluate((display) => chrome.storage.local.set({ display }), { [from]: { orig: true, trans: false } });
         const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
         await page.evaluate(() => {
           window.sentenceTranscriptRequests = [];
@@ -190,8 +199,7 @@ test.describe('YouTube sentence translation with fixture captions', () => {
     ['en', 'ru', 'asr', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], streamLines[0].text],
     ['ru', 'en', 'manual', ['Мы дошли до берега.', 'Паромщик помахал.', '[ __ ]'], 'Мы уже приехали.'],
     ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.'],
-    ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.', 'ru'],
-    ['en', 'ru', 'manual', ['We reached the bank.', 'A boatman waved.', '[ __ ]'], 'We reached the bank.', 'ru', true],
+    // Russian audio with English captions: the original is the Russian speech (display.spec.js)
   ]) {
     test(`${from}>${to} with ${kind} captions and ${audio} audio${russianTrack ? ' with Russian captions' : ''} uses the overlay language`, async ({
       extension, staticServer, fakeServer,
@@ -239,13 +247,17 @@ test.describe('YouTube sentence translation with fixture captions', () => {
         });
       }, { videoDetails, tracks });
 
+      // the original stays visible for Russian videos too (their default shows nothing)
+      await extension.sw.evaluate((display) => chrome.storage.local.set({ display }), {
+        en: { orig: true, trans: false }, ru: { orig: true, trans: false },
+      });
       const { page, video } = await openVideo(extension, url);
       const cdp = await extension.context.newCDPSession(page);
       await cdp.send('DOM.enable', { includeWhitespace: 'all' });
       const requests = () => fakeServer.requests.filter((r) => r.path === '/translate/sentence' && r.body);
       await seek(video, 1.2);
-      if (from === 'ru') await page.keyboard.press('Alt+t');
-      await page.keyboard.press('Alt+c');
+      // Alt+T with the overlay off turns it on with the translation
+      await page.keyboard.press(from === 'ru' ? 'Alt+t' : 'Alt+c');
       await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: original });
       if (from === 'en') await page.keyboard.press('Alt+t');
       if (retryKey) {

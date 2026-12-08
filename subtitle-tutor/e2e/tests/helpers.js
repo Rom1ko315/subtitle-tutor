@@ -127,7 +127,8 @@ async function seek(video, position) {
 }
 
 const attribute = (node, name) => node.attributes?.filter((_, i) => i % 2 === 0).includes(name);
-const children = (node) => node.children || [];
+// Same-origin iframe documents are included, so an overlay inside a video iframe is found too.
+const children = (node) => node.contentDocument ? [...(node.children || []), node.contentDocument] : node.children || [];
 const text = (node) => node.nodeType === 3 ? node.nodeValue : children(node).map(text).join('');
 function find(node, predicate) {
   if (predicate(node)) return node;
@@ -158,17 +159,19 @@ function poolTexts(node) {
 async function readOverlay(cdp) {
   const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
   const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
-  if (!host) return { cue: '', translation: '', markDot: false };
+  if (!host) return { cue: '', translation: '', markDot: false, flash: '' };
   const shadow = host.shadowRoots[0];
   const part = (name) => find(shadow, (node) => node.attributes?.includes(name));
   const visible = (el) => !!el && !attribute(host, 'hidden') && !attribute(el, 'hidden');
   const cue = part('line') || part('line with-translation');
   const translation = part('translation');
   const status = part('status');
+  const flash = part('flash');
   return {
     cue: visible(cue) ? text(cue) : '',
     translation: visible(translation) ? text(translation) : '',
     markDot: visible(part('mark-dot')),
+    flash: visible(flash) ? text(flash) : '',
     status: visible(status) ? status.attributes[status.attributes.indexOf('data-state') + 1] : '',
     mode: shadow.shadowRootType,
     hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),

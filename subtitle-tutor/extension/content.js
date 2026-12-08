@@ -161,6 +161,10 @@
     closeSubtitlePort();
     subVideo = null;
     hideMarkDot();
+    clearTimeout(flashNote?.timer);
+    clearTimeout(flashNote?.loadTimer);
+    flashNote = null;
+    clearTimeout(translationPause.timer);
     if (overlayFrame) cancelAnimationFrame(overlayFrame);
     overlayFrame = 0;
     overlay?.resize.disconnect();
@@ -513,6 +517,14 @@
       if (!editableFocus()) routeSubtitleKey('KeyC');
       return;
     }
+    if (msg.type === 'display:state') {
+      // Only the frame whose video gets the subtitles answers; no answer means no video.
+      if (!main || !ownsSubtitleVideo()) return;
+      if (subVideo?.key !== webVideoId(location.href)) syncSubtitles();
+      if (!subVideo) return;
+      sendResponse(displayState());
+      return;
+    }
     if (msg.type === 'yt:refetch' && isTop) {
       // the panel may ask before its first heartbeat; the answer must not be dropped
       panelSeenAt = Date.now();
@@ -586,7 +598,14 @@
   let bgAsrOn = false;
   let panelConnecting = false;
   let overlay = null;
-  let translateOn = false; // Alt+T: a translation under every line until pressed again
+  // «Оригинал» / «Перевод» per video language (lib/display.js); written through the background.
+  const { displaySet, withDisplay, isEmptySet, anySet, resolveVideoLanguage, toggleOverlay, toggleTranslation } = globalThis.ST_Display;
+  let displayPrefs = {};
+  // A failed translation pauses it on this page and retries by itself; the stored choice stays.
+  const translationPause = { until: 0, streak: 0, timer: 0, reason: '', gb: '?' };
+  const FLASH_MS = 1600;
+  const FLASH_LOADING_MS = 30_000;
+  let flashNote = null; // short confirmation over the video, then a loading hint
   const translations = new Map(); // translationKey(line) -> translated text
   const translationAttempts = new Map(); // failed attempts and best available text by key
   let translationGeneration = 0;
@@ -602,8 +621,9 @@
   let adWasShowing = false;
   const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
 
-  chrome.storage.local.get(['subsByChannel', 'settings']).then(({ subsByChannel, settings }) => {
+  chrome.storage.local.get(['subsByChannel', 'settings', 'display']).then(({ subsByChannel, settings, display }) => {
     subChoices = subsByChannel || {};
+    displayPrefs = display || {};
     overlayLang = settings?.uiLang || 'ru';
     preferencesReady = true;
     syncSubtitles();
@@ -619,6 +639,15 @@
       subChoices = changes.subsByChannel.newValue || {};
       syncSubtitles();
     }
+    if (changes.display) {
+      const wanted = translationWanted();
+      displayPrefs = changes.display.newValue || {};
+      if (!wanted && translationWanted()) {
+        resumeTranslation();
+        allowTranscriptRetry(subVideo);
+      }
+      syncSubtitles();
+    }
     if (changes.translationsResetAt) {
       translationGeneration++;
       translations.clear();
@@ -627,6 +656,7 @@
       subVideo?.sentenceMode?.retryAt.clear();
       subVideo?.sentenceMode?.unsure.clear();
       subVideo?.sentenceMode?.failures.clear();
+      subVideo?.sentenceMode?.failedSince.clear();
       renderOverlay();
     }
   });
@@ -664,15 +694,156 @@
   function handleSubtitleKey(key) {
     if (!main || !ownsSubtitleVideo()) return;
     syncSubtitles();
+    if (!subVideo) return;
+    const running = subVideo.enabled;
+    subVideo.byKey = true; // an empty set found later is explained over the video
+    // A language known only from the recognized lines may be stale (a dub switched on a Whisper site):
+    // turning on runs recognition once more to find it again.
+    if (!running && !subVideo.lang && subVideo.streamLang) subVideo.streamLang = undefined;
     if (key === 'KeyC') {
-      subVideo.choice = !subVideo.enabled;
+      const action = toggleOverlay(running, chosenSet(subVideo));
+      if (action.overlay !== undefined) subVideo.choice = action.overlay;
+      if (action.overlay) resumeTranslation();
       syncSubtitles();
+      flash(action.flash, action.overlay === true);
     } else if (key === 'KeyT') {
-      translateOn = !translateOn;
-      translationNotice = null;
-      if (translateOn) allowTranscriptRetry(subVideo);
-      renderOverlay();
+      const action = toggleTranslation(running, chosenSet(subVideo));
+      if (action.trans !== undefined) rememberDisplay(subVideo, { trans: action.trans });
+      if (action.trans) {
+        resumeTranslation();
+        allowTranscriptRetry(subVideo);
+      }
+      if (action.overlay !== undefined) subVideo.choice = action.overlay;
+      syncSubtitles();
+      flash(action.flash, action.trans === true);
     }
+  }
+
+  // ---------------- what the overlay shows («Оригинал» / «Перевод») ----------------
+  function youtubeAudioLang(s) {
+    const meta = isYouTube && ytMetaPage === s.key && (!s.youtubeId || ytMeta?.videoId === s.youtubeId) ? ytMeta : null;
+    return meta?.audioLang;
+  }
+
+  const russianAudio = (s) => /^ru(?:[-_]|$)/i.test(youtubeAudioLang(s) || '');
+
+  // YouTube audio or the author captions lock the language for the video; on other sites it follows
+  // the recognized lines (an audio track switch changes it). Unknown until then: nothing is painted.
+  function videoLang(s = subVideo) {
+    if (!s) return null;
+    const { lang, locked } = resolveVideoLanguage(s.lang, {
+      audioLang: youtubeAudioLang(s),
+      authorLang: s.author?.lines.length ? s.authorLang : '',
+      streamLang: s.streamLang,
+    });
+    if (locked) s.lang = lang;
+    // Alt+T pressed before the language was known: remember it for the language now found.
+    if (lang && s.pendingTrans !== undefined) {
+      const trans = s.pendingTrans;
+      s.pendingTrans = undefined;
+      if (displaySet(displayPrefs, lang).trans !== trans) {
+        displayPrefs = withDisplay(displayPrefs, lang, { trans });
+        send({ type: 'cs:display', lang, patch: { trans } });
+      }
+    }
+    return lang;
+  }
+
+  // What is painted: the set of the video language; nothing while it is unknown.
+  function shownSet(s = subVideo) {
+    const lang = videoLang(s);
+    return lang ? displaySet(displayPrefs, lang) : { orig: false, trans: false };
+  }
+
+  // What decides whether the lines run and what the hotkeys do: while the language is unknown,
+  // either language's set (with a pending Alt+T).
+  function chosenSet(s = subVideo) {
+    const lang = videoLang(s);
+    if (lang) return displaySet(displayPrefs, lang);
+    const set = anySet(displayPrefs);
+    if (s?.pendingTrans !== undefined) set.trans = s.pendingTrans;
+    return set;
+  }
+
+  function rememberDisplay(s, patch) {
+    const lang = videoLang(s);
+    if (!lang) {
+      if (typeof patch.trans === 'boolean') s.pendingTrans = patch.trans;
+      return;
+    }
+    displayPrefs = withDisplay(displayPrefs, lang, patch);
+    send({ type: 'cs:display', lang, patch });
+  }
+
+  const translationWanted = () => !!subVideo?.enabled && shownSet(subVideo).trans;
+
+  function resumeTranslation() {
+    clearTimeout(translationPause.timer);
+    translationPause.until = 0;
+    translationPause.streak = 0;
+    translationPause.reason = '';
+    translationNotice = null;
+  }
+
+  // One short message over the video (≤ FLASH_MS), optionally followed by a loading hint that ends at
+  // the first line / translation or after FLASH_LOADING_MS. No sound, nothing that stays.
+  function flash(key, loading = false) {
+    if (!main) return;
+    if (!overlay) createOverlay();
+    clearFlash();
+    const now = Date.now();
+    flashNote = { key, until: now + FLASH_MS, loadUntil: loading ? now + FLASH_LOADING_MS : 0 };
+    flashNote.timer = setTimeout(renderOverlay, FLASH_MS + 20);
+    if (loading) flashNote.loadTimer = setTimeout(renderOverlay, FLASH_LOADING_MS + 20);
+    renderOverlay();
+  }
+
+  // The lines start without a hotkey (per-site auto-start): only the loading hint.
+  function startLoading() {
+    if (!main || flashNote?.loadUntil > Date.now()) return;
+    if (!overlay) createOverlay();
+    clearTimeout(flashNote?.loadTimer);
+    flashNote = { key: flashNote?.key || '', until: flashNote?.until || 0, timer: flashNote?.timer,
+      loadUntil: Date.now() + FLASH_LOADING_MS };
+    flashNote.loadTimer = setTimeout(renderOverlay, FLASH_LOADING_MS + 20);
+  }
+
+  function clearFlash() {
+    clearTimeout(flashNote?.timer);
+    clearTimeout(flashNote?.loadTimer);
+    flashNote = null;
+  }
+
+  // The loading hint ends at the first line / translation, or at a failure.
+  function flashText(loadingKey, shownSomething, failed) {
+    if (!flashNote) return '';
+    const now = Date.now();
+    if (now < flashNote.loadUntil && (failed || (!loadingKey && shownSomething))) flashNote.loadUntil = 0;
+    const keys = [];
+    if (now < flashNote.until && flashNote.key) keys.push(flashNote.key);
+    if (now < flashNote.loadUntil && loadingKey) keys.push(loadingKey);
+    if (!keys.length && now >= flashNote.loadUntil) flashNote = null;
+    return overlayStrings ? keys.map((key) => overlayStrings.t(key)).join(' · ') : '';
+  }
+
+  // For the panel: the set, where the lines come from and what is going on.
+  function displayState() {
+    const s = subVideo;
+    const lang = videoLang(s);
+    const set = chosenSet(s);
+    const track = overlayTrack();
+    let state = 'off';
+    if (s?.enabled) {
+      if (s.streamStatus === 'offline' || s.streamStatus === 'error') state = s.streamStatus;
+      else if (!track.lines.length) state = s.wantsStream ? 'starting' : 'loading';
+      else if (set.trans && Date.now() < translationPause.until) state = 'paused';
+      else if (set.trans && s.translating?.busy) state = 'translating';
+      else state = 'on';
+    } else if (s?.overlayOn) state = 'empty';
+    return {
+      video: true, lang, set, state, reason: translationPause.reason, gb: translationPause.gb,
+      source: !s?.enabled ? '' : track === s.author ? 'youtube' : s.wantsStream ? 'asr' : '',
+    };
   }
 
   function makeTrack(lines) {
@@ -729,6 +900,9 @@
       clearTimeout(subVideo.sentenceMode?.transcriptTimer);
       portSend({ type: 'cs:asr-leave' });
       setMseForwarding(false);
+      // Nothing of the previous video carries over: its confirmation, its translation pause.
+      clearFlash();
+      resumeTranslation();
     }
     subVideo = main ? {
       video: null, key, youtubeId: isYouTube ? youtubeId(url) : null,
@@ -755,16 +929,23 @@
     }
     if (!main || !ownsSubtitleVideo()) {
       s.enabled = false;
+      s.overlayOn = false;
       selectSubtitleStream(false);
       renderOverlay();
       return;
     }
-    const enabled = s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true);
+    s.overlayOn = !!(s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true));
+    // The lines are fetched (and recognized) only when something of them is shown.
+    const enabled = s.overlayOn && !isEmptySet(chosenSet(s));
     if (s.enabled && !enabled) clearOverlayForSeek();
-    if (!s.enabled && enabled && translateOn) allowTranscriptRetry(s);
-    s.enabled = !!enabled;
+    if (!s.enabled && enabled && chosenSet(s).trans) allowTranscriptRetry(s);
+    const started = !s.enabled && enabled;
+    s.enabled = enabled;
+    if (started) startLoading();
     if (s.enabled) refreshPool();
     if (s.enabled && s.youtubeId && !s.captionRequest) {
+      // Russian speech: English author captions are not the original line but the «Перевод» layer.
+      if (russianAudio(s)) s.author = null;
       s.captionRequest = s.source;
       s.captionDeadline = Date.now() + 25_000;
       window.postMessage({ __subtitleTutor: 'yt-overlay-request', videoId: s.youtubeId, requestId: s.captionRequest }, '*');
@@ -895,6 +1076,11 @@
         position: absolute; right: 12px; bottom: var(--st-mark-bottom); width: 9px; height: 9px;
         border-radius: 50%; background: #fff; box-shadow: 0 0 3px 1px #111;
       }
+      .flash {
+        position: absolute; left: 50%; bottom: calc(var(--st-mark-bottom) - 6px); transform: translateX(-50%);
+        max-width: 80%; padding: .2em .6em; border-radius: .3em; background: rgb(0 0 0 / 70%);
+        font-weight: 500; font-size: max(12px, .62em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
     `;
     const line = document.createElement('div');
     line.className = 'line';
@@ -917,15 +1103,19 @@
     markDot.className = 'mark-dot';
     markDot.setAttribute('aria-hidden', 'true');
     markDot.hidden = true;
-    root.append(style, line, translated, status, markDot);
+    const flashBox = document.createElement('div');
+    flashBox.className = 'flash';
+    flashBox.setAttribute('aria-live', 'polite');
+    flashBox.hidden = true;
+    root.append(style, line, translated, status, markDot, flashBox);
     const resize = new ResizeObserver(positionOverlay);
     resize.observe(main);
-    overlay = { host, line, translated, status, markDot, resize };
+    overlay = { host, line, translated, status, markDot, flash: flashBox, resize };
     import(chrome.runtime.getURL('i18n.js')).then((strings) => {
       overlayStrings = strings;
       strings.setLang(overlayLang);
       labelOverlay();
-      if (translationNotice) renderOverlay();
+      if (translationNotice || flashNote) renderOverlay();
     }).catch(() => {});
     positionOverlay();
   }
@@ -1053,18 +1243,48 @@
       const attempt = cue && translationAttempts.get(translationKey(cue));
       canRetryShownCue = !!attempt && attempt.retryAt <= Date.now();
     }
-    if (enabled && translateOn) requestSentenceMode(subVideo);
+    // Resolves the video language before anything is painted; unknown: nothing is painted yet.
+    const lang = enabled ? videoLang(subVideo) : null;
+    const set = enabled ? shownSet(subVideo) : null;
+    if (enabled && lang && isEmptySet(set)) {
+      // The language turned out to be one with nothing chosen: stop; after a hotkey, say what to do.
+      const byKey = subVideo.byKey;
+      syncSubtitles();
+      if (byKey) flash('flash_choose_display');
+      return;
+    }
+    // Russian speech with English author captions: those captions are the «Перевод», by video time, no model.
+    const russian = enabled && russianAudio(subVideo);
+    const authorTranslation = russian && subVideo.authorTranslation?.lines.length ? subVideo.authorTranslation : null;
+    const awaitingAuthor = russian && subVideo.authorTranslation === undefined && Date.now() < subVideo.captionDeadline;
+    const translating = enabled && set.trans && (!!authorTranslation || Date.now() >= translationPause.until);
+    const byModel = translating && !authorTranslation && !awaitingAuthor;
+    if (byModel) requestSentenceMode(subVideo);
     const mode = enabled && activeSentenceMode(subVideo);
     const notice = enabled && translationNotice;
     if (notice && !overlay) createOverlay();
     const translated = enabled && (notice ? overlayStrings?.t(notice.key, { gb: notice.gb }) :
-      translateOn && (mode ? sentenceTranslation(subVideo, mode) : cue && lineTranslation(track.lines, shown)));
-    if (!cue && !status && !translated && (!main || !overlay || overlay.markDot.hidden)) {
-      if (overlay) overlay.host.hidden = true;
+      authorTranslation ? translating && (authorTranslation.lines[cueIndex(authorTranslation, main.currentTime)]?.text || '') :
+      byModel && (mode ? sentenceTranslation(subVideo, mode) : cue && lineTranslation(track.lines, shown)));
+    // The line keeps feeding translation and marks; it is only painted with «Оригинал».
+    const visibleCue = set?.orig ? cue : undefined;
+    const waitingForAuthor = enabled && subVideo.youtubeId && subVideo.author === undefined && Date.now() < subVideo.captionDeadline;
+    const loadingKey = !enabled || status === 'offline' || status === 'error' ? ''
+      : subVideo.wantsStream && !track.lines.length ? 'flash_starting_asr'
+      : waitingForAuthor ? 'flash_loading_subs'
+      : (byModel || awaitingAuthor) && set.trans && !notice && (cue || mode) && !translated ? 'flash_translating' : '';
+    const flashed = flashText(loadingKey, !!(visibleCue || translated), !!notice || status === 'offline' || status === 'error');
+    if (!visibleCue && !status && !translated && !flashed && (!main || !overlay || overlay.markDot.hidden)) {
+      if (overlay) {
+        overlay.host.hidden = true;
+        overlay.flash.hidden = true;
+      }
     } else {
       if (!overlay) createOverlay();
       const wasHidden = overlay.host.hidden;
-      paintCue(cue?.text, englishCue(track, cue));
+      paintCue(visibleCue?.text, englishCue(track, visibleCue));
+      if (overlay.flash.textContent !== flashed) overlay.flash.textContent = flashed;
+      overlay.flash.hidden = !flashed;
       overlay.status.hidden = !status || (status === 'waiting' && !!translated);
       if (overlay.status.dataset.state !== status) {
         overlay.status.dataset.state = status;
@@ -1110,7 +1330,7 @@
   function newSentenceMode() {
     return {
       requestId: null, lang: null, sentences: null, done: new Map(), retryAt: new Map(), busy: false,
-      unsure: new Set(), failures: new Map(),
+      unsure: new Set(), failures: new Map(), failedSince: new Map(), // modelAnswers at a sentence's first failure
     };
   }
 
@@ -1210,6 +1430,13 @@
     video.translating = null;
     if (generation === translationGeneration && isCurrentSubtitleVideo(video) && video.sentenceMode === mode) {
       if (typeof result?.translation === 'string') {
+        // The model answers again: sentences that failed meanwhile are asked again at once.
+        if (translationPause.streak > 0) {
+          for (const i of failures.keys()) retryAt.delete(i);
+          failures.clear();
+          mode.failedSince.clear();
+        }
+        translationAnswered();
         const translation = result.translation.trim();
         if (translation || !done.get(index)) {
           done.set(index, translation);
@@ -1217,26 +1444,44 @@
         }
         retryAt.delete(index);
         failures.delete(index);
+        mode.failedSince.delete(index);
         if (result.unsure) {
           if (!unsure.has(index)) retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
           unsure.add(index);
         }
+      } else if (result?.status === 400) {
+        // The sentence itself is refused: a blank, for good.
+        if (!done.get(index)) {
+          done.set(index, '');
+          unsure.delete(index);
+        }
+        retryAt.delete(index);
+        failures.delete(index);
       } else {
         const failuresForSentence = (failures.get(index) || 0) + 1;
-        if (result?.status === 400 || failuresForSentence > MAX_SENTENCE_RETRIES) {
+        const { failedSince } = mode;
+        const exhausted = failuresForSentence > MAX_SENTENCE_RETRIES;
+        // The first request of the page, a failure during a pause, or a sentence that kept failing while
+        // nothing else was answered: the model, not the sentence. The page waits; the sentence stays open.
+        if (translationPause.streak > 0 || (first && done.size === 0) ||
+            (exhausted && failedSince.get(index) === modelAnswers)) {
+          retryAt.delete(index);
+          failures.delete(index);
+          failedSince.delete(index);
+          if (translationWanted() && activeSentenceMode(video) === mode) showTranslationFailure(result);
+        } else if (exhausted) {
+          // The model answers other sentences: only this one is left blank (a reset asks it again).
           if (!done.get(index)) {
             done.set(index, '');
             unsure.delete(index);
           }
           retryAt.delete(index);
           failures.delete(index);
+          failedSince.delete(index);
         } else {
+          if (!failedSince.has(index)) failedSince.set(index, modelAnswers);
           failures.set(index, failuresForSentence);
-          if (first && done.size === 0 && translateOn && activeSentenceMode(video) === mode) {
-            showTranslationFailure(result);
-          } else {
-            retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
-          }
+          retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
         }
       }
     }
@@ -1295,6 +1540,7 @@
       return;
     }
     if (Array.isArray(result?.lines)) {
+      translationAnswered();
       const retryAt = Date.now() + TRANSLATION_RETRY_MS;
       const unsure = new Set(result.unsure);
       const answers = new Map();
@@ -1319,16 +1565,37 @@
       }
       while (translations.size > 1000) translations.delete(translations.keys().next().value);
       while (translationAttempts.size > 1000) translationAttempts.delete(translationAttempts.keys().next().value);
-    } else if (translateOn && !activeSentenceMode(video)) {
+    } else if (translationWanted() && !activeSentenceMode(video)) {
       showTranslationFailure(result);
     }
     renderOverlay();
   }
 
+  // Pauses the translation on this page (the stored «Перевод» stays on) and retries by itself, waiting
+  // longer after each failure in a row. Only the first failure of a row shows a notice.
+  // Fresh answers of the model on this page; a sentence failing with no answer since its first failure
+  // points at the model.
+  let modelAnswers = 0;
+
+  // Only a fresh answer of the model ends a row of failures (a cached translation says nothing).
+  function translationAnswered() {
+    modelAnswers++;
+    translationPause.streak = 0;
+    translationPause.reason = '';
+  }
+
   function showTranslationFailure(result) {
-    translateOn = false;
-    const key = result?.error === 'local_busy' ? 'local_busy' : result?.reason === 'low_memory' ? 'local_low_memory' : 'local_down';
-    const notice = translationNotice = { key, gb: result?.freeRamGb ?? '?' };
+    const streak = ++translationPause.streak;
+    const wait = TRANSLATION_RETRY_MS * Math.min(8, 2 ** (streak - 1));
+    const reason = result?.error === 'local_busy' ? 'busy' : result?.reason === 'low_memory' ? 'low_memory' : 'down';
+    const gb = result?.freeRamGb ?? '?';
+    translationPause.until = Date.now() + wait;
+    translationPause.reason = reason;
+    translationPause.gb = gb;
+    clearTimeout(translationPause.timer);
+    translationPause.timer = setTimeout(renderOverlay, wait + 20);
+    if (streak > 1) return;
+    const notice = translationNotice = { key: 'overlay_trans_' + reason, gb };
     setTimeout(() => {
       if (translationNotice !== notice) return;
       translationNotice = null;
@@ -1569,6 +1836,12 @@
       if (e.data.__subtitleTutor === 'yt-meta' && typeof e.data.videoId === 'string') {
         ytMeta = e.data;
         ytMetaPage = webVideoId(location.href);
+        // Russian audio known only now: an English author track taken before is the «Перевод» layer.
+        if (subVideo?.author && isCurrentSubtitleVideo(subVideo) && russianAudio(subVideo)) {
+          subVideo.authorTranslation = subVideo.author;
+          subVideo.author = null;
+          subVideo.lang = null;
+        }
         watchTick();
         syncSubtitles();
       }
@@ -1579,9 +1852,15 @@
       if (e.data.__subtitleTutor === 'yt-overlay-transcript' && subVideo && isCurrentSubtitleVideo(subVideo) &&
           e.data.videoId === subVideo.youtubeId && e.data.requestId === subVideo.captionRequest) {
         const { lang, kind, lines } = e.data;
-        subVideo.author = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
+        const english = /^en(?:-|$)/i.test(lang) && kind !== 'asr' && Array.isArray(lines) && lines.length
           ? makeTrack(lines) : null;
-        subVideo.authorLang = lang;
+        if (russianAudio(subVideo)) {
+          subVideo.author = null;
+          subVideo.authorTranslation = english;
+        } else {
+          subVideo.author = english;
+          subVideo.authorLang = lang;
+        }
         syncSubtitles();
       }
       if (e.data.__subtitleTutor === 'yt-translation-transcript') {
@@ -1639,7 +1918,7 @@
   // ---------------- SPA navigation (top frame) ----------------
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sampleAndFlushWatch();
-    else if (translateOn) renderOverlay();
+    else if (subVideo?.enabled) renderOverlay();
     readingTick();
   });
   window.addEventListener('pagehide', () => {

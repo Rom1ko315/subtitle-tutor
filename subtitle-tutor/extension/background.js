@@ -1,7 +1,7 @@
 // Service worker: opens the side panel, forwards hotkeys, manages the offscreen document that
 // captures tab audio (chrome.tabCapture) for speech recognition when a site has no subtitles.
 importScripts('lib/watch.js', 'lib/cues.js', 'lib/asr-queue.js', 'lib/video-id.js', 'lib/script-injection.js', 'lib/scene.js');
-importScripts('lib/queue-response.js');
+importScripts('lib/queue-response.js', 'lib/display.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -476,7 +476,27 @@ async function stopCapture() {
   if (contexts.length) await chrome.offscreen.closeDocument().catch(() => {});
 }
 
+// ---------------- «Оригинал» / «Перевод» per video language ----------------
+// Hotkeys (content scripts) and the panel both change it; writes are serialized here.
+let writingDisplay = Promise.resolve();
+function rememberDisplay(lang, patch) {
+  const { withDisplay } = globalThis.ST_Display;
+  const next = writingDisplay.then(async () => {
+    const { display } = await chrome.storage.local.get('display');
+    await chrome.storage.local.set({ display: withDisplay(display, lang, patch) });
+    return { ok: true };
+  });
+  writingDisplay = next.catch(() => {});
+  return next;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if ((msg.type === 'cs:display' && sender.tab) ||
+      (msg.type === 'bg:display' && sender.url === chrome.runtime.getURL('sidepanel.html'))) {
+    if ((msg.lang !== 'en' && msg.lang !== 'ru') || !msg.patch || typeof msg.patch !== 'object') return;
+    rememberDisplay(msg.lang, msg.patch).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.type === 'bg:inject-content' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
     injectContent(msg.tabId).then(sendResponse, () => sendResponse({ ok: false }));
     return true;

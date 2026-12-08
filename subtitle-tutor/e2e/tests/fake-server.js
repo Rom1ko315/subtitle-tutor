@@ -33,6 +33,7 @@ async function startFakeServer() {
   let features = {};
   let poolRows = [];
   let lateTextViaPlayer = false;
+  let streamHeld = false; // recognition has not produced a line yet
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
       res.writeHead(403).end();
@@ -103,8 +104,8 @@ async function startFakeServer() {
         const { videoId, t, since = 0 } = record.body;
         const end = streamJobs.get(videoId);
         response = end === undefined ? { status: 'none' } : {
-          status: 'ok', error: null, lines: cues.filter((line) => line.seq > since),
-          seq: cues.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: cues[0].lang,
+          status: 'ok', error: null, lines: streamHeld ? [] : cues.filter((line) => line.seq > since),
+          seq: streamHeld ? since : cues.length, ahead: Math.max(0, 6 - t), buffered: Math.max(0, end - t), lang: cues[0].lang,
         };
         break;
       }
@@ -159,6 +160,7 @@ async function startFakeServer() {
   return {
     ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
     setStreamLines(lines) { cues = lines; },
+    holdStream(on) { streamHeld = on; },
     setReviewReply(reply) { reviewReply = reply; },
     setFeatures(next) { features = next; },
     setPool(rows) { poolRows = rows; },
