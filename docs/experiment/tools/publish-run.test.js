@@ -15,7 +15,7 @@ const until = '2026-12-08T10:01:00.000Z';
 
 function fixtureRun(t) {
   const dir = fs.mkdtempSync(path.join(__dirname, '.publish-run-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }));
   fs.cpSync(fixtures, dir, { recursive: true });
   const plan = path.join(dir, 'sdd');
   const out = path.join(dir, 'out');
@@ -89,6 +89,44 @@ test('collect sanitizes the allowed Codex text and calculates stats for both rou
       tokensUsed: 50, wallTimeMs: 3000, wallTimeSource: 'mtime', finalStatus: 'Status DONE_WITH_CONCERNS' },
   ]);
   assert.match(read('stats.md'), /\| \*\*Итого\*\* \| — \| — \| — \| — \| 1284 \| 6250 \|/);
+  assert.equal(run('verify', out).status, 0);
+});
+
+test('collect sanitizes agy captures and hides whole JSON tool calls that reach outside the repo', t => {
+  const { collect, plan, run, read, out } = fixtureRun(t);
+  const absolute = ['C:', 'Outside', 'private.txt'].join('\\');
+  const rows = [
+    { event: 'tool', input: { filePath: repo + '/README.md' }, output: 'SAFE PATH' },
+    { event: 'tool', input: { command: 'type "' + absolute + '"' }, output: 'HIDE COMMAND OUTPUT' },
+    { event: 'tool', input: { paths: ['README.md', '../outside.txt'] }, output: 'HIDE MULTIPATH OUTPUT' },
+    { event: 'tool', input: { cwd: 'docs/experiment', command: 'cat ../../README.md' }, output: 'SAFE RELATIVE' },
+    { event: 'tool', input: { cwd: 'docs/experiment', command: 'cat ../../../outside.txt' }, output: 'HIDE TRAVERSAL OUTPUT' },
+    { event: 'tool', input: { path: '/private' }, output: 'HIDE SINGLE SEGMENT' },
+    { event: 'tool', input: { cwd: { path: '..' }, command: 'git status' }, output: 'HIDE EXTERNAL CWD' },
+    { event: 'tool', input: { command: 'git status' }, result: { commandLine: 'cat ' + absolute }, output: 'HIDE NESTED' },
+    { event: 'result', message: ['private', 'example.com'].join('@') },
+  ];
+  const serialized = rows.map(row => JSON.stringify(row));
+  // An escaped slash must be inspected after JSON decoding.
+  serialized[1] = serialized[1].replace('C:', 'C\\u003a');
+  const log = 'task-8-agy.log';
+  const stdout = 'task-8-agy.stdout.txt';
+  fs.writeFileSync(path.join(plan, log), serialized.join('\r\n'));
+  fs.writeFileSync(path.join(plan, stdout), serialized.slice(1, 2).concat(serialized.at(-1)).join('\n'));
+  fs.writeFileSync(path.join(plan, 'task-9-agy.stdout.txt'), '');
+
+  assert.match(run('verify', plan).stderr, /task-8-agy[.]stdout[.]txt:1: путь вне проекта/);
+  const result = collect();
+  assert.equal(result.status, 0, result.stderr);
+  const published = read('codex/' + log).split('\n');
+  const hidden = '[скрыто при публикации: касалось файлов и путей вне проекта]';
+  assert.deepEqual(published, [
+    serialized[0], hidden, hidden, serialized[3], hidden, hidden, hidden, hidden,
+    JSON.stringify({ event: 'result', message: '[e-mail скрыт]' }),
+  ]);
+  assert.equal(read('codex/' + stdout), [hidden, published.at(-1)].join('\n'));
+  assert.equal(read('codex/task-9-agy.stdout.txt'), '');
+  assert.equal(JSON.parse(read('stats.json')).codex.some(row => row.task === 'task-8'), false);
   assert.equal(run('verify', out).status, 0);
 });
 

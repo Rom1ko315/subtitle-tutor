@@ -1,0 +1,23 @@
+{
+  "allowNonWorkspaceAccess": false,
+  "enableTerminalSandbox": true,
+  "toolPermission": "request-review",
+  "permissions": {
+    "allow": [
+      "command(regex:node (-v|--version))",
+      "command(regex:node --check [A-Za-z0-9_./][A-Za-z0-9_./-]*[.](js|cjs|mjs))",
+      "command(regex:node (--test( [A-Za-z0-9_./*?][A-Za-z0-9_./*?-]*)*|[A-Za-z0-9_./][A-Za-z0-9_./-]*[.](js|cjs|mjs)( [A-Za-z0-9_./][A-Za-z0-9_./-]*)*))",
+      "command(regex:npm (test|run test:integration))",
+      "command(regex:npx (--no-install )?playwright test( [A-Za-z0-9_./][A-Za-z0-9_./-]*)*)",
+      "command(regex:git status( (--short|--branch|--porcelain|-sb))*)",
+      "command(regex:git (diff|log|show)( (--stat|--name-only|--name-status|--oneline|--no-patch|--no-ext-diff|--no-textconv|--cached|--|-n [0-9]+|-[0-9]+|[A-Za-z0-9_./][A-Za-z0-9_./@~^:{}-]*))*)"
+    ],
+    "deny": [
+      "command(regex:git (add|commit|push)( .*)?)",
+      "command(regex:(agy|claude|codex)( .*)?)",
+      "read_url(*)",
+      "execute_url(*)",
+      "mcp(*)"
+    ]
+  }
+}

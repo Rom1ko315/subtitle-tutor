@@ -7,6 +7,7 @@ const { parseArgs } = require('node:util');
 
 const PUBLIC_EXTENSIONS = new Set(['.md', '.txt', '.log', '.diff', '.bak']);
 const LOG = /\.log(?:\.bak)?$/i;
+const AGY_LOG = /(?:^|\/)task-\d+-agy\.(?:log|stdout\.txt)$/i;
 const REDACTED = {
   block: '[скрыто при публикации: касалось файлов и путей вне проекта]',
   path: '[путь вне проекта]',
@@ -287,11 +288,10 @@ function execBlocks(text) {
 const RELATIVE_PARENT = /(?<![\p{L}\p{N}_./\\-])(?:[\p{L}\p{N}_.-]+[\\/]+)*\.\.(?=$|[\\/\s"'\x60|,;)\]}>])(?:[\\/]+[\p{L}\p{N}_.-]+)*/gu;
 const CHANGE_DIR = /(?:^|[;&|("\n])\s*(?:cd(?:[ \t]+\/d)?|chdir|Set-Location|Push-Location)\s+(?:-LiteralPath\s+|-Path\s+)?(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"';&|)]+))/gi;
 
-function escapesRepo(text, repo) {
+function escapesRepo(text, repo, cwd = repo) {
   const lines = text.split('\n');
   const result = lines.findIndex(line => EXEC_RESULT.test(line));
   const command = (result < 0 ? lines : lines.slice(0, result)).join('\n');
-  let cwd = repo;
   let offset = 0;
   for (const change of command.matchAll(CHANGE_DIR)) {
     const parents = command.slice(offset, change.index).matchAll(RELATIVE_PARENT);
@@ -331,10 +331,79 @@ function redactExecBlocks(text, matches, repo) {
   });
 }
 
-function sanitize(text, rules, log = false) {
+const AGY_COMMAND = /^(?:cmd|command(?:_line)?)$/i;
+const AGY_CWD = /^(?:cwd|working_?(?:dir|directory))$/i;
+const AGY_PATH = /(?:^|_|-)(?:paths?|files?|directories|directory|dir)$|(?:Paths?|Files?|Directories|Directory|Dir)$/;
+
+function agyBlockEscapesRepo(line, repo) {
+  let event;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  const pending = [{ event, cwd: repo }];
+  const strings = [];
+  let toolCall = false;
+  while (pending.length) {
+    let { event, cwd } = pending.pop();
+    if (typeof event === 'string') {
+      strings.push(event);
+      continue;
+    }
+    if (event === null || typeof event !== 'object') continue;
+    const fields = Object.entries(event);
+    const workingDir = fields.find(([key, value]) => AGY_CWD.test(key) && typeof value === 'string');
+    if (workingDir) {
+      toolCall = true;
+      cwd = agyPath(workingDir[1], cwd);
+      if (!cwd || !isWithin(cwd, repo)) return true;
+    }
+    for (const [key, value] of fields) {
+      if (AGY_PATH.test(key.toLowerCase()) || AGY_PATH.test(key)) {
+        toolCall = true;
+        const values = Array.isArray(value) ? value : [value];
+        if (values.some(file => {
+          if (typeof file !== 'string') return false;
+          const target = agyPath(file, cwd);
+          return !target || !isWithin(target, repo);
+        })) return true;
+      }
+      if (AGY_COMMAND.test(key)) {
+        toolCall = true;
+        if (typeof value === 'string' && escapesRepo(value, repo, cwd)) return true;
+      }
+      pending.push({ event: value, cwd });
+    }
+  }
+  // Inspect decoded strings too, including escaped paths in command output.
+  return toolCall && strings.some(value => value.split(/\r?\n/).some(line => pathRanges(line, repo).length));
+}
+
+function agyPath(value, cwd) {
+  const file = value.trim();
+  if (/^(?:~|%|\$|\\(?!\\)|[a-z]:(?![/\\]))/i.test(file)) return null;
+  const absolute = file.replace(/^file:\/\/(?:\/(?=[a-z]:)|localhost(?=\/))?/i, '');
+  return comparablePath(/^(?:[a-z]:)?[\\/]/i.test(absolute) ? absolute : cwd + '/' + absolute);
+}
+
+function logRedactions(text, matches, repo, name) {
+  const agy = AGY_LOG.test(name);
+  const blocks = LOG.test(name) || agy ? redactExecBlocks(text, matches, repo) : [];
+  if (agy) {
+    for (const match of text.matchAll(/^[^\n]+/gm)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (agyBlockEscapesRepo(match[0], repo)) blocks.push({ start, end, type: 'block' });
+    }
+  }
+  return blocks;
+}
+
+function sanitize(text, rules, name = '') {
   text = normalizeText(text);
   const matches = findRanges(text, rules);
-  if (log) matches.push(...redactExecBlocks(text, matches, rules.repo));
+  matches.push(...logRedactions(text, matches, rules.repo, name));
   matches.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged = [];
   for (const match of matches) {
@@ -369,14 +438,12 @@ function safeLabel(label, rules) {
   return /[\x00-\x1f\x7f]/.test(label) || findRanges(label, rules).length ? '[имя скрыто]' : label;
 }
 
-function textProblems(text, label, rules, firstLine = 1, log = false) {
+function textProblems(text, label, rules, firstLine = 1, name = '') {
   const problems = new Set();
   const starts = [...text.matchAll(/^/gm)].map(match => match.index);
   const matches = findRanges(text, rules);
-  if (log) {
-    for (const block of redactExecBlocks(text, matches, rules.repo)) {
-      if (block.type === 'block') matches.push({ ...block, type: 'path' });
-    }
+  for (const block of logRedactions(text, matches, rules.repo, name)) {
+    if (block.type === 'block') matches.push({ ...block, type: 'path' });
   }
   let line = 0;
   for (const { start, type } of matches.sort((a, b) => a.start - b.start)) {
@@ -397,7 +464,7 @@ function verify(dir, rules) {
       problems.push(`${label}:1: файл не является обычным текстом`);
       continue;
     }
-    problems.push(...textProblems(text, label, rules, 1, LOG.test(relative)));
+    problems.push(...textProblems(text, label, rules, 1, relative));
   }
   return problems;
 }
@@ -418,7 +485,7 @@ function runIdentity(relative) {
 }
 
 function codexStats(files) {
-  return files.filter(file => LOG.test(file.relative)).map(log => {
+  return files.filter(file => LOG.test(file.relative) && !AGY_LOG.test(file.relative)).map(log => {
     const { task, round } = runIdentity(log.relative);
     const related = files.filter(file => {
       const run = runIdentity(file.relative);
@@ -720,7 +787,7 @@ function collect(options, rules, inWindow) {
     const content = decodeText(file);
     if (content !== null) files.push({ relative, text: content, mtime: fs.statSync(file).mtimeMs });
   }
-  for (const file of files) file.publishedText = sanitize(file.text, rules, LOG.test(file.relative));
+  for (const file of files) file.publishedText = sanitize(file.text, rules, file.relative);
   const codex = codexStats(files);
   const agents = publicInput(options.subagents, true) ? readAgents(options.subagents, inWindow) : [];
   const sessions = sessionStats(options.session.filter(file => publicInput(file, false)), inWindow);
@@ -968,7 +1035,7 @@ function scan(options, repo, rules) {
     }
     if (content === null) return;
     if (symbolic && escapesRepo(content, comparablePath(realRepo))) problems.add(label + ':1: ' + REASONS.path);
-    record(textProblems(content, label, rules, 1, LOG.test(name)));
+    record(textProblems(content, label, rules, 1, name));
   };
   for (const name of tracked) trackedName(name, checkName(name));
 

@@ -54,3 +54,10 @@
 - [ ] **README:** a short section «Antigravity CLI как второй исполнитель» — status «подготовлено, проба после
   сброса лимита», the known issue and the workaround.
 - [ ] Run `node --test docs/experiment/tools/agy-task.test.js docs/experiment/tools/publish-run.test.js`.
+
+## Follow-up (controller, 2026-12-08)
+- The hang test (fake agy that never exits) must not run inside the Codex sandbox: there `taskkill /T /F` is denied,
+  so the fake processes stay alive as the sandbox user and hold their temp dirs. Make the test skip the hang case unless
+  `ST_AGY_HANG_TEST=1` (the controller runs it outside the sandbox), and create temp dirs in `os.tmpdir()`, not in the repo.
+- Status: wrapper and publication support are in (Task 1); 29/29 tests pass outside the sandbox. The trial call waits
+  for the quota reset.
