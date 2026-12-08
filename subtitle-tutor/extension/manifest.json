@@ -21,7 +21,7 @@
       "matches": ["<all_urls>"],
       "all_frames": true,
       "match_about_blank": true,
-      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "lib/frame-owners.js", "lib/sentences.js", "content.js"],
+      "js": ["lib/watch.js", "lib/cues.js", "lib/video-id.js", "lib/mark-key.js", "lib/frame-owners.js", "lib/sentences.js", "lib/lang-detect.js", "lib/reading-sentence.js", "content.js"],
       "run_at": "document_idle"
     },
     {

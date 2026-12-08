@@ -34,6 +34,12 @@ const channels = db.prepare(`
 
 const cleanText = (value) => typeof value === 'string' ? value.trim() : '';
 
+// Reading exclusions use DNS label boundaries. A trailing dot names a subdomain label.
+function matchesReadingExclusion(site, entry) {
+  if (!entry) return false;
+  return entry.endsWith('.') ? ('.' + site).includes('.' + entry) : site === entry || site.endsWith('.' + entry);
+}
+
 function daysAgo(today, count) {
   const date = new Date(today);
   date.setDate(date.getDate() - count);
@@ -44,8 +50,10 @@ router.post('/watch', (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
 
-  const exclusions = settings.get().journal?.excludeChannels;
+  const journal = settings.get().journal;
+  const exclusions = journal?.excludeChannels;
   const excluded = new Set((Array.isArray(exclusions) ? exclusions : []).map((s) => cleanText(s).toLowerCase()).filter(Boolean));
+  const excludeSites = Array.isArray(journal?.excludeSites) ? journal.excludeSites.map((s) => cleanText(s).toLowerCase()) : [];
   const now = new Date();
   const today = day(now);
   const receivedAt = now.toISOString();
@@ -61,7 +69,11 @@ router.post('/watch', (req, res) => {
       const channelId = cleanText(item.channelId);
       const channel = cleanText(item.channel);
       let lang = cleanText(item.lang).toLowerCase();
-      if (excluded.has(channelId.toLowerCase()) || excluded.has(channel.toLowerCase())) lang = 'excluded';
+      // Only English reading time enters the journal.
+      if (item.kind === 'reading') {
+        const site = cleanText(item.site).toLowerCase().replace(/\.$/, '');
+        if (!site || lang !== 'en' || excludeSites.some((entry) => matchesReadingExclusion(site, entry))) continue;
+      } else if (excluded.has(channelId.toLowerCase()) || excluded.has(channel.toLowerCase())) lang = 'excluded';
       if (!/^(?:[a-z]{2}|excluded)$/.test(lang)) lang = 'unknown';
       const date = cleanText(item.day) || today;
       const parsed = new Date(date + 'T12:00:00Z');

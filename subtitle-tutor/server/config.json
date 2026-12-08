@@ -8,7 +8,8 @@
   "claudeEnabled": false,
   "tutorProvider": "lmstudio",
   "journal": {
-    "excludeChannels": []
+    "excludeChannels": [],
+    "excludeSites": ["docs.", "developer.", "learn.microsoft.com", "github.com", "stackoverflow.com"]
   },
   "marks": {
     "tabCaptureLagSec": 3,
