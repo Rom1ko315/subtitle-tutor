@@ -30,13 +30,16 @@ async function startFakeServer() {
   let nextMarkId = 1;
   let reviewReply = { empty: true };
   let lastReview = { none: true };
+  let features = {};
+  let poolRows = [];
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
       res.writeHead(403).end();
       return;
     }
-    const { pathname: path } = new URL(req.url, 'http://127.0.0.1');
+    const { pathname: path, searchParams } = new URL(req.url, 'http://127.0.0.1');
     const record = { method: req.method, path, body: null };
+    if (searchParams.size) record.query = Object.fromEntries(searchParams);
     requests.push(record);
     res.once('finish', () => { record.status = res.statusCode; });
     res.setHeader('Content-Type', 'application/json');
@@ -79,7 +82,17 @@ async function startFakeServer() {
         res.writeHead(204).end();
         return;
       case '/settings':
-        response = { marks: { lateTextViaPlayer: false } };
+        response = { marks: { lateTextViaPlayer: false }, features, pool: { retireAfter: 8 } };
+        break;
+      case '/pool':
+        response = searchParams.get('active') === '1'
+          ? poolRows.filter((row) => !row.retired_at).map(({ id, term }) => ({ id, term })) : poolRows;
+        break;
+      case '/dictionary':
+        response = { word: record.body.word, meaning: 'смысл', provider: 'gemma' };
+        break;
+      case '/pool/seen':
+        response = { ok: true, counted: 0 };
         break;
       case '/stream/push':
         streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));
@@ -146,6 +159,8 @@ async function startFakeServer() {
     ...await startLoopbackServer(server), requests, dropStream: (id) => streamJobs.delete(id),
     setStreamLines(lines) { cues = lines; },
     setReviewReply(reply) { reviewReply = reply; },
+    setFeatures(next) { features = next; },
+    setPool(rows) { poolRows = rows; },
     setTranslationReplies(text, replies) { translationReplies.set(text, replies.slice()); },
     setUnavailable(path, down) {
       if (down) unavailable.add(path);

@@ -5,8 +5,10 @@ import { t, setLang, applyI18n } from './i18n.js';
 import { PcmCapture, Vad, encodeWav, Player } from './audio.js';
 import { createLearning } from './learning-panel.js';
 import { createReview } from './review-panel.js';
+import { createPoolList } from './pool-panel.js';
 import { createTabAsr } from './tabasr.js';
 import './lib/video-id.js';
+import './lib/pool-match.js';
 
 const $ = (id) => document.getElementById(id);
 const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
@@ -34,6 +36,7 @@ const DEFAULTS = {
 let S = structuredClone(DEFAULTS);
 let features = null;
 let tabCaptureLagSec = 0;
+let poolRetireAfter = 8;
 let claudeEnabled = false;
 const companion = () => features?.companionMode && S.mode === 'companion';
 const proactiveEnabled = () => features?.proactive && companion();
@@ -1327,29 +1330,74 @@ function renderSubline() {
 
 function drawPane(box, lines, source, first) {
   box.innerHTML = '';
+  const lang = poolMatcher ? videoLang() : '';
   lines.forEach((l, i) => {
     const el = document.createElement('div');
     el.className = 'ln';
     el.dataset.text = l.text;
     el.dataset.cue = JSON.stringify([...source, first + i, l.start, l.text, transTo(l.text)]);
     el.title = t('pane_trans_line');
+    // pool terms met again: English lines only
+    const ranges = poolMatcher && /^en(?:-|$)/i.test(l.lang || lang) ? poolMatcher.match(l.text) : [];
+    let at = 0;
     for (const part of l.text.split(/(\s+)/)) {
+      const from = at;
+      at += part.length;
       if (!part) continue;
       if (/^\s+$/.test(part)) {
-        el.appendChild(document.createTextNode(part));
+        el.append(...poolNodes(part, from, ranges));
         continue;
       }
       const w = document.createElement('span');
       w.className = 'w';
-      w.textContent = part;
+      w.append(...poolNodes(part, from, ranges));
       el.appendChild(w);
     }
+    // Only the newest line counts as an encounter: a redraw after a seek shows older lines again.
+    if (ranges.length && i === lines.length - 1) reportPoolSeen(source[1], l.text, ranges);
     box.appendChild(el);
   });
-  // words above the learner's level: one cached request per line, so only the newest lines
-  [...box.children].slice(-3).forEach((el) => learning.markSubline(el, el.dataset.text));
+  // words above the learner's level (off unless features.levelUnderline): one cached request per line
+  if (features?.levelUnderline === true) {
+    [...box.children].slice(-3).forEach((el) => learning.markSubline(el, el.dataset.text));
+  }
   fillTranslations(box);
   if (paneFollow) box.scrollTop = box.scrollHeight;
+}
+
+// ---- pool highlight: own pool terms met again get a thin dotted underline ----
+const { compile: compilePool, pieces: poolPieces } = globalThis.ST_PoolMatch;
+let poolMatcher = null;
+let poolVersion = null;
+const poolReported = new Set(); // videoId + line already reported as seen
+
+function poolNodes(part, from, ranges) {
+  if (!ranges.length) return [part];
+  return poolPieces(part, from, ranges).map(({ text, pool }) => {
+    if (!pool) return text;
+    const span = document.createElement('span');
+    span.className = 'pool';
+    span.textContent = text;
+    return span;
+  });
+}
+
+function reportPoolSeen(videoId, line, ranges) {
+  const key = videoId + '\n' + line;
+  if (poolReported.has(key)) return;
+  poolReported.add(key);
+  if (poolReported.size > 2000) poolReported.delete(poolReported.values().next().value);
+  chrome.runtime.sendMessage({ type: 'cs:pool-seen', terms: [...new Set(ranges.map((range) => range.term))], line }).catch(() => {});
+}
+
+// The active list comes from the background's cache (refreshed every 5 min and after a review).
+async function refreshPoolTerms(force = false) {
+  if (force) await chrome.runtime.sendMessage({ type: 'bg:pool-refresh' }).catch(() => null);
+  const reply = await chrome.runtime.sendMessage({ type: 'cs:pool-terms', version: poolVersion }).catch(() => null);
+  if (!reply || reply.version === poolVersion || !Array.isArray(reply.terms)) return;
+  poolVersion = reply.version;
+  poolMatcher = reply.enabled === true && reply.terms.length ? compilePool(reply.terms) : null;
+  lastSubText = null; // redraw the pane
 }
 
 // ---- bilingual pane: each line with its translation into the other language of the pair ----
@@ -1620,6 +1668,8 @@ async function lookup(word, line) {
     $('dSay').onclick = () => speak([{ lang, text: r.word || word }]);
     $('dClose').onclick = () => d.classList.add('hidden');
     setProvider(r.provider);
+    // The server saved the word to the pool: underline it from now on.
+    void refreshPoolTerms(true);
   } catch (e) {
     if (localStatusKey(e)) {
       d.classList.add('hidden');
@@ -1669,8 +1719,9 @@ async function pollStatus() {
   }
   if (!serverOk || !features) {
     try {
-      const { features: next, marks } = await api('/settings', undefined, { timeoutMs: 4000 });
+      const { features: next, marks, pool } = await api('/settings', undefined, { timeoutMs: 4000 });
       if (server !== S.server) return;
+      if (Number.isFinite(pool?.retireAfter)) poolRetireAfter = pool.retireAfter;
       tabCaptureLagSec = Number.isFinite(marks?.tabCaptureLagSec) ? Math.max(0, marks.tabCaptureLagSec) : 0;
       applyFeatures(next || {});
       learning.refresh();
@@ -2064,7 +2115,8 @@ function bindUi() {
   });
   document.addEventListener('click', (e) => {
     const d = $('dict');
-    if (!d.classList.contains('hidden') && !d.contains(e.target) && !e.target.classList.contains('w')) d.classList.add('hidden');
+    // A word may hold an underlined pool part: the click target is then the inner span.
+    if (!d.classList.contains('hidden') && !d.contains(e.target) && !e.target.closest('.w')) d.classList.add('hidden');
   });
 }
 
@@ -2159,7 +2211,10 @@ const learning = createLearning({
 });
 
 // «Разбор» of the marks (review-panel.js).
-const review = createReview({ api });
+const review = createReview({ api, reviewed: () => refreshPoolTerms(true) });
+
+// «Пул» list in the settings (pool-panel.js).
+const poolList = createPoolList({ api, retireAfter: () => poolRetireAfter });
 
 async function main() {
   await loadSettings();
@@ -2216,6 +2271,9 @@ async function main() {
   pollStatus();
   learning.start();
   review.start();
+  poolList.start();
+  refreshPoolTerms();
+  setInterval(refreshPoolTerms, 60_000);
   api('/voices', undefined, { timeoutMs: 15000 }).then((r) => fillVoices(r.voices)).catch(() => {});
   if (S.micMode === 'handsfree') setHandsFree(true);
 }

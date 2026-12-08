@@ -24,7 +24,9 @@
     "recheck": false,
     "quiz": false,
     "evalTracking": false,
-    "dualSubtitles": false
+    "dualSubtitles": false,
+    "poolHighlight": true,
+    "levelUnderline": false
   },
   "diagnostics": {
     "enabled": true,

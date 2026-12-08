@@ -125,6 +125,7 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === WATCH_ALARM) {
     void flushWatchQueue();
     void flushMarkQueue();
+    void flushPoolSeen();
   }
 });
 chrome.alarms.get(WATCH_ALARM).then((alarm) => {
@@ -198,6 +199,9 @@ async function postQueuedMarks() {
       ? await postQueuedJson('/marks/client/' + encodeURIComponent(mark.clientId), mark.body, 'PATCH')
       : await postQueuedJson('/marks', mark);
     if (action === 'retry') return;
+    if (action === 'ok' && mark.op !== 'patch' && typeof mark.term === 'string' && mark.term.trim()) {
+      await invalidatePoolTerms().catch(() => {});
+    }
     // The limit may have evicted this entry while its request was in flight.
     const key = mark.queueId ?? mark.clientId;
     await withMarkQueue((items) => chrome.storage.session.set({
@@ -210,6 +214,102 @@ function flushMarkQueue() {
   markFlush ??= postQueuedMarks().catch(() => {}).finally(() => { markFlush = null; });
   return markFlush;
 }
+
+// ---------------- pool highlight ----------------
+// Active pool terms for the overlay and the panel: cached, refreshed every 5 min and after a review.
+const POOL_TERMS = 'poolTerms';
+const POOL_SEEN_QUEUE = 'poolSeenQueue';
+const POOL_TTL_MS = 5 * 60_000;
+const POOL_RETRY_MS = 30_000;
+const MAX_POOL_SEEN = 500;
+let poolFetch = null;
+let poolSeenStorage = Promise.resolve();
+let poolSeenFlush = null;
+
+async function fetchPoolTerms(server, stored) {
+  let next;
+  try {
+    const config = await fetch(server + '/settings', { signal: AbortSignal.timeout(4000) });
+    if (!config.ok) throw new Error('settings ' + config.status);
+    const enabled = (await config.json())?.features?.poolHighlight !== false;
+    let terms = [];
+    if (enabled) {
+      const response = await fetch(server + '/pool?active=1', { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('pool ' + response.status);
+      const rows = await response.json();
+      terms = Array.isArray(rows) ? rows.map((row) => row?.term).filter((term) => typeof term === 'string' && term) : [];
+    }
+    const same = stored?.server === server && stored.enabled === enabled && JSON.stringify(stored.terms) === JSON.stringify(terms);
+    next = { server, fetchedAt: Date.now(), enabled, terms, version: same ? stored.version : Date.now() };
+  } catch {
+    // Server down: keep what we had for this server and try again soon.
+    const kept = stored?.server === server ? stored : { server, enabled: false, terms: [], version: 0 };
+    next = { ...kept, fetchedAt: Date.now() - POOL_TTL_MS + POOL_RETRY_MS };
+  }
+  await chrome.storage.session.set({ [POOL_TERMS]: next });
+  return next;
+}
+
+async function poolTerms(force = false) {
+  const server = await localServerUrl();
+  const stored = (await chrome.storage.session.get(POOL_TERMS))[POOL_TERMS];
+  if (!force && !poolFetch && stored?.server === server && Date.now() - stored.fetchedAt < POOL_TTL_MS) return stored;
+  if (force && poolFetch) await poolFetch;
+  poolFetch ??= fetchPoolTerms(server, stored).finally(() => { poolFetch = null; });
+  return poolFetch;
+}
+
+// A new word mark or dictionary lookup added a term: the next ask fetches the list again.
+async function invalidatePoolTerms() {
+  await poolFetch?.catch(() => {});
+  const stored = (await chrome.storage.session.get(POOL_TERMS))[POOL_TERMS];
+  if (stored) await chrome.storage.session.set({ [POOL_TERMS]: { ...stored, fetchedAt: 0 } });
+}
+
+// Only a changed list travels: the caller passes the version it already has.
+async function poolTermsReply(version) {
+  const { version: current, enabled, terms } = await poolTerms();
+  return current === version ? { version: current, enabled } : { version: current, enabled, terms };
+}
+
+function withPoolSeenQueue(operation) {
+  const result = poolSeenStorage.then(async () => {
+    const stored = await chrome.storage.session.get(POOL_SEEN_QUEUE);
+    return operation(stored[POOL_SEEN_QUEUE] || []);
+  });
+  poolSeenStorage = result.catch(() => {});
+  return result;
+}
+
+async function enqueuePoolSeen(terms, line) {
+  const count = await withPoolSeenQueue(async (items) => {
+    if (items.some((item) => item.line === line && JSON.stringify(item.terms) === JSON.stringify(terms))) return items.length;
+    const next = [...items, { terms, line }].slice(-MAX_POOL_SEEN);
+    await chrome.storage.session.set({ [POOL_SEEN_QUEUE]: next });
+    return next.length;
+  });
+  if (count >= 20) void flushPoolSeen();
+}
+
+async function postPoolSeen() {
+  while (true) {
+    const batch = await withPoolSeenQueue((items) => items.slice(0, 100));
+    if (!batch.length) return;
+    const action = await postQueuedJson('/pool/seen', { items: batch });
+    if (action === 'retry') return;
+    await withPoolSeenQueue((items) => chrome.storage.session.set({ [POOL_SEEN_QUEUE]: items.slice(batch.length) }));
+  }
+}
+
+function flushPoolSeen() {
+  poolSeenFlush ??= postPoolSeen().catch(() => {}).finally(() => { poolSeenFlush = null; });
+  return poolSeenFlush;
+}
+globalThis.__stFlushPoolSeen = flushPoolSeen;
+
+const validPoolSeen = (msg) => Array.isArray(msg.terms) && msg.terms.length > 0 && msg.terms.length <= 50 &&
+  msg.terms.every((term) => typeof term === 'string' && term.length <= 300) &&
+  typeof msg.line === 'string' && msg.line.trim() && msg.line.length <= 1000;
 
 // ---------------- content script recovery ----------------
 async function injectContent(tabId) {
@@ -383,6 +483,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     openScene(msg).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
   }
+  if (msg.type === 'cs:pool-terms') {
+    poolTermsReply(msg.version).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
+  if (msg.type === 'cs:pool-seen' && validPoolSeen(msg)) {
+    enqueuePoolSeen(msg.terms, msg.line).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'bg:pool-refresh' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
+    poolTerms(true).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.type === 'cs:frame-candidate' || msg.type === 'cs:frame-owners' || msg.type === 'cs:owner-key') {
     relayFrameMessage(msg, sender)?.catch(() => {});
     return;
@@ -411,7 +523,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
   if (sender.tab && msg.type === 'cs:dictionary') {
-    postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));
+    // The server saved the word as a pool term: invalidate before answering, so the caller's re-ask sees it.
+    postLocalJson('/dictionary', msg.body, 28_000).then(async (reply) => {
+      await invalidatePoolTerms().catch(() => {});
+      sendResponse(reply);
+    }, () => sendResponse(null));
     return true;
   }
   if (sender.tab && msg.type === 'cs:diag' && msg.body) {

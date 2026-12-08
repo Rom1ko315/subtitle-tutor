@@ -108,6 +108,8 @@ export function createReview(ctx) {
         }
       } else {
         renderReview(review, body);
+        // Terms the review added to the pool are underlined from now on.
+        ctx.reviewed?.();
       }
     } catch (error) {
       body.replaceChildren(el('p', 'hint review-error', errorText(error)));

@@ -555,6 +555,14 @@
   // ---------------- subtitles over the video ----------------
   const { createCueTrack, cueIndex, markNeighbours, sameMarkLine, mergeCueLines, replaceCueLines } = globalThis.ST_Cues;
   const { buildSentences, sentenceAt, nextToTranslate } = globalThis.ST_Sentences;
+  const { compile: compilePool, pieces: poolPieceList } = globalThis.ST_PoolMatch;
+  const POOL_ASK_MS = 60_000;
+  let poolMatcher = null; // null: highlighting off or no active pool terms
+  let poolVersion = null;
+  let poolAskedAt = -Infinity;
+  let poolAsking = false;
+  const poolReported = new Set(); // lines already reported as seen on this page
+  let poolReportedUrl = location.href;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
   let subChoices = {};
@@ -740,6 +748,7 @@
     if (s.enabled && !enabled) clearOverlayForSeek();
     if (!s.enabled && enabled && translateOn) allowTranscriptRetry(s);
     s.enabled = !!enabled;
+    if (s.enabled) refreshPool();
     if (s.enabled && s.youtubeId && !s.captionRequest) {
       s.captionRequest = s.source;
       s.captionDeadline = Date.now() + 25_000;
@@ -860,6 +869,10 @@
         all: unset; display: inline; cursor: pointer; pointer-events: auto;
       }
       .word:hover, .word:focus-visible { text-decoration: underline; }
+      .pool {
+        text-decoration: underline dotted currentColor; text-decoration-thickness: max(1px, .06em);
+        text-underline-offset: .18em;
+      }
       .status { width: .32em; height: .32em; border-radius: 50%; background: #e8ad52; box-shadow: 0 0 2px #111; }
       .status[data-state="offline"] { background: #a4a4a4; }
       .status[data-state="error"] { background: #e56b6b; }
@@ -926,20 +939,81 @@
     host.style.setProperty('--st-font-size', Math.max(14, Math.min(42, rect.height * 0.049)) + 'px');
   }
 
-  function paintCue(text) {
+  // english: pool terms are underlined (and reported as seen) on English lines only.
+  function paintCue(text, english = false) {
     const { line } = overlay;
-    if (overlay.text === text) return;
+    const matcher = english && text ? poolMatcher : null;
+    if (overlay.text === text && overlay.matcher === matcher) return;
     overlay.text = text;
+    overlay.matcher = matcher;
     line.hidden = !text;
+    const ranges = matcher ? matcher.match(text) : [];
     const words = (text || '').split(/([\p{L}\p{M}\p{N}]+(?:['’\u002D][\p{L}\p{M}\p{N}]+)*)/u);
+    let at = 0;
     line.replaceChildren(...words.map((word, i) => {
-      if (i % 2 === 0) return document.createTextNode(word);
+      const from = at;
+      at += word.length;
+      if (i % 2 === 0) return poolPieces(word, from, ranges);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'word';
-      button.textContent = button.dataset.word = word;
+      button.dataset.word = word;
+      button.append(poolPieces(word, from, ranges));
       return button;
     }));
+    if (ranges.length) reportPoolSeen(text, ranges);
+  }
+
+  // A piece of the line starting at `from`; parts inside pool matches get a dotted underline.
+  function poolPieces(part, from, ranges) {
+    if (!ranges.length || !part) return document.createTextNode(part);
+    const fragment = document.createDocumentFragment();
+    for (const { text, pool, match } of poolPieceList(part, from, ranges)) {
+      if (!pool) {
+        fragment.append(text);
+        continue;
+      }
+      const span = document.createElement('span');
+      span.className = 'pool';
+      span.dataset.pool = String(match);
+      span.textContent = text;
+      fragment.append(span);
+    }
+    return fragment;
+  }
+
+  // Active pool terms come from the background (cached there, refreshed every 5 min and after a review).
+  function refreshPool() {
+    const now = performance.now();
+    if (poolAsking || now - poolAskedAt < POOL_ASK_MS || !alive()) return;
+    poolAsking = true;
+    poolAskedAt = now;
+    chrome.runtime.sendMessage({ type: 'cs:pool-terms', version: poolVersion }).then((reply) => {
+      if (!reply || reply.version === poolVersion || !Array.isArray(reply.terms)) return;
+      poolVersion = reply.version;
+      poolMatcher = reply.enabled === true && reply.terms.length ? compilePool(reply.terms) : null;
+      renderOverlay();
+    }).catch(() => {}).finally(() => {
+      poolAsking = false;
+    });
+  }
+
+  // Each shown line with a match is reported once per page; the background batches the reports.
+  function reportPoolSeen(line, ranges) {
+    if (location.href !== poolReportedUrl) {
+      poolReported.clear();
+      poolReportedUrl = location.href;
+    }
+    if (poolReported.has(line)) return;
+    poolReported.add(line);
+    if (poolReported.size > 2000) poolReported.delete(poolReported.values().next().value);
+    send({ type: 'cs:pool-seen', terms: [...new Set(ranges.map((range) => range.term))], line });
+  }
+
+  function englishCue(track, cue) {
+    if (!cue) return false;
+    const lang = cue.lang || (track === subVideo?.author ? subVideo.authorLang : subVideo?.streamLang) || '';
+    return /^en(?:-|$)/i.test(lang);
   }
 
   function overlayTrack() {
@@ -975,7 +1049,7 @@
     } else {
       if (!overlay) createOverlay();
       const wasHidden = overlay.host.hidden;
-      paintCue(cue?.text);
+      paintCue(cue?.text, englishCue(track, cue));
       overlay.status.hidden = !status || (status === 'waiting' && !!translated);
       if (overlay.status.dataset.state !== status) {
         overlay.status.dataset.state = status;
@@ -1401,6 +1475,9 @@
       ...mark, word, context, targetLang, nativeLang: targetLang === 'en' ? 'ru' : 'en', clientId: queued?.clientId,
     } }).catch(() => null);
     if (!queued?.ok && (result?.word || result?.meaning)) showMarkDot(video, mark.url);
+    // The word is now a pool term: ask for the list again instead of waiting a minute.
+    poolAskedAt = -Infinity;
+    refreshPool();
   }
 
   // ---------------- hotkeys ----------------

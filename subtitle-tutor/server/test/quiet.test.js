@@ -49,7 +49,7 @@ async function request(route, body) {
   return data;
 }
 
-test('GET /settings exposes the seven quiet defaults', async () => {
+test('GET /settings exposes the quiet defaults (pool highlight on, level underline off)', async () => {
   assert.deepEqual((await request('/settings')).features, {
     companionMode: false,
     proactive: false,
@@ -58,6 +58,8 @@ test('GET /settings exposes the seven quiet defaults', async () => {
     quiz: false,
     evalTracking: false,
     dualSubtitles: false,
+    poolHighlight: true,
+    levelUnderline: false,
   });
 });
 

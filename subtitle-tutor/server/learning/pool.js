@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { dataDir } = require('../paths');
@@ -131,6 +132,9 @@ function init(db, { readFile = fs.readFileSync } = {}) {
         added_at TEXT, PRIMARY KEY (term_norm, mark_id)
       );
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS pool_seen (
+        term_norm TEXT, line_hash TEXT, day TEXT, PRIMARY KEY (term_norm, line_hash)
+      );
     `);
     migrateVocab(db, readFile);
   } catch (error) {
@@ -153,6 +157,8 @@ function add({ term, context = null, source = null, origin = 'mark', videoId = n
         video_id = excluded.video_id, url = excluded.url, t = excluded.t, mark_id = excluded.mark_id,
         last_mark_at = excluded.last_mark_at, seen = 0, retired_at = NULL
     `).run(term.trim(), norm, context, source, origin, videoId, url, t, markId, now, now);
+    // A re-mark is a clean restart: earlier encounters are forgotten.
+    db.prepare('DELETE FROM pool_seen WHERE term_norm = ?').run(norm);
     if (markId != null) {
       db.prepare(`
         INSERT INTO pool_examples (term_norm, mark_id, video_id, url, t, context, added_at)
@@ -199,11 +205,60 @@ function counts() {
   return { active, total };
 }
 
-function list(active) {
+// Highlighted terms: not retired, and not old vocab.json words (they come back with a new lookup).
+const ACTIVE = "retired_at IS NULL AND origin IS NOT 'vocab'";
+
+function list(active, limit = 500) {
   const { db } = require('./db');
   return active
-    ? db.prepare('SELECT id, term FROM pool WHERE retired_at IS NULL ORDER BY last_mark_at DESC, id DESC LIMIT 2000').all()
-    : db.prepare('SELECT * FROM pool ORDER BY last_mark_at DESC, id DESC LIMIT 500').all();
+    ? db.prepare(`SELECT id, term FROM pool WHERE ${ACTIVE} ORDER BY last_mark_at DESC, id DESC LIMIT 2000`).all()
+    : db.prepare('SELECT * FROM pool ORDER BY last_mark_at DESC, id DESC LIMIT ?').all(limit);
 }
 
-module.exports = { init, termNorm, add, addExample, previousExample, counts, list, retireAfter };
+// Letters and digits only: a line re-punctuated by cleanup or a later overlay revision is the same encounter.
+function lineHash(line) {
+  const text = line.normalize('NFC').toLowerCase().replace(/ё/gu, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+  return crypto.createHash('sha1').update(text).digest('hex');
+}
+
+const SEEN_PER_DAY = 2; // one video cannot retire a term
+
+// entries: [{terms, line}]. An active term counts once per line and at most SEEN_PER_DAY times a day;
+// at retireAfter it retires.
+function seen(entries) {
+  const { db, day } = require('./db');
+  const active = db.prepare(`SELECT 1 FROM pool WHERE term_norm = ? AND ${ACTIVE}`);
+  const todayCount = db.prepare('SELECT COUNT(*) AS n FROM pool_seen WHERE term_norm = ? AND day = ?');
+  const remember = db.prepare(`
+    INSERT INTO pool_seen (term_norm, line_hash, day) VALUES (?, ?, ?)
+    ON CONFLICT(term_norm, line_hash) DO NOTHING
+  `);
+  const count = db.prepare(`
+    UPDATE pool SET seen = seen + 1,
+      retired_at = CASE WHEN seen + 1 >= ? THEN ? ELSE retired_at END
+    WHERE term_norm = ? AND retired_at IS NULL
+  `);
+  const today = day();
+  const now = new Date().toISOString();
+  let counted = 0;
+  db.exec('SAVEPOINT pool_seen');
+  try {
+    for (const { terms, line } of entries) {
+      const hash = lineHash(line);
+      for (const norm of new Set(terms.map(termNorm))) {
+        if (!norm || !active.get(norm) || todayCount.get(norm, today).n >= SEEN_PER_DAY) continue;
+        if (!remember.run(norm, hash, today).changes) continue;
+        count.run(retireAfter, now, norm);
+        counted++;
+      }
+    }
+    db.exec('RELEASE pool_seen');
+  } catch (error) {
+    db.exec('ROLLBACK TO pool_seen');
+    db.exec('RELEASE pool_seen');
+    throw error;
+  }
+  return counted;
+}
+
+module.exports = { init, termNorm, add, addExample, previousExample, counts, list, seen, retireAfter };

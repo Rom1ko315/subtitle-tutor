@@ -137,6 +137,24 @@ function find(node, predicate) {
   }
 }
 
+// Text of the pool-underlined pieces, one entry per match (a match may span word buttons and spaces).
+function poolTexts(node) {
+  const groups = [];
+  let lastId;
+  (function walk(current) {
+    const attrs = current.attributes || [];
+    const at = attrs.findIndex((value, i) => i % 2 === 0 && value === 'data-pool');
+    if (at >= 0) {
+      if (attrs[at + 1] !== lastId) groups.push('');
+      lastId = attrs[at + 1];
+      groups[groups.length - 1] += text(current);
+      return;
+    }
+    children(current).forEach(walk);
+  })(node);
+  return groups;
+}
+
 async function readOverlay(cdp) {
   const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
   const host = find(root, (node) => attribute(node, 'data-st-subs-overlay'));
@@ -154,6 +172,7 @@ async function readOverlay(cdp) {
     status: visible(status) ? status.attributes[status.attributes.indexOf('data-state') + 1] : '',
     mode: shadow.shadowRootType,
     hasWordButton: !!find(shadow, (node) => node.nodeName === 'BUTTON' && attribute(node, 'data-word')),
+    pool: visible(cue) ? poolTexts(cue) : [],
   };
 }
 

@@ -268,6 +268,24 @@ test('term normalization: NFC, wrapping pairs, trailing punctuation, ё->е key 
   assert.deepEqual({ ...row }, { term: 'Ёж', term_norm: 'еж' });
 });
 
+test('migrated vocab words stay in the «Пул» list but are highlighted only after a new lookup', async () => {
+  const stored = (norm) => db.prepare('SELECT origin FROM pool WHERE term_norm = ?').get(norm);
+  assert.equal(stored('take off').origin, 'vocab');
+  assert.equal(stored('взлететь').origin, 'vocab');
+  const active = await request('/pool?active=1');
+  assert.ok(active.length > 0);
+  assert.ok(!active.some(({ term }) => term === 'Take Off!' || term === 'Взлететь'));
+  assert.ok((await request('/pool')).some(({ term_norm }) => term_norm === 'take off'));
+  assert.equal((await post('/pool/seen', { terms: ['take off'], line: 'We take off now.' })).json.counted, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM pool_seen WHERE term_norm = 'take off'").get().n, 0);
+
+  // A dictionary click is a word mark: the word comes back as 'dict' and is highlighted again.
+  await request('/marks', { kind: 'word', term: 'Взлететь', text: 'Пора взлететь.', clientId: 'vocab-again' });
+  assert.equal(stored('взлететь').origin, 'dict');
+  assert.ok((await request('/pool?active=1')).some(({ term }) => term === 'Взлететь'));
+  assert.equal((await post('/pool/seen', { terms: ['взлететь'], line: 'Пора взлететь.' })).json.counted, 1);
+});
+
 test('GET /pool filters active rows and caps the full newest-first list at 500', async () => {
   const retired = db.prepare("UPDATE pool SET retired_at = '2025-07-01' WHERE term_norm = 'take off' RETURNING id").get();
   const before = pool.counts();
@@ -297,4 +315,90 @@ test('GET /pool filters active rows and caps the full newest-first list at 500',
   const capped = await request('/pool?active=1');
   assert.equal(capped.length, 2000);
   assert.equal(capped[0].term, 'cap 2100');
+
+  // The «Пул» list asks for the 100 newest only.
+  const newest = await request('/pool?limit=100');
+  assert.equal(newest.length, 100);
+  assert.deepEqual(newest.map(({ id }) => id), (await request('/pool')).slice(0, 100).map(({ id }) => id));
+  for (const limit of ['abc', '0', '9999']) assert.equal((await request('/pool?limit=' + limit)).length, 500, limit);
+});
+
+async function post(route, body) {
+  const response = await fetch(baseUrl + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  return { status: response.status, json: await response.json() };
+}
+
+test('POST /pool/seen counts a term once per line, at most twice a day, and retires it at retireAfter', async () => {
+  pool.add({ term: 'Break a leg!', context: 'Break a leg tonight.' });
+  const norm = 'break a leg';
+  const row = () => db.prepare('SELECT seen, retired_at FROM pool WHERE term_norm = ?').get(norm);
+  const seenRows = () => db.prepare('SELECT line_hash, day FROM pool_seen WHERE term_norm = ?').all(norm);
+  // GET /pool?active=1 filters on retired_at (tested above); its 2000 cap is full of later test rows here.
+  const active = () => !!db.prepare('SELECT 1 FROM pool WHERE term_norm = ? AND retired_at IS NULL').get(norm);
+  // Move today's encounters to an earlier day, so today's limit starts again.
+  const nextDay = () => db.prepare("UPDATE pool_seen SET day = '2000-01-01' WHERE term_norm = ?").run(norm);
+  const seen = async (line, terms = [norm]) => (await post('/pool/seen', { terms, line })).json.counted;
+
+  assert.deepEqual(await post('/pool/seen', { terms: [norm], line: 'Break a leg tonight!' }), { status: 200, json: { ok: true, counted: 1 } });
+  // The same line again: only letters and digits count (case, spacing, punctuation and apostrophes do not);
+  // the original term spelling works; an unknown term is ignored.
+  for (const line of ['break  a LEG, tonight.', ' Break a leg tonight… ', 'BREAK A LEG TONIGHT']) {
+    assert.equal(await seen(line, ['Break a leg!', 'no such term']), 0, line);
+  }
+  assert.equal(await seen('You’ll break a leg.'), 1);
+  assert.equal(await seen("You'll break a leg!"), 0);
+  assert.deepEqual({ ...row() }, { seen: 2, retired_at: null });
+  assert.equal(seenRows().length, 2);
+  assert.match(seenRows()[0].day, /^\d{4}-\d{2}-\d{2}$/u);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM pool_seen WHERE term_norm = 'no such term'").get().n, 0);
+
+  // At most two encounters a day: a third new line today is not counted (nor remembered).
+  assert.equal(await seen("You'll break a leg, kid."), 0);
+  assert.equal(seenRows().length, 2);
+  nextDay();
+  assert.equal(await seen("You'll break a leg, kid."), 1);
+
+  // A batch from the background on a new day: duplicates count once, the daily limit still holds.
+  nextDay();
+  const items = [3, 3, 4, 5].map((n) => ({ terms: [norm], line: `Line ${n}: break a leg.` }));
+  assert.equal((await post('/pool/seen', { items })).json.counted, 2);
+  assert.deepEqual({ ...row() }, { seen: 5, retired_at: null });
+  nextDay();
+  assert.equal((await post('/pool/seen', { items: [5, 6].map((n) => ({ terms: [norm], line: `Line ${n}: break a leg.` })) })).json.counted, 2);
+  assert.deepEqual({ ...row() }, { seen: 7, retired_at: null });
+  assert.equal(active(), true);
+
+  nextDay();
+  assert.equal(await seen('Line 7: break a leg.'), 1);
+  assert.equal(pool.retireAfter, 8);
+  assert.equal(row().seen, 8);
+  assert.ok(Date.parse(row().retired_at) > Date.now() - 60_000);
+  assert.equal(active(), false);
+
+  // A retired term is no longer counted.
+  nextDay();
+  const retiredAt = row().retired_at;
+  assert.equal(await seen('Line 9: break a leg.'), 0);
+  assert.deepEqual({ ...row() }, { seen: 8, retired_at: retiredAt });
+  assert.equal(seenRows().length, 8);
+
+  // A new mark of the term is a clean restart: active again, its encounters forgotten.
+  await request('/marks', { kind: 'word', term: 'break a leg', text: 'Go on, break a leg.', clientId: 'leg-again' });
+  assert.deepEqual({ ...row() }, { seen: 0, retired_at: null });
+  assert.equal(seenRows().length, 0);
+  assert.equal(active(), true);
+  assert.equal(await seen('Line 3: break a leg.'), 1);
+  assert.deepEqual({ ...row() }, { seen: 1, retired_at: null });
+});
+
+test('POST /pool/seen rejects malformed bodies and caps their size', async () => {
+  for (const body of [{}, { terms: 'x', line: 'x' }, { terms: ['x'] }, { terms: ['x'], line: 5 }, { items: 'x' }, { items: [{ terms: ['x'] }] }]) {
+    assert.equal((await post('/pool/seen', body)).status, 400, JSON.stringify(body));
+  }
+  // 'item N' rows are active (added by the GET /pool test); one encounter each.
+  const many = Array.from({ length: 150 }, (_, i) => ({ terms: [`item ${i + 1}`], line: `Seen item ${i + 1}.` }));
+  assert.equal((await post('/pool/seen', { items: many })).json.counted, 100);
 });

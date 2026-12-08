@@ -72,7 +72,25 @@ app.use('/assess', learning.assess);
 app.use('/learning', learning.learning);
 app.use('/journal', journal);
 app.use('/marks', marks.router);
-app.get('/pool', (req, res) => res.json(pool.list(req.query.active === '1')));
+app.get('/pool', (req, res) => {
+  const limit = Number(req.query.limit);
+  res.json(pool.list(req.query.active === '1', Number.isInteger(limit) && limit >= 1 && limit <= 500 ? limit : 500));
+});
+// {terms, line} or a batch {items: [{terms, line}]} from the extension's background.
+app.post('/pool/seen', (req, res) => {
+  const b = req.body || {};
+  const entries = Array.isArray(b.items) ? b.items : b.items === undefined ? [b] : null;
+  const valid = (e) => Array.isArray(e?.terms) && e.terms.every((x) => typeof x === 'string') &&
+    typeof e.line === 'string' && e.line.trim();
+  if (!entries?.length || !entries.every(valid)) return res.status(400).json({ error: 'terms/line' });
+  const clean = entries.slice(0, 100).map((e) => ({ terms: e.terms.slice(0, 50).map((x) => x.slice(0, 300)), line: e.line.slice(0, 1000) }));
+  try {
+    res.json({ ok: true, counted: pool.seen(clean) });
+  } catch (e) {
+    log.warn(`pool/seen: ${e.code || e.message}`);
+    res.status(500).json({ error: 'pool_seen_failed' });
+  }
+});
 // /review/run and /review/last; the legacy POST /review (chat-style review) falls through below.
 app.use('/review', review.router);
 
