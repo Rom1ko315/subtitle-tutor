@@ -22,10 +22,10 @@
     return lo;
   }
 
-  function cueIndex({ lines, ends, maxEnds }, t) {
+  function cueIndex({ lines, ends, maxEnds }, t, early = EARLY, late = LATE) {
     if (!Number.isFinite(t)) return -1;
-    for (let i = firstAfter(lines, t, EARLY) - 1; i >= 0 && maxEnds[i] + LATE >= t; i--) {
-      if (ends[i] + LATE >= t) return i;
+    for (let i = firstAfter(lines, t, early) - 1; i >= 0 && maxEnds[i] + late >= t; i--) {
+      if (ends[i] + late >= t) return i;
     }
     return -1;
   }
@@ -36,9 +36,9 @@
     return { lines: lines.slice(start, index + 2), index: index - start };
   }
 
-  function markNeighbours(track, t) {
+  function markNeighbours(track, t, early, late) {
     const { lines, ends, maxEnds } = track;
-    const index = cueIndex(track, t);
+    const index = cueIndex(track, t, early, late);
     if (index >= 0) return { cue: lines[index], prev: lines[index - 1], next: lines[index + 1] };
     if (!Number.isFinite(t)) return {};
 
@@ -49,6 +49,29 @@
       if (ends[i] > ends[finished]) finished = i;
     }
     return { prev: lines[finished], next: lines[upcoming] };
+  }
+
+  function markTranscriptContext(track, t, graceSec = 2) {
+    let { cue, prev, next } = markNeighbours(track, t, 0, 0);
+    if (!cue && prev) {
+      const { lines, ends } = track;
+      const index = lines.indexOf(prev);
+      if (t > ends[index] + graceSec) return {};
+      cue = prev;
+      prev = lines[index - 1];
+      next = lines[index + 1];
+    }
+    return cue ? { cue: cue.text, prev: prev?.text || '', next: next?.text || '' } : {};
+  }
+
+  function sameMarkLine(a, b) {
+    const normalize = (text) => (typeof text === 'string' ? text : '').normalize('NFC').toLowerCase()
+      .replace(/ß/g, 'ss').replace(/ς/g, 'σ').replace(/\p{P}/gu, '').replace(/\s+/g, ' ').trim();
+    const context = ({ prev, cue, next }) => normalize([prev, cue, next].join(' '));
+    const contains = (full, part) => !!part && ` ${full} `.includes(` ${part} `);
+    const left = normalize(a.cue);
+    const right = normalize(b.cue);
+    return left === right || contains(context(a), right) || contains(context(b), left);
   }
 
   function mergeCueLines(lines, added) {
@@ -70,7 +93,8 @@
     return mergeCueLines(kept, added);
   }
 
-  const cues = { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines, replaceCueLines, covers };
+  const cues = { createCueTrack, cueIndex, neighbours, markNeighbours, markTranscriptContext, sameMarkLine,
+    mergeCueLines, replaceCueLines, covers };
   globalThis.ST_Cues = cues;
   if (typeof module !== 'undefined') module.exports = cues;
 })();

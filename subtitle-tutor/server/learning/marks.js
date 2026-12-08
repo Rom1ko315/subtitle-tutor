@@ -6,6 +6,7 @@ const { db } = require('./db');
 const router = express.Router();
 const kinds = new Set(['video', 'page', 'word']);
 const sources = new Set(['youtube', 'asr', 'track', 'dom', 'none']);
+const altSources = new Set(['youtube', 'youtube-asr']);
 const textFields = ['text', 'prev', 'next', 'videoId', 'channelId', 'channel', 'title', 'url', 'lang', 'term'];
 const insert = db.prepare(`
   INSERT INTO marks (created_at, kind, t, text, prev, next, source, video_id, channel_id, channel, title, url, lang, term, client_id)
@@ -15,6 +16,18 @@ const insert = db.prepare(`
 const byClientId = db.prepare('SELECT id FROM marks WHERE client_id = ?');
 const list = db.prepare('SELECT * FROM marks ORDER BY id DESC LIMIT ?');
 const unreviewed = db.prepare('SELECT * FROM marks WHERE reviewed_at IS NULL ORDER BY id DESC LIMIT ?');
+const [patchById, patchByClientId] = ['id', 'client_id'].map((column) => db.prepare(`
+  UPDATE marks SET
+    text = CASE WHEN COALESCE(TRIM(text), '') = '' THEN COALESCE($text, text) ELSE text END,
+    prev = CASE WHEN COALESCE(TRIM(text), '') = '' THEN COALESCE($prev, prev) ELSE prev END,
+    next = CASE WHEN COALESCE(TRIM(text), '') = '' THEN COALESCE($next, next) ELSE next END,
+    source = CASE WHEN COALESCE(TRIM(text), '') = '' THEN COALESCE($source, source) ELSE source END,
+    text_lang = CASE WHEN COALESCE(TRIM(text), '') = '' THEN COALESCE($textLang, text_lang) ELSE text_lang END,
+    alt_text = COALESCE(alt_text, $altText),
+    alt_source = CASE WHEN alt_text IS NULL THEN COALESCE($altSource, alt_source) ELSE alt_source END,
+    alt_lang = CASE WHEN alt_text IS NULL THEN COALESCE($altLang, alt_lang) ELSE alt_lang END
+  WHERE ${column} = $id
+`));
 
 const validTime = (value) => Number.isFinite(value) && value >= 0;
 const clean = (value, limit = 500) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -43,6 +56,41 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: 'Invalid mark' });
   }
   res.json({ ok: true, id: saveMark(mark) });
+});
+
+function patchMark(req, res, query, id) {
+  const { text, prev, next, source, lang, alt_text: altText, alt_source: altSource } = req.body || {};
+  const primary = text !== undefined || prev !== undefined || next !== undefined || source !== undefined;
+  const alternate = altText !== undefined || altSource !== undefined;
+  if ((!primary && !alternate) ||
+      (lang !== undefined && (typeof lang !== 'string' || lang.length > 32 || !/^[a-z]{2,8}(?:[-_][a-z0-9]{1,8})*$/i.test(lang))) ||
+      (primary && (!clean(text) || [prev, next].some((value) => value !== undefined && typeof value !== 'string') ||
+        (source !== undefined && source !== 'youtube-late'))) ||
+      (alternate && (!clean(altText) || !altSources.has(altSource)))) {
+    return res.status(400).json({ error: 'Invalid mark patch' });
+  }
+  const { changes } = query.run({
+    $id: id, $text: primary ? clean(text) : null,
+    $prev: prev === undefined ? null : clean(prev), $next: next === undefined ? null : clean(next),
+    $source: source ?? null, $altText: alternate ? clean(altText) : null, $altSource: altSource ?? null,
+    $textLang: primary ? lang ?? null : null, $altLang: alternate ? lang ?? null : null,
+  });
+  if (!changes) return res.status(404).json({ error: 'Mark not found' });
+  res.json({ ok: true });
+}
+
+router.patch('/client/:clientId', (req, res) => {
+  const { clientId } = req.params;
+  if (!validClientId(clientId)) return res.status(400).json({ error: 'Invalid mark ID' });
+  return patchMark(req, res, patchByClientId, clientId);
+});
+
+router.patch('/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!/^\d+$/.test(req.params.id) || !Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'Invalid mark ID' });
+  }
+  return patchMark(req, res, patchById, id);
 });
 
 router.get('/', (req, res) => {

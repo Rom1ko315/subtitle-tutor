@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCueTrack, cueIndex, neighbours, markNeighbours, mergeCueLines } = require('../../extension/lib/cues.js');
+const { createCueTrack, cueIndex, neighbours, markNeighbours, markTranscriptContext, sameMarkLine,
+  mergeCueLines } = require('../../extension/lib/cues.js');
 
 const lines = [
   { start: 1, end: 3.5, text: 'First' },
@@ -8,6 +9,39 @@ const lines = [
   { start: 8, end: 10, text: 'Third' },
 ];
 const track = createCueTrack(lines);
+
+test('mark transcript replies include neighbouring text for the current cue', () => {
+  assert.deepEqual(markTranscriptContext(track, 5), { cue: lines[1].text, prev: lines[0].text, next: lines[2].text });
+  assert.deepEqual(markTranscriptContext(track, lines[0].start), { cue: lines[0].text, prev: '', next: lines[1].text });
+  assert.deepEqual(markTranscriptContext(createCueTrack([]), 5), {});
+});
+
+test('marks in a pause use the last finished cue and its neighbours for up to two seconds', () => {
+  const end = 5;
+  const pauseTrack = createCueTrack([lines[0], { ...lines[1], end }, lines[2]]);
+  const expected = { cue: lines[1].text, prev: lines[0].text, next: lines[2].text };
+  for (const delay of [0.4, 1.9, 2]) {
+    assert.deepEqual(markTranscriptContext(pauseTrack, end + delay), expected);
+  }
+  assert.deepEqual(markTranscriptContext(pauseTrack, end + 2.5), {});
+  assert.deepEqual(markTranscriptContext(pauseTrack, end + 0.4, 0), {});
+  assert.deepEqual(markTranscriptContext(track, 7.95), expected);
+});
+
+test('mark alternates ignore case, punctuation, and different cue boundaries', () => {
+  for (const [a, b] of [
+    [{ cue: 'HELLO,   world!' }, { cue: 'Hello world.' }],
+    [{ cue: '«ПРИВЕТ, мир!»' }, { cue: 'Привет мир' }],
+    [{ cue: 'We got on the boat as the sun went down and left.' }, { cue: 'The sun went down.' }],
+    [{ cue: 'We got on the boat' }, { prev: 'Yesterday we got', cue: 'on the', next: 'boat again' }],
+    [{ prev: 'Они уже', cue: 'едут', next: 'домой.' }, { cue: 'Они уже едут домой!' }],
+  ]) {
+    assert.equal(sameMarkLine(a, b), true);
+    assert.equal(sameMarkLine(b, a), true);
+  }
+  assert.equal(sameMarkLine({ cue: 'The ferry sailed at noon' }, { cue: 'We missed the last bus' }), false);
+  assert.equal(sameMarkLine({ cue: 'Автобус ушёл' }, { cue: 'Поезд приехал' }), false);
+});
 
 test('selects by video time with inclusive early and late tolerances', () => {
   for (const [time, index] of [[0, -1], [0.899, -1], [.9, 0], [3.75, 0], [3.8, -1],

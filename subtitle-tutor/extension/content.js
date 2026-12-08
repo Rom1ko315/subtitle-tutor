@@ -553,7 +553,7 @@
   }
 
   // ---------------- subtitles over the video ----------------
-  const { createCueTrack, cueIndex, markNeighbours, mergeCueLines, replaceCueLines } = globalThis.ST_Cues;
+  const { createCueTrack, cueIndex, markNeighbours, sameMarkLine, mergeCueLines, replaceCueLines } = globalThis.ST_Cues;
   const { buildSentences, sentenceAt, nextToTranslate } = globalThis.ST_Sentences;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
@@ -1319,12 +1319,71 @@
     return window.getSelection()?.toString().trim() || '';
   }
 
+  function requestMarkLines(videoId, t, lateTextViaPlayer = false) {
+    const requestId = crypto.randomUUID();
+    return new Promise((resolve) => {
+      // An existing overlay or translation read may include a player-assisted request.
+      const timer = setTimeout(() => finish({ reason: 'timeout' }), 20_000);
+      function finish(result) {
+        clearTimeout(timer);
+        window.removeEventListener('message', onReply);
+        resolve(result);
+      }
+      function onReply(event) {
+        const reply = event.data;
+        if (event.source === window && reply?.__subtitleTutor === 'yt-mark-lines-result' &&
+            reply.videoId === videoId && reply.requestId === requestId) finish(reply);
+      }
+      window.addEventListener('message', onReply);
+      window.postMessage({ __subtitleTutor: 'yt-mark-lines', videoId, t, requestId,
+        ...(lateTextViaPlayer ? { lateTextViaPlayer } : {}) }, '*');
+    });
+  }
+
+  async function enrichVideoMark(mark, clientId, videoId) {
+    const sameVideo = () => youtubeId(new URL(location.href)) === videoId && !isYouTubeAd();
+    let reply = sameVideo() ? await requestMarkLines(videoId, mark.t) : { reason: 'changed' };
+    if (reply?.canUsePlayer === true && sameVideo()) {
+      const config = await chrome.runtime.sendMessage({ type: 'cs:mark-config' }).catch(() => null);
+      if (config?.lateTextViaPlayer === true && sameVideo()) {
+        reply = await requestMarkLines(videoId, mark.t, true);
+      } else if (config?.lateTextViaPlayer === false && reply.reason === 'empty') {
+        reply = { reason: 'flag_off' };
+      }
+    }
+    const text = typeof reply?.cue === 'string' ? reply.cue.trim() : '';
+    const lang = reply?.lang;
+    const validLang = typeof lang === 'string' && /^[a-z]{2,8}(?:[-_][a-z0-9]{1,8})*$/i.test(lang) && lang.length <= 32;
+    const reason = !sameVideo() ? 'changed' : text && !validLang ? 'wrong_lang' : reply?.reason || 'empty';
+    const found = reason === 'ok' && text;
+    send({ type: 'cs:mark-late-text', clientId, mark: mark.source, reason, source: found ? reply.source : 'none' });
+    if (!found) return;
+    let body;
+    if (mark.source === 'none') {
+      body = {
+        text, prev: typeof reply.prev === 'string' ? reply.prev : '',
+        next: typeof reply.next === 'string' ? reply.next : '', source: 'youtube-late', lang,
+      };
+    } else {
+      if (!['manual', 'asr'].includes(reply.kind) || sameMarkLine({ ...mark, cue: mark.text }, reply)) return;
+      body = { alt_text: text, alt_source: reply.kind === 'asr' ? 'youtube-asr' : 'youtube', lang };
+    }
+    await chrome.runtime.sendMessage({ type: 'cs:mark-patch', clientId, body });
+  }
+
   async function makeMark(key, video, selection) {
     if (!acceptMarkKey(key, performance.now())) return;
     const mark = video ? videoMark() : { kind: 'page', source: 'dom', url: location.href,
       title: document.title, lang: document.documentElement.lang, text: selection };
+    const youtubeVideoId = video && isYouTube && !isYouTubeAd() && ['none', 'asr'].includes(mark.source)
+      ? youtubeId(new URL(mark.url)) : null;
     const response = await chrome.runtime.sendMessage({ type: 'cs:mark', body: mark });
-    if (response?.ok) showMarkDot(video, mark.url);
+    if (response?.ok) {
+      showMarkDot(video, mark.url);
+      if (response.clientId && youtubeVideoId) {
+        void enrichVideoMark(mark, response.clientId, youtubeVideoId).catch(() => {});
+      }
+    }
     return response;
   }
 

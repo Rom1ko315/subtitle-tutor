@@ -38,9 +38,9 @@ async function localServerUrl() {
   return (settings?.server || DEFAULT_SERVER).replace(/\/+$/, '');
 }
 
-async function postLocal(route, body, timeout, server) {
+async function postLocal(route, body, timeout, server, method = 'POST') {
   return fetch((server || await localServerUrl()) + route, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
@@ -56,9 +56,9 @@ async function postLocalJson(route, body, timeout, server) {
   return json;
 }
 
-async function postQueuedJson(route, body) {
+async function postQueuedJson(route, body, method) {
   try {
-    const response = await postLocal(route, body, 10_000);
+    const response = await postLocal(route, body, 10_000, undefined, method);
     const action = queueResponseAction(response.status);
     if (action === 'ok') await response.arrayBuffer();
     else await response.body?.cancel().catch(() => {});
@@ -172,15 +172,36 @@ async function enqueueMark(body) {
   return { ok: true, clientId };
 }
 
+async function enqueueMarkPatch(clientId, body) {
+  const entry = { op: 'patch', queueId: crypto.randomUUID(), clientId, body };
+  const ok = await withMarkQueue(async (items) => {
+    if (items.length >= MAX_QUEUED_MARKS) return false;
+    await chrome.storage.session.set({ [MARK_QUEUE]: [...items, entry] });
+    return true;
+  });
+  if (ok) void flushMarkQueue();
+  return { ok };
+}
+
+async function markConfig() {
+  const response = await fetch((await localServerUrl()) + '/settings', { signal: AbortSignal.timeout(2000) });
+  if (!response.ok) return { lateTextViaPlayer: false };
+  const config = await response.json();
+  return { lateTextViaPlayer: config?.marks?.lateTextViaPlayer === true };
+}
+
 async function postQueuedMarks() {
   while (true) {
     const mark = await withMarkQueue((items) => items[0]);
     if (!mark) return;
-    const action = await postQueuedJson('/marks', mark);
+    const action = mark.op === 'patch'
+      ? await postQueuedJson('/marks/client/' + encodeURIComponent(mark.clientId), mark.body, 'PATCH')
+      : await postQueuedJson('/marks', mark);
     if (action === 'retry') return;
-    // The limit may have evicted this mark while its request was in flight.
+    // The limit may have evicted this entry while its request was in flight.
+    const key = mark.queueId ?? mark.clientId;
     await withMarkQueue((items) => chrome.storage.session.set({
-      [MARK_QUEUE]: items.filter(({ clientId }) => clientId !== mark.clientId),
+      [MARK_QUEUE]: items.filter((item) => (item.queueId ?? item.clientId) !== key),
     }));
   }
 }
@@ -341,6 +362,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.tab && msg.type === 'cs:mark' && msg.body) {
     enqueueMark(msg.body).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
+  }
+  if (sender.tab && msg.type === 'cs:mark-patch' && typeof msg.clientId === 'string' &&
+      /^[\w-]{1,128}$/.test(msg.clientId) && msg.body) {
+    enqueueMarkPatch(msg.clientId, msg.body).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (sender.tab && msg.type === 'cs:mark-config') {
+    markConfig().then(sendResponse, () => sendResponse({ lateTextViaPlayer: false }));
+    return true;
+  }
+  if (sender.tab && msg.type === 'cs:mark-late-text') {
+    const { clientId, mark, reason, source } = msg;
+    postLocal('/diag/mark-late-text', { clientId, mark, reason, source }, 5_000).catch(() => {});
+    return;
   }
   if (sender.tab && msg.type === 'cs:dictionary') {
     postLocalJson('/dictionary', msg.body, 28_000).then(sendResponse, () => sendResponse(null));

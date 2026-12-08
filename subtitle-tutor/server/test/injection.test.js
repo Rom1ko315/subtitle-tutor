@@ -13,8 +13,8 @@ test('panel recovery uses the manifest content script entry and its dependencies
   assert.equal(js.at(-1), 'content.js');
 });
 
-test('late YouTube injection loads the language helper before the MAIN-world script', () => {
+test('late YouTube injection loads the language and cue helpers before the MAIN-world script', () => {
   const injection = scriptInjection(manifest, 'yt_main.js', 42);
   assert.equal(injection.world, 'MAIN');
-  assert.deepEqual(injection.files, ['lib/yt-lang.js', 'yt_main.js']);
+  assert.deepEqual(injection.files, ['lib/yt-lang.js', 'lib/cues.js', 'yt_main.js']);
 });

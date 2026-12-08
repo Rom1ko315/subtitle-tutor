@@ -8,6 +8,7 @@
   window.__subtitleTutorYT = true;
 
   const { audioLanguage } = globalThis.ST_YtLang;
+  const { createCueTrack, markTranscriptContext } = globalThis.ST_Cues;
   let active = false;      // the side panel asked at least once -> follow navigation
   let lastVideo = null;
   let waiting = null;
@@ -173,8 +174,10 @@
     }
   }
 
+  const captionLanguage = (track) => track?.languageCode?.split(/[-_]/)[0].toLowerCase();
+
   function chooseTrack(tracks, audio) {
-    const lang = (t) => (t.languageCode || '').slice(0, 2);
+    const lang = captionLanguage;
     if (audio) {
       const same = tracks.filter((t) => lang(t) === audio);
       const pick = same.find((t) => t.kind !== 'asr') || same.find((t) => t.kind === 'asr');
@@ -195,26 +198,35 @@
     return pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
   }
 
+  const isEnglishCaption = (track) => /^en(?:-|$)/i.test(track.languageCode || '');
+  const trackKey = (videoId, track) => JSON.stringify([videoId, track.languageCode, track.kind, track.vssId]);
+  const MARK_DIRECT_COOLDOWN_MS = 60_000;
+
   async function fetchTrack(track) {
+    const signal = AbortSignal.timeout(6000);
+    const failed = (reason) => ({ lines: [], reason, retryAt: Date.now() + MARK_DIRECT_COOLDOWN_MS });
     try {
       const { baseUrl } = track;
       const url = /[?&]fmt=/.test(baseUrl) ? baseUrl : baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'fmt=json3';
-      const r = await origFetch(url, { credentials: 'include', signal: AbortSignal.timeout(6000) });
-      return parseAny(await r.text());
-    } catch {
-      return [];
+      const r = await origFetch(url, { credentials: 'include', signal });
+      const lines = r.ok === false ? [] : parseAny(await r.text());
+      return lines.length ? { lines, reason: 'ok' } : failed('empty');
+    } catch (error) {
+      return failed(signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'empty');
     }
   }
 
   // Serialize player-assisted requests so the panel and overlay cannot switch each other's track.
-  function fetchThroughPlayer(videoId, track) {
+  function fetchThroughPlayer(videoId, track, canUseTrack = () => true) {
     const run = playerRequests.then(() => new Promise((resolve) => {
       const p = player();
-      if (playerResponse()?.videoDetails?.videoId !== videoId || !p?.setOption) return resolve([]);
+      if (playerResponse()?.videoDetails?.videoId !== videoId || !canUseTrack() || !p?.setOption) {
+        return resolve({ lines: [], reason: 'empty' });
+      }
       let previous;
       try { previous = p.getOption?.('captions', 'track'); } catch {}
-      const timer = setTimeout(() => finish([]), 8000);
-      function finish(lines) {
+      const timer = setTimeout(() => finish([], 'timeout'), 8000);
+      function finish(lines, reason = 'ok') {
         clearTimeout(timer);
         waiting = null;
         if (playerResponse()?.videoDetails?.videoId === videoId) {
@@ -223,23 +235,23 @@
             else p.unloadModule?.('captions');
           } catch {}
         }
-        resolve(lines);
+        resolve({ lines, reason });
       }
       waiting = { videoId, track, finish };
       try {
         p.loadModule?.('captions');
         p.setOption('captions', 'track', { languageCode: track.languageCode, kind: track.kind });
       } catch {
-        finish([]);
+        finish([], 'empty');
       }
     }));
-    playerRequests = run.catch(() => []);
+    playerRequests = run.catch(() => {});
     return run;
   }
 
-  async function readTrack(videoId, track) {
-    const lines = await fetchTrack(track);
-    return lines.length ? lines : fetchThroughPlayer(videoId, track);
+  async function readTrack(videoId, track, pendingDirect) {
+    const result = await (pendingDirect || fetchTrack(track));
+    return result.lines.length ? result : fetchThroughPlayer(videoId, track);
   }
 
   let retryTimer = null;
@@ -263,12 +275,13 @@
     lastVideo = videoId;
     const track = chooseTrack(tracks, audioLang(pr));
     const lang = (track.languageCode || '').slice(0, 2);
-    const lines = await readTrack(videoId, track);
+    const { lines } = await readTrack(videoId, track);
     if (lines.length) post({ videoId, lang, kind: track.kind || 'manual', lines });
     else post({ videoId, lines: [], error: 'need_cc' });
   }
 
   let overlayCaptionRead;
+  let translationCaptionRead;
   async function loadOverlay(videoId, requestId, translation = false, attempt = 0) {
     const reply = (payload) => window.postMessage({
       __subtitleTutor: translation ? 'yt-translation-transcript' : 'yt-overlay-transcript',
@@ -282,21 +295,127 @@
       return;
     }
     const track = translation ? chooseTrack(tracks, audioLang(response)) :
-      tracks.find((t) => /^en(?:-|$)/i.test(t.languageCode || '') && t.kind !== 'asr');
+      tracks.find((t) => isEnglishCaption(t) && t.kind !== 'asr');
     const lang = track?.languageCode?.slice(0, 2).toLowerCase();
     if (translation && lang !== 'en' && lang !== 'ru') {
       return reply({ error: track ? 'unsupported_language' : 'no_captions' });
     }
     if (!track) return reply({ error: 'no_english_author_captions' });
-    const key = JSON.stringify([videoId, track.languageCode, track.kind, track.vssId]);
-    // A fallback track can be the same author track the overlay is already loading.
-    const promise = overlayCaptionRead?.key === key ? overlayCaptionRead.promise : readTrack(videoId, track).catch(() => []);
-    if (!translation) overlayCaptionRead = { key, promise };
-    const lines = await promise;
-    if (!lines.length && overlayCaptionRead?.promise === promise) overlayCaptionRead = null;
+    const key = trackKey(videoId, track);
+    // Both callers can need the same author track, including while its read is pending.
+    const markRead = markCaptionReads.get(videoId);
+    let read = [overlayCaptionRead, translationCaptionRead].find((item) => item?.key === key);
+    if (!read) {
+      const direct = (markRead?.key === key && markRead.direct) || fetchTrack(track);
+      read = {
+        key, videoId, track, direct,
+        promise: readTrack(videoId, track, direct).catch(() => ({ lines: [], reason: 'empty' })),
+      };
+    }
+    if (translation) translationCaptionRead = read;
+    else overlayCaptionRead = read;
+    const { lines } = await read.promise;
+    if (!lines.length) {
+      if (overlayCaptionRead === read) overlayCaptionRead = null;
+      if (translationCaptionRead === read) translationCaptionRead = null;
+    }
     if (currentVideoId() !== videoId) return reply({ error: 'video_changed' });
     if (!lines.length) return reply({ error: 'need_cc' });
     reply({ lang: translation ? lang : track.languageCode, kind: track.kind || 'manual', lines });
+  }
+
+  const markCaptionReads = new Map();
+  const directFailures = new Map();
+
+  function rememberMarkRead(videoId, read) {
+    markCaptionReads.delete(videoId);
+    markCaptionReads.set(videoId, read);
+    while (markCaptionReads.size > 3) markCaptionReads.delete(markCaptionReads.keys().next().value);
+  }
+
+  function pruneDirectFailures() {
+    const now = Date.now();
+    for (const [videoId, { retryAt }] of directFailures) {
+      if (retryAt <= now) directFailures.delete(videoId);
+    }
+  }
+
+  function rememberDirectFailure(videoId, { reason, retryAt }) {
+    if (retryAt > Date.now() && retryAt > (directFailures.get(videoId)?.retryAt ?? 0)) {
+      directFailures.set(videoId, { reason, retryAt });
+    }
+  }
+
+  function readMarkDirect(videoId, read) {
+    if (read.direct) return read.direct;
+    const failed = directFailures.get(videoId);
+    if (failed) return { lines: [], reason: failed.reason };
+    read.direct = fetchTrack(read.track).then((result) => {
+      if (!result.lines.length) {
+        rememberDirectFailure(videoId, result);
+        delete read.direct;
+      }
+      return result;
+    });
+    return read.direct;
+  }
+
+  function spokenLanguage(response) {
+    return audioLang(response) || captionLanguage(chooseTrack(captionTracks(response)));
+  }
+
+  async function loadMarkLines({ videoId, t, requestId, lateTextViaPlayer }) {
+    const reply = (reason, payload) => window.postMessage({
+      __subtitleTutor: 'yt-mark-lines-result', videoId, requestId, source: 'none', reason, ...payload,
+    }, '*');
+    const response = playerResponse();
+    if (currentVideoId() !== videoId) return reply('changed');
+    const changed = () => currentVideoId() !== videoId ||
+      playerResponse()?.videoDetails?.videoId !== videoId;
+    const tracks = captionTracks(response);
+    if (!tracks.length) return reply('no_track');
+
+    const spoken = spokenLanguage(response);
+    const sameLanguage = (track) => spoken && captionLanguage(track) === spoken;
+    const stillSpoken = () => spokenLanguage(playerResponse()) === spoken;
+    const shared = [translationCaptionRead, overlayCaptionRead].find((read) =>
+      read?.videoId === videoId && sameLanguage(read.track));
+
+    function replyFrom(result, track, source) {
+      if (changed()) return reply('changed');
+      if (!stillSpoken()) return reply('wrong_lang');
+      if (!result.lines.length) return reply(result.reason);
+      result.cues ??= createCueTrack(result.lines.filter((line) => Number.isFinite(line.start)).sort((a, b) => a.start - b.start));
+      const context = markTranscriptContext(result.cues, t);
+      if (!context.cue) return reply('no_cue');
+      return reply('ok', { ...context, source, lang: track.languageCode, kind: track.kind === 'asr' ? 'asr' : 'manual' });
+    }
+    if (shared) {
+      const result = await shared.promise;
+      if (!result.lines.length) rememberDirectFailure(videoId, await shared.direct);
+      return replyFrom(result, shared.track, 'reuse');
+    }
+
+    const track = chooseTrack(tracks.filter(sameLanguage), spoken);
+    if (!track) return reply('wrong_lang');
+    const key = trackKey(videoId, track);
+    let read = markCaptionReads.get(videoId);
+    if (read?.key !== key) read = { key, track };
+    rememberMarkRead(videoId, read);
+    pruneDirectFailures();
+    const direct = await readMarkDirect(videoId, read);
+    if (changed()) return reply('changed');
+    if (!stillSpoken()) return reply('wrong_lang');
+    if (direct.lines.length) return replyFrom(direct, track, 'direct');
+    // Only the isolated script can read the local setting after the direct request comes up empty.
+    if (lateTextViaPlayer !== true) return reply(direct.reason, { canUsePlayer: true });
+    read.player ??= fetchThroughPlayer(videoId, track, stillSpoken)
+      .catch(() => ({ lines: [], reason: 'empty' }))
+      .then((result) => {
+        if (!result.lines.length) delete read.player;
+        return result;
+      });
+    return replyFrom(await read.player, track, 'player');
   }
 
   window.addEventListener('message', (e) => {
@@ -312,8 +431,15 @@
     if (e.data?.__subtitleTutor === 'yt-translation-request') {
       void loadOverlay(e.data.videoId, e.data.requestId, true);
     }
+    if (e.data?.__subtitleTutor === 'yt-mark-lines' && typeof e.data.videoId === 'string' &&
+        typeof e.data.requestId === 'string' && Number.isFinite(e.data.t)) {
+      void loadMarkLines(e.data);
+    }
   });
   document.addEventListener('yt-navigate-finish', () => {
+    const videoId = currentVideoId();
+    if (videoId) rememberMarkRead(videoId, markCaptionReads.get(videoId));
+    pruneDirectFailures();
     publishMeta();
     if (active) setTimeout(() => load(false), 800);
   });

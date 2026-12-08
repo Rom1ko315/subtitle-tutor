@@ -11,7 +11,8 @@
     "excludeChannels": []
   },
   "marks": {
-    "tabCaptureLagSec": 3
+    "tabCaptureLagSec": 3,
+    "lateTextViaPlayer": false
   },
   "features": {
     "companionMode": false,

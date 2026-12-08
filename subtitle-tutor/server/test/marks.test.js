@@ -30,7 +30,7 @@ before(async () => {
   legacyDb.close();
   ({ app } = require('../server'));
   ({ db } = require('../learning/db'));
-  migratedRow = db.prepare('SELECT id, kind, text, client_id FROM marks WHERE id = 9').get();
+  migratedRow = db.prepare('SELECT id, kind, text, client_id, alt_text, alt_source, text_lang, alt_lang FROM marks WHERE id = 9').get();
   lm = require('../lmstudio');
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -45,10 +45,10 @@ after(async () => {
   if (tmp) await fs.rm(tmp, { recursive: true, force: true });
 });
 
-async function request(route, body, status = 200) {
+async function request(route, body, status = 200, method = 'POST') {
   const options = { signal: AbortSignal.timeout(5000) };
   if (body !== undefined) Object.assign(options, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const response = await fetch(url + route, options);
   const json = await response.json();
@@ -109,7 +109,10 @@ test('the actual ephemeral listener rejects foreign Host headers even without Or
 });
 
 test('migrates existing marks and deduplicates concurrent retries by client ID', async () => {
-  assert.deepEqual({ ...migratedRow }, { id: 9, kind: 'page', text: 'Existing mark', client_id: null });
+  assert.deepEqual({ ...migratedRow }, {
+    id: 9, kind: 'page', text: 'Existing mark', client_id: null, alt_text: null, alt_source: null,
+    text_lang: null, alt_lang: null,
+  });
   const mark = { ...video, clientId: 'video-one' };
   const [first, retry] = await Promise.all([request('/marks', mark), request('/marks', mark)]);
   assert.equal(first.ok, true);
@@ -132,7 +135,8 @@ test('stores the mark metadata and caps cue text at 500 characters', async () =>
     id, created_at: row.created_at, kind: video.kind, t: video.t, text: 'a'.repeat(500),
     prev: video.prev, next: video.next, source: video.source, video_id: video.videoId,
     channel_id: video.channelId, channel: video.channel, title: video.title, url: video.url,
-    lang: video.lang, term: '', reviewed_at: null, review_id: null,
+    lang: video.lang, term: '', reviewed_at: null, review_id: null, alt_text: null, alt_source: null,
+    text_lang: null, alt_lang: null,
   });
 });
 
@@ -144,6 +148,71 @@ test('saves video marks without captions and page selections without playback ti
     { kind: 'page', t: null, text: 'Selected sentence', source: 'dom' },
     { kind: 'video', t: 0, text: '', source: 'none' },
   ]);
+});
+
+test('PATCH fills a blind mark by client ID and preserves the first fill', async () => {
+  const { id } = await request('/marks', {
+    ...video, clientId: 'blind-mark', text: '', prev: '', next: '', source: 'none',
+  });
+  const fill = { text: 'Поздняя реплика', prev: 'До', next: 'После', source: 'youtube-late' };
+  assert.deepEqual(await request('/marks/client/blind-mark', { ...fill, lang: 'ru' }, 200, 'PATCH'), { ok: true });
+  await request('/marks/' + id, { ...fill, text: 'Replacement', prev: '', next: '', lang: 'en' }, 200, 'PATCH');
+  const { marks: [row] } = await request('/marks');
+  const { text, prev, next, source, text_lang, t, url, lang } = row;
+  assert.deepEqual({ text, prev, next, source, text_lang, t, url, lang }, {
+    ...fill, text_lang: 'ru', t: video.t, url: video.url, lang: video.lang,
+  });
+});
+
+test('PATCH preserves ASR context and accepts one alternate via either identifier', async () => {
+  const mark = { ...video, text: 'Текущая реплика', lang: 'ru', source: 'asr', clientId: 'asr-mark' };
+  const { id } = await request('/marks', mark);
+  const alternate = { alt_text: 'Другая реплика', alt_source: 'youtube-asr' };
+  assert.deepEqual(await request('/marks/' + id, {
+    text: 'Overwrite', prev: '', next: '', source: 'youtube-late', ...alternate, lang: 'ru-RU',
+  }, 200, 'PATCH'), { ok: true });
+  await request('/marks/client/asr-mark', { alt_text: 'Changed', alt_source: 'youtube', lang: 'en' }, 200, 'PATCH');
+  const { marks: [row] } = await request('/marks');
+  const { text, prev, next, source, alt_text, alt_source, alt_lang, text_lang, lang } = row;
+  assert.deepEqual({ text, prev, next, source, alt_text, alt_source, alt_lang, text_lang, lang }, {
+    text: mark.text, prev: mark.prev, next: mark.next, source: 'asr', ...alternate,
+    alt_lang: 'ru-RU', text_lang: null, lang: 'ru',
+  });
+});
+
+test('PATCH handles legacy null text and rejects invalid patches and missing marks', async () => {
+  db.prepare("INSERT INTO marks (id, kind, t) VALUES (9, 'video', 2)").run();
+  await request('/marks/9', { alt_text: '   ', alt_source: 'youtube' }, 400, 'PATCH');
+  await request('/marks/9', { alt_text: 'Alternate' }, 400, 'PATCH');
+  await request('/marks/9', { text: 'Fill', next: [] }, 400, 'PATCH');
+  await request('/marks/9', { text: 'Fill', source: 'youtube', lang: 'en' }, 400, 'PATCH');
+  await request('/marks/9', { text: 'Fill', source: 'youtube-late', lang: {} }, 400, 'PATCH');
+  await request('/marks/9', { source: 'youtube-late' }, 400, 'PATCH');
+  await request('/marks/9', { text: 'Fill', source: 'youtube-late' }, 200, 'PATCH');
+  const { marks: [row] } = await request('/marks');
+  assert.equal(row.text, 'Fill');
+  assert.equal(row.alt_text, null);
+  await request('/marks/client/missing', { text: 'Fill' }, 404, 'PATCH');
+  await request('/marks/10', { text: 'Fill' }, 404, 'PATCH');
+});
+
+test('mark diagnostics validate and record a reason, mark type, source and client ID', async (t) => {
+  const diag = require('../diag');
+  const record = t.mock.method(diag, 'record', () => {});
+  const payload = { source: 'none', reason: 'wrong_lang', mark: 'asr', clientId: 'diag-mark' };
+  for (const [body, status] of [
+    [{ ...payload, reason: 'unexpected' }, 400],
+    [{ ...payload, mark: 'youtube' }, 400],
+    [{ ...payload, clientId: '' }, 400],
+    [{ ...payload, source: 'unexpected' }, 400],
+    [payload, 204],
+  ]) {
+    const response = await fetch(url + '/diag/mark-late-text', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status);
+  }
+  assert.deepEqual(record.mock.calls.map(({ arguments: args }) => args), [['mark-late-text', payload]]);
 });
 
 test('applies the newest-first limit after filtering out reviewed marks', async () => {

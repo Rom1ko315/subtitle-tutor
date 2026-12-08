@@ -35,7 +35,7 @@
     {
       "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"],
       "all_frames": true,
-      "js": ["lib/yt-lang.js", "yt_main.js"],
+      "js": ["lib/yt-lang.js", "lib/cues.js", "yt_main.js"],
       "world": "MAIN",
       "run_at": "document_start"
     }

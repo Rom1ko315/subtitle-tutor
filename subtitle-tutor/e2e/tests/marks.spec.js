@@ -5,6 +5,164 @@ const { launchWithExtension, openVideo, readOverlay, seek, test, waitForIframeOw
 const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
   r.path === '/marks' && r.method === 'POST' && r.body);
 
+test('a blind YouTube mark is saved before its late caption patch', async ({ extension, staticServer, fakeServer }) => {
+  const videoId = 'M4rkFixture';
+  const url = 'https://www.youtube.com/video.html?v=' + videoId;
+  const captions = { cue: 'The marked caption.', prev: 'Before the mark.', next: 'After the mark.' };
+  // Serve only the local fixture under a YouTube URL so the production content path runs.
+  await extension.context.route('https://www.youtube.com/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (!['/video.html', '/media/en-short.webm'].includes(pathname)) return route.abort();
+    await route.fulfill({ response: await extension.context.request.get(staticServer.url + pathname) });
+  });
+  await extension.context.addInitScript(({ videoId, captions }) => {
+    window.markLineRequests = [];
+    window.addEventListener('message', (event) => {
+      const request = event.data;
+      if (event.source !== window || request?.__subtitleTutor !== 'yt-mark-lines') return;
+      event.stopImmediatePropagation();
+      window.markLineRequests.push(request);
+      window.postMessage({
+        __subtitleTutor: 'yt-mark-lines-result', videoId, requestId: request.requestId,
+        ...(request.t > 3 ? { source: 'none', reason: 'empty', canUsePlayer: true } :
+          { ...captions, lang: 'en', kind: 'manual', source: 'direct', reason: 'ok' }),
+      }, '*');
+    }, true);
+  }, { videoId, captions });
+  const { page, video } = await openVideo(extension, url);
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  await seek(video, 2);
+  expect((await readOverlay(cdp)).cue).toBe('');
+  await page.bringToFront();
+  await page.keyboard.press('Alt+m');
+
+  const markCalls = () => fakeServer.requests.filter(({ path }) => path === '/marks' || path.startsWith('/marks/client/'));
+  await expect.poll(() => markCalls().map(({ method, status }) => [method, status])).toEqual([['POST', 200], ['PATCH', 200]]);
+  const [saved, filled] = markCalls();
+  expect(saved.body).toMatchObject({ kind: 'video', t: 2, text: '', source: 'none', url, clientId: expect.any(String) });
+  expect(filled.path).toBe('/marks/client/' + saved.body.clientId);
+  expect(filled.body).toEqual({ text: captions.cue, prev: captions.prev, next: captions.next, source: 'youtube-late', lang: 'en' });
+  await expect.poll(() => fakeServer.requests.filter(({ path }) => path === '/diag/mark-late-text').map(({ body }) => body))
+    .toEqual([{ source: 'direct', reason: 'ok', mark: 'none', clientId: saved.body.clientId }]);
+  expect(await page.evaluate(() => window.markLineRequests)).toEqual([
+    { __subtitleTutor: 'yt-mark-lines', videoId, t: 2, requestId: expect.any(String) },
+  ]);
+  expect((await readOverlay(cdp)).cue).toBe('');
+  await expect(page).toHaveURL(url);
+
+  await seek(video, 5);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => fakeServer.requests.filter(({ path }) => path === '/diag/mark-late-text').length).toBe(2);
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(2);
+  const secondMark = savedMarks(fakeServer)[1].body;
+  expect(fakeServer.requests.filter(({ path }) => path === '/diag/mark-late-text')[1].body)
+    .toEqual({ source: 'none', reason: 'flag_off', mark: 'none', clientId: secondMark.clientId });
+  expect(await page.evaluate(() => window.markLineRequests.length)).toBe(2);
+  expect(markCalls().map(({ method }) => method)).toEqual(['POST', 'PATCH', 'POST']);
+});
+
+test('Russian audio fills blind and ASR marks from Russian captions, ignoring the English dub', async ({
+  extension, staticServer, fakeServer,
+}) => {
+  const videoId = 'M4rkRussian';
+  const url = 'https://www.youtube.com/video.html?v=' + videoId;
+  const asr = [
+    { start: 1, end: 3.5, text: 'Я видел, как они уехали вчера вечером.', lang: 'ru' },
+    { start: 4, end: 6, text: 'Мы пришли на остановку утром.', lang: 'ru' },
+  ];
+  const captions = ['Они уехали вчера вечером!', 'Поезд остановился на пустой станции.'];
+  const timedText = [];
+  await extension.context.route('https://www.youtube.com/**', async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/timedtext') {
+      const lang = searchParams.get('lang');
+      timedText.push(lang);
+      return route.fulfill({ json: { events: asr.map(({ start, end }, i) => ({
+        tStartMs: start * 1000, dDurationMs: (end - start) * 1000,
+        segs: [{ utf8: lang === 'ru' ? captions[i] : 'English dub' }],
+      })) } });
+    }
+    if (!['/video.html', '/media/en-short.webm'].includes(pathname)) return route.abort();
+    await route.fulfill({ response: await extension.context.request.get(staticServer.url + pathname) });
+  });
+  await extension.context.addInitScript((videoId) => {
+    window.ytInitialPlayerResponse = {
+      videoDetails: { videoId, channelId: 'test-channel' },
+      captions: { playerCaptionsTracklistRenderer: {
+        audioTracks: [{ audioTrackId: 'ru.1' }],
+        captionTracks: ['en', 'ru'].map((lang) => ({
+          languageCode: lang, kind: 'asr', baseUrl: '/api/timedtext?v=' + videoId + '&lang=' + lang,
+        })),
+      } },
+    };
+  }, videoId);
+  const { page, video } = await openVideo(extension, url);
+  const patches = () => fakeServer.requests.filter(({ method, path }) => method === 'PATCH' && path.startsWith('/marks/client/'));
+  const diagnostics = () => fakeServer.requests.filter(({ path }) => path === '/diag/mark-late-text').map(({ body }) => body);
+  await page.bringToFront();
+  await seek(video, 2);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => patches().map(({ body }) => body)).toEqual([
+    { text: captions[0], prev: '', next: captions[1], source: 'youtube-late', lang: 'ru' },
+  ]);
+  await extension.sw.evaluate(async ({ url, lines }) => {
+    const tab = (await chrome.tabs.query({})).find((candidate) => candidate.url === url);
+    await chrome.tabs.sendMessage(tab.id, { type: 'mark:capture-lines', url, lines, lag: 0 }, { frameId: 0 });
+  }, { url, lines: asr });
+
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => diagnostics().length).toBe(2);
+  await seek(video, 5);
+  await page.keyboard.press('Alt+m');
+  await expect.poll(() => patches().length).toBe(2);
+  await expect.poll(() => diagnostics().length).toBe(3);
+  const [blind, same, different] = savedMarks(fakeServer).map(({ body }) => body);
+  expect([blind.source, same.source, different.source]).toEqual(['none', 'asr', 'asr']);
+  expect(same.text).toBe(asr[0].text);
+  expect(different.text).toBe(asr[1].text);
+  expect(patches()[1]).toMatchObject({
+    path: '/marks/client/' + different.clientId,
+    body: { alt_text: captions[1], alt_source: 'youtube-asr', lang: 'ru' },
+  });
+  expect(diagnostics()).toEqual([blind, same, different].map(({ clientId, source: mark }) =>
+    ({ clientId, mark, reason: 'ok', source: 'direct' })));
+  expect(timedText).toEqual(['ru']);
+});
+
+test('Russian-layout Alt+C, Alt+T and Alt+M use the physical key codes', async ({ extension, staticServer, fakeServer }) => {
+  const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
+  const cdp = await extension.context.newCDPSession(page);
+  await cdp.send('DOM.enable', { includeWhitespace: 'all' });
+  await page.evaluate(() => {
+    window.layoutKeys = [];
+    window.addEventListener('keydown', ({ code, key, altKey, isTrusted }) => {
+      window.layoutKeys.push({ code, key, altKey, isTrusted });
+    }, true);
+  });
+  async function press(code, key) {
+    // CDP gives the page a trusted KeyboardEvent with a layout-independent code.
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: 1, code, key });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 1, code, key });
+  }
+
+  await seek(video, 2);
+  expect((await readOverlay(cdp)).cue).toBe('');
+  await press('KeyC', 'с');
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ cue: streamLines[0].text, translation: '' });
+  await press('KeyT', 'е');
+  await expect.poll(() => readOverlay(cdp)).toMatchObject({ translation: 'RU: ' + streamLines[0].text });
+  await press('KeyM', 'ь');
+  await expect.poll(() => savedMarks(fakeServer).map(({ body }) => body)).toMatchObject([
+    { kind: 'video', t: 2, text: streamLines[0].text },
+  ]);
+  expect(await page.evaluate(() => window.layoutKeys)).toEqual([
+    { code: 'KeyC', key: 'с', altKey: true, isTrusted: true },
+    { code: 'KeyT', key: 'е', altKey: true, isTrusted: true },
+    { code: 'KeyM', key: 'ь', altKey: true, isTrusted: true },
+  ]);
+});
+
 test('panel recovery injects mark dependencies into an already open video tab', async ({ staticServer, fakeServer }) => {
   const url = staticServer.url + '/video.html';
   const extension = await launchWithExtension({ skipDeclarativeContentAt: url });

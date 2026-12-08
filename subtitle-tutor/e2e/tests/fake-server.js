@@ -25,6 +25,7 @@ async function startFakeServer() {
   const streamJobs = new Map();
   const unavailable = new Set();
   const translationReplies = new Map();
+  const markIds = new Map();
   let cues = streamLines;
   let nextMarkId = 1;
   const server = http.createServer(async (req, res) => {
@@ -65,8 +66,18 @@ async function startFakeServer() {
           res.writeHead(400).end(JSON.stringify({ error: 'Invalid mark' }));
           return;
         }
-        if (req.method === 'POST') response = { ok: true, id: nextMarkId++ };
-        else if (req.method === 'GET') response = { marks: [] };
+        if (req.method === 'POST') {
+          const clientId = record.body?.clientId;
+          const id = markIds.get(clientId) ?? nextMarkId++;
+          if (clientId) markIds.set(clientId, id);
+          response = { ok: true, id };
+        } else if (req.method === 'GET') response = { marks: [] };
+        break;
+      case '/diag/mark-late-text':
+        res.writeHead(204).end();
+        return;
+      case '/settings':
+        response = { marks: { lateTextViaPlayer: false } };
         break;
       case '/stream/push':
         streamJobs.set(record.body.videoId, Math.max(streamJobs.get(record.body.videoId) || 0, record.body.end));
@@ -111,6 +122,10 @@ async function startFakeServer() {
       case '/translate/reset':
         response = { ok: true, lines: 1, sentences: 0 };
         break;
+    }
+    if (req.method === 'PATCH' && path.startsWith('/marks/client/') &&
+        markIds.has(path.slice('/marks/client/'.length))) {
+      response = { ok: true };
     }
     if (!response) {
       res.writeHead(404).end(JSON.stringify({ error: 'Unknown route' }));

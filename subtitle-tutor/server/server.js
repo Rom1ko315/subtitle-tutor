@@ -43,7 +43,7 @@ app.use((req, res, next) => {
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'content-type');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
@@ -468,6 +468,16 @@ app.post('/lmstudio/apply', wrap(async (req, res) => {
 app.post('/diag/client', (req, res) => {
   diag.client(req.body || {});
   res.json({ ok: true });
+});
+
+app.post('/diag/mark-late-text', (req, res) => {
+  const { clientId, mark, reason, source } = req.body || {};
+  if (typeof clientId !== 'string' || !/^[\w-]{1,128}$/.test(clientId) ||
+      !['none', 'asr'].includes(mark) ||
+      !['ok', 'no_track', 'empty', 'no_cue', 'changed', 'timeout', 'wrong_lang', 'flag_off'].includes(reason) ||
+      !['reuse', 'direct', 'player', 'none'].includes(source)) return res.sendStatus(400);
+  diag.record('mark-late-text', { clientId, mark, reason, source });
+  res.sendStatus(204);
 });
 
 app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload({ explicit: true }) })));

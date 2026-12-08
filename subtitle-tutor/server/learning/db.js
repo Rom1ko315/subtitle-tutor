@@ -61,8 +61,9 @@ CREATE TABLE IF NOT EXISTS test_state (target TEXT PRIMARY KEY, state TEXT, upda
 
 db.exec('BEGIN IMMEDIATE');
 try {
-  if (!db.prepare('PRAGMA table_info(marks)').all().some(({ name }) => name === 'client_id')) {
-    db.exec('ALTER TABLE marks ADD COLUMN client_id TEXT');
+  const markColumns = new Set(db.prepare('PRAGMA table_info(marks)').all().map(({ name }) => name));
+  for (const column of ['client_id', 'alt_text', 'alt_source', 'text_lang', 'alt_lang']) {
+    if (!markColumns.has(column)) db.exec(`ALTER TABLE marks ADD COLUMN ${column} TEXT`);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS marks_client_id ON marks(client_id)');
   db.exec('COMMIT');
