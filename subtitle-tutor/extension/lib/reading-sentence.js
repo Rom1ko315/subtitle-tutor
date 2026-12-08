@@ -9,19 +9,21 @@
     /(?<!\p{L})[тТ]\.\s*[дДпП]\.(?=\s+[\p{Ll}\p{N}])|(?<!\p{L})[тТ]\.(?=\s*[дДпП]\.)/gu,
   ];
 
-  // Collapse layout whitespace and map the selection offsets into the collapsed text.
-  function collapse(text, start, end) {
-    let out = '';
-    let from = 0;
-    let to = 0;
-    for (let i = 0; i <= text.length; i++) {
-      if (i === start) from = out.length;
-      if (i === end) to = out.length;
-      if (i === text.length) break;
-      if (!/\s/u.test(text[i])) out += text[i];
-      else if (out && !out.endsWith(' ')) out += ' ';
-    }
-    return { text: out, start: from, end: to };
+  const WINDOW = 2000;
+  const squeeze = (text) => text.replace(/\s+/gu, ' ');
+
+  // Cut a window around the selection (a block may be a whole book), then collapse layout
+  // whitespace in linear time and map the selection offsets into the collapsed text.
+  function collapse(raw, start, end) {
+    const from = Math.max(0, start - WINDOW);
+    const to = Math.min(raw.length, Math.min(end, start + WINDOW) + WINDOW);
+    const text = raw.slice(from, to);
+    const selEnd = Math.min(end, to) - from;
+    return {
+      text: squeeze(text),
+      start: squeeze(text.slice(0, start - from)).length,
+      end: squeeze(text.slice(0, selEnd)).length,
+    };
   }
 
   function sentenceEnds(text) {
