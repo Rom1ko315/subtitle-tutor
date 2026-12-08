@@ -70,7 +70,7 @@ test('startup migrates legacy vocab once and keeps the file byte-identical', asy
   }
   assert.deepEqual(await request('/pool'), rows);
   assert.deepEqual(await fs.readFile(vocabFile), vocabBytes);
-  assert.deepEqual(pool.counts(), { active: 2, total: 2 });
+  assert.deepEqual(pool.counts(), { active: 2, total: 2, retired: 0 });
   assert.equal(pool.retireAfter, 8);
 });
 
