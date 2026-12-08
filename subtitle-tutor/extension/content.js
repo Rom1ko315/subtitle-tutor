@@ -1121,19 +1121,25 @@
     video.translating = null;
     if (generation === translationGeneration && isCurrentSubtitleVideo(video) && video.sentenceMode === mode) {
       if (typeof result?.translation === 'string') {
-        done.set(index, result.translation.trim());
+        const translation = result.translation.trim();
+        if (translation || !done.get(index)) {
+          done.set(index, translation);
+          if (!result.unsure) unsure.delete(index);
+        }
         retryAt.delete(index);
         failures.delete(index);
         if (result.unsure) {
           if (!unsure.has(index)) retryAt.set(index, Date.now() + TRANSLATION_RETRY_MS);
           unsure.add(index);
-        } else unsure.delete(index);
+        }
       } else {
         const failuresForSentence = (failures.get(index) || 0) + 1;
         if (result?.status === 400 || failuresForSentence > MAX_SENTENCE_RETRIES) {
-          done.set(index, '');
+          if (!done.get(index)) {
+            done.set(index, '');
+            unsure.delete(index);
+          }
           retryAt.delete(index);
-          unsure.delete(index);
           failures.delete(index);
         } else {
           failures.set(index, failuresForSentence);

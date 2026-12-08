@@ -232,6 +232,35 @@ for (const [from, to, sources, targets] of [['en', 'ru', english, russian], ['ru
     });
   }
 
+  for (const [label, replies] of [
+    ['empty result', [{ translation: '', unsure: false }]],
+    ['empty unsure result', [{ translation: '', unsure: true }]],
+    ['HTTP 400', [{ status: 400 }]],
+    ['exhausted retries', [null, null, null]],
+  ]) {
+    test(`${from}>${to}: keeps the displayed unsure translation after ${label}`, async () => {
+      const { translations, clock, load, paint } = harness(from, sources.slice(0, 2));
+      const mode = load();
+      paint(0);
+      translations[0].reply({ translation: targets[0], unsure: true });
+      await settle();
+      for (const [i, reply] of replies.entries()) {
+        clock.now = 20_000 * (i + 1);
+        assert.equal(paint(0), targets[0]);
+        const request = translations[i + 1];
+        assert.equal(request.message.text, sources[0]);
+        if (reply) request.reply(reply);
+        else request.reject(new Error('message dropped'));
+        await settle();
+        assert.equal(mode.done.get(0), targets[0]);
+      }
+      assert.equal(mode.retryAt.has(0), false);
+      assert.equal(paint(0), targets[0]);
+      assert.equal(translations.at(-1).message.text, sources[1]);
+      assert.deepEqual(translations.at(-1).message.before, []);
+    });
+  }
+
   test(`${from}>${to}: clamps sentence payloads at word boundaries and sends metadata and the next sentence`, () => {
     const word = from === 'en' ? 'electroencephalographic' : 'высококвалифицированный';
     const text = Array(30).fill(word).join(' ');
