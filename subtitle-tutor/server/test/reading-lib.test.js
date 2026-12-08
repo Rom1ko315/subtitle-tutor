@@ -79,3 +79,19 @@ test('a long multi-sentence selection is capped at 400 chars on word boundaries'
   const whitespace = 'One sentence\n      with   layout\twhitespace. Next.';
   assert.equal(around(whitespace, 'layout'), 'One sentence with layout whitespace.');
 });
+
+test('a selection in a 1 MB block returns its sentence in under 100 ms (EN and RU)', () => {
+  for (const [filler, sentence, term] of [
+    ['Some words go here.\n   And more text follows. ', 'Mr. Smith found the hidden phrase today.', 'hidden phrase'],
+    ['Тут идут слова.\n   И ещё немного текста. ', 'Это, т. е. нужная фраза, стоит тут.', 'нужная фраза'],
+  ]) {
+    const half = filler.repeat(Math.ceil(500_000 / filler.length));
+    const text = half + sentence + ' ' + half;
+    assert.ok(text.length >= 1_000_000);
+    const started = performance.now();
+    const result = around(text, term, half.length + sentence.indexOf(term));
+    const elapsed = performance.now() - started;
+    assert.equal(result, sentence);
+    assert.ok(elapsed < 100, `${Math.round(elapsed)} ms`);
+  }
+});
