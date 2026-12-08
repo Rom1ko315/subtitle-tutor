@@ -97,12 +97,13 @@ function runAutotune(options = {}) {
   });
 }
 
-function startAutotune({ force = false, quick = false, profile } = {}) {
+function startAutotune({ force = false, quick = false, profile, profileChange = false } = {}) {
   return new Promise((resolve) => {
     const args = [path.join(__dirname, 'autotune.py'), '--json'];
     if (force) args.push('--force');
     if (quick) args.push('--quick');
     if (profile) args.push('--profile', profile);
+    if (profileChange) args.push('--owned-instances', JSON.stringify([...lm.state.owned.values()].flat()));
     if (whisper.state.status === 'ready') args.push('--whisper-resident');
     autotune.error = null;
     autotune.log = [];
@@ -208,13 +209,14 @@ app.post('/settings', wrap(async (req, res) => {
     log.info(`profile ${prev.profile} -> ${next.profile}`);
     resources.applyProfile(next.profile);
     const prevModel = whisper.state.model;
-    runAutotune({ profile: next.profile }).then(async () => {
+    runAutotune({ profile: next.profile, profileChange: true }).then(async (result) => {
       await applyTuned(prevModel);
-      if (next.profile !== 'economy') {
+      if (next.profile !== 'economy' && settings.get().profile === next.profile) {
         await lm.refresh();
-        if (lm.state.mismatch || !lm.state.loaded) lm.load({ force: !!lm.state.mismatch }).catch((e) => log.warn(e.message));
+        if (result?.gemma?.reason === 'loaded_externally') log.info(lm.externalUnloadMessage);
+        if (lm.state.mismatch || !lm.state.loaded) await lm.load({ force: !!lm.state.mismatch });
       }
-    });
+    }).catch((e) => log.warn(e.message));
   }
   res.json(next);
 }));
@@ -459,7 +461,7 @@ app.post('/autotune', wrap(async (req, res) => {
 
 // Panel answered "yes" to "Gemma is loaded with other parameters — reload?"
 app.post('/lmstudio/apply', wrap(async (req, res) => {
-  await lm.load({ force: true });
+  await lm.load({ force: true, explicit: true });
   res.json({ ok: true, lmstudio: router.localStatus() });
 }));
 
@@ -468,7 +470,7 @@ app.post('/diag/client', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload() })));
+app.post('/lmstudio/unload', wrap(async (req, res) => res.json({ ok: await lm.unload({ explicit: true }) })));
 
 app.use((req, res) => res.status(404).json({ error: `Нет такого метода: ${req.method} ${req.path}` }));
 
@@ -514,23 +516,58 @@ async function main() {
   log.info('========================================================================');
 }
 
-function shutdown() {
-  log.info('shutting down');
-  whisper.stop();
-  tts.stop();
-  resources.stop();
-  diag.record('stop');
-  diag.stop();
-  setTimeout(() => process.exit(0), 300);
+function createShutdown({
+  exit = (code) => process.exit(code),
+  schedule = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
+  let shuttingDown = false;
+  return async function shutdown(reason) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    let exited = false;
+    const finish = () => {
+      if (exited) return;
+      exited = true;
+      exit(0);
+    };
+    const deadline = schedule(() => {
+      log.warn('shutdown timed out after 4500 ms');
+      finish();
+    }, 4500);
+    log.info(`shutting down (${reason})`);
+    try {
+      for (const stop of [whisper.stop, tts.stop, resources.stop, () => diag.record('stop'), diag.stop]) {
+        try {
+          stop();
+        } catch (e) {
+          log.warn('shutdown cleanup failed', e);
+        }
+      }
+      const result = await lm.unloadOwned({ timeoutMs: 3000 });
+      if (exited) return;
+      log[result.failed.length ? 'warn' : 'info']('shutdown model unload result', result);
+    } catch (e) {
+      log.warn('shutdown model unload failed', e);
+    } finally {
+      cancel(deadline);
+      finish();
+    }
+  };
 }
+
+function registerShutdownHandlers(shutdown, target = process) {
+  for (const reason of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK', 'disconnect']) {
+    target.on(reason, () => shutdown(reason));
+  }
+}
+
 if (require.main === module) {
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-  if (process.send) process.once('disconnect', shutdown);
+  registerShutdownHandlers(createShutdown());
   main().catch((e) => {
     log.error(e);
     process.exit(1);
   });
 }
 
-module.exports = { app };
+module.exports = { app, createShutdown, registerShutdownHandlers };

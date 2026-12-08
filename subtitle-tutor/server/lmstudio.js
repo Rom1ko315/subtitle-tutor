@@ -18,6 +18,9 @@ const state = {
   tutorModel: null,
   loadedModel: null,
   loadedModels: [],
+  hasOwnedLoaded: false,
+  hasExternalLoaded: false,
+  owned: new Map(),     // model key -> instance IDs loaded by this process
   loaded: false,        // our model is loaded
   loading: false,
   loadedConfig: null,   // {context_length, flash_attention, ...} from LM Studio
@@ -121,9 +124,15 @@ function usesSharedModel(c) {
 }
 
 // Polls LM Studio state; cheap, called by the resource monitor.
-async function discover() {
+async function discover(loadedKey) {
   try {
     const models = await listModels();
+    if (loadedKey) {
+      const ids = models.find(({ key }) => key === loadedKey)?.instances
+        .map(({ id }) => id).filter((id) => typeof id === 'string' && id);
+      if (ids?.length) state.owned.set(loadedKey, [...new Set(ids)]);
+      else log.warn(`could not identify loaded instances for ${loadedKey}`);
+    }
     const text = pickModel(models, 'text');
     const tutor = pickModel(models, 'tutor');
     const shared = !!text && text.key === tutor?.key;
@@ -135,6 +144,8 @@ async function discover() {
     state.tutorModel = tutor?.key ?? null;
     state.loadedModels = [...new Set(loaded.map(({ key }) => key))];
     state.loadedModel = state.loadedModels[0] ?? null;
+    state.hasOwnedLoaded = loaded.some((model) => ownedInstances(model).length > 0);
+    state.hasExternalLoaded = loaded.some((model) => ownedInstances(model).length < model.instances.length);
     state.model = m ? m.key : null;
     state.loaded = !!(m && m.loaded);
     state.loadedConfig = m && m.config ? m.config : null;
@@ -164,6 +175,8 @@ async function discover() {
     state.loaded = false;
     state.loadedModel = null;
     state.loadedModels = [];
+    state.hasOwnedLoaded = false;
+    state.hasExternalLoaded = false;
     state.loadedConfig = null;
     state.mismatch = null;
     state.lastError = `LM Studio недоступна (${cfg().baseUrl}): ${e.message}`;
@@ -203,6 +216,8 @@ function withModelLock(fn) {
 }
 
 let refreshPromise = null;
+let pendingLoad = null;
+let cleaningOwned = false;
 function refresh() {
   if (state.loading) return Promise.resolve(state);
   if (refreshPromise) return refreshPromise;
@@ -213,16 +228,128 @@ function refresh() {
   return refreshPromise;
 }
 
-async function unloadModel(model, signal) {
-  for (const { id } of model.instances) {
-    signal?.throwIfAborted();
-    await runLms(['unload', id || model.key]);
-  }
-  log.info(`unloaded ${model.key}`);
-  diag.record('gemma', { action: 'unload', model: model.key, freeRamGb: Math.round(os.freemem() / 1024 ** 3 * 10) / 10 });
+// Automatic actions unload only our instances. Explicit panel actions can unload any role instance.
+const externalUnloadMessage = 'the model was loaded outside Subtitle Tutor — not unloading';
+
+function ownedInstances(model) {
+  const ids = state.owned.get(model.key);
+  return model.instances.filter(({ id }) => ids?.includes(id));
 }
 
-async function prepare(role, { force = false, manage = true, signal } = {}) {
+function forgetOwned(key, id) {
+  const remaining = state.owned.get(key)?.filter((ownedId) => ownedId !== id);
+  if (remaining?.length) state.owned.set(key, remaining);
+  else state.owned.delete(key);
+}
+
+async function unloadModel(model, { explicit = false, signal } = {}) {
+  const instances = explicit ? model.instances : ownedInstances(model);
+  for (const { id } of instances) {
+    signal?.throwIfAborted();
+    await module.exports.runLms(['unload', id]);
+    forgetOwned(model.key, id);
+  }
+  if (!instances.length) return false;
+  log.info(`unloaded ${model.key}`);
+  diag.record('gemma', { action: 'unload', model: model.key, freeRamGb: Math.round(os.freemem() / 1024 ** 3 * 10) / 10 });
+  return true;
+}
+
+async function beforeAbort(signal, work) {
+  signal.throwIfAborted();
+  let onAbort;
+  const deadline = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([work(), deadline]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function unloadInstance(id, timeoutMs, deadline) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = deadline ? AbortSignal.any([timeout, deadline]) : timeout;
+  await beforeAbort(signal, async () => {
+    const response = await fetch(apiRoot() + '/api/v1/models/unload', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instance_id: id }),
+      signal,
+    });
+    if (response.ok) return;
+    const body = await response.json();
+    if ([body?.error?.code, body?.error?.type, body?.error, body?.code].includes('model_not_found')) return;
+    throw new Error(`HTTP ${response.status}`);
+  });
+}
+
+let ownedCleanup = null;
+function unloadOwned({ timeoutMs = 3000 } = {}) {
+  if (ownedCleanup) return ownedCleanup;
+  cleaningOwned = true;
+  ownedCleanup = unloadOwnedInstances(timeoutMs).finally(() => {
+    cleaningOwned = false;
+    ownedCleanup = null;
+  });
+  return ownedCleanup;
+}
+
+async function unloadOwnedInstances(timeoutMs) {
+  // Start known unloads immediately. Give an in-flight load the same budget to report its IDs.
+  const pending = pendingLoad;
+  let deadline;
+  if (pending) {
+    try { deadline = AbortSignal.timeout(timeoutMs); } catch {}
+  }
+  const requests = new Map();
+  const startRequests = () => {
+    for (const [key, ids] of state.owned) {
+      if (!requests.has(key)) requests.set(key, new Map());
+      const byId = requests.get(key);
+      for (const id of ids) {
+        if (!byId.has(id)) byId.set(id, unloadInstance(id, timeoutMs, deadline).then(
+          () => ({ id, ok: true }),
+          (error) => ({ id, error }),
+        ));
+      }
+    }
+  };
+  startRequests();
+  if (deadline) {
+    try {
+      await beforeAbort(deadline, () => pending);
+    } catch {
+      log.warn('shutdown ended before the active LM Studio load could report its instances');
+    }
+    startRequests();
+  }
+  const perModel = await Promise.all([...requests].map(async ([key, byId]) => {
+    const results = await Promise.all(byId.values());
+    const unloaded = [];
+    const failed = [];
+    const errors = [];
+    for (const { id, ok, error } of results) {
+      if (ok) {
+        unloaded.push(id);
+        forgetOwned(key, id);
+      } else {
+        failed.push(id);
+        errors.push(`${id}: ${String(error?.message ?? error)}`);
+      }
+    }
+    log[failed.length ? 'warn' : 'info'](`shutdown unload ${key}: unloaded=${JSON.stringify(unloaded)} failed=${JSON.stringify(failed)}${errors.length ? ' (' + errors.join(', ') + ')' : ''}`);
+    return { unloaded, failed };
+  }));
+  return {
+    unloaded: perModel.flatMap(({ unloaded }) => unloaded),
+    failed: perModel.flatMap(({ failed }) => failed),
+  };
+}
+
+async function prepare(role, { force = false, explicit = false, manage = true, signal } = {}) {
   signal?.throwIfAborted();
   const models = await discover();
   signal?.throwIfAborted();
@@ -230,7 +357,7 @@ async function prepare(role, { force = false, manage = true, signal } = {}) {
   const model = models[role];
   if (!model) throw unavailable(`Модель LM Studio для роли ${role} не найдена`);
   const other = models[role === 'text' ? 'tutor' : 'text'];
-  const switchModel = other?.loaded && other.key !== model.key;
+  const switchModel = other?.loaded && other.key !== model.key && ownedInstances(other).length > 0;
   const tutorParams = role === 'tutor' || models.shared;
   const context = model.config?.context_length;
   const reload = (force && !models.shared) ||
@@ -240,25 +367,38 @@ async function prepare(role, { force = false, manage = true, signal } = {}) {
     return model.key;
   }
   if (model.loaded && !switchModel && !reload) return model.key;
+  if (cleaningOwned) throw unavailable('LM Studio shutdown cleanup is in progress');
+  if (!explicit && model.loaded && reload && ownedInstances(model).length !== model.instances.length) {
+    if (force) {
+      log.info(externalUnloadMessage);
+      return model.key;
+    }
+    throw unavailable(`Выгрузите ${model.key} в LM Studio перед перезагрузкой модели`);
+  }
 
   state.loading = true;
+  let loadedKey;
+  let finishLoad;
   try {
-    if (switchModel) await unloadModel(other, signal);
+    if (switchModel) await unloadModel(other, { signal });
     if (model.loaded && !reload) return model.key;
-    if (model.loaded) await unloadModel(model, signal);
+    if (model.loaded) await unloadModel(model, { explicit, signal });
     signal?.throwIfAborted();
+    if (cleaningOwned) throw unavailable('LM Studio shutdown cleanup is in progress');
     const want = tutorParams ? null : wantedParams(model.key, models.tutor?.key);
     const args = ['load', model.key, '-y'];
     if (want) args.push('--gpu', String(want.gpu), '-c', String(want.context));
     if (tutorParams) args.push('-c', String(TUTOR_CONTEXT));
-    // No --ttl: the model lives while the server runs and is unloaded on shutdown (idle unload is optional).
+    // No --ttl: track our instances for shutdown and optional idle unload.
     log.info('lms ' + args.join(' '));
     const t0 = Date.now();
     const freeBefore = Math.round(os.freemem() / 1024 ** 3 * 10) / 10;
-    await runLms(args).catch((e) => {
+    pendingLoad = new Promise((resolve) => { finishLoad = resolve; });
+    await module.exports.runLms(args).catch((e) => {
       diag.record('gemma', { action: 'load_failed', model: model.key, error: String(e.message).slice(0, 300), freeRamGb: freeBefore });
       throw e;
     });
+    loadedKey = model.key;
     if (!tutorParams) {
       fs.mkdirSync(path.dirname(LOAD_RECORD), { recursive: true });
       fs.writeFileSync(LOAD_RECORD, JSON.stringify({ key: model.key, gpu: want?.gpu ?? null, context: want?.context ?? null, loadedAt: new Date().toISOString() }, null, 2));
@@ -267,27 +407,35 @@ async function prepare(role, { force = false, manage = true, signal } = {}) {
     diag.record('gemma', { action: 'load', model: model.key, args: args.slice(2).join(' '), sec: Math.round((Date.now() - t0) / 100) / 10, freeRamGbBefore: freeBefore, freeRamGb: Math.round(os.freemem() / 1024 ** 3 * 10) / 10 });
   } finally {
     // Refresh status after a partial switch without masking the original failure.
-    await discover().catch((e) => { state.lastError = e.message; });
+    const refreshed = await discover(loadedKey).catch((e) => { state.lastError = e.message; });
+    if (loadedKey && !refreshed?.text && !refreshed?.tutor) {
+      log.warn(`could not refresh LM Studio state after loading ${loadedKey}: ${state.lastError}`);
+    }
     state.loading = false;
+    if (finishLoad) {
+      pendingLoad = null;
+      finishLoad();
+    }
   }
   return model.key;
 }
 
-function load({ role = 'text', force = false } = {}) {
+function load({ role = 'text', force = false, explicit = false } = {}) {
   return withModelLock(async () => {
-    await prepare(role, { force });
+    await prepare(role, { force, explicit });
     state.lastUsed = Date.now();
     return state;
   });
 }
 
-function unload({ idleBefore } = {}) {
+function unload({ idleBefore, explicit = false } = {}) {
   return withModelLock(async () => {
+    if (cleaningOwned) return false;
     if (idleBefore !== undefined && state.lastUsed > idleBefore) return false;
     const { text, tutor } = await discover();
-    const loaded = [text, tutor].filter((m) => m?.loaded);
+    const loaded = [text, tutor].filter((m) => m?.loaded && (explicit || ownedInstances(m).length));
     try {
-      for (const model of new Map(loaded.map((m) => [m.key, m])).values()) await unloadModel(model);
+      for (const model of new Map(loaded.map((m) => [m.key, m])).values()) await unloadModel(model, { explicit });
     } finally {
       if (loaded.length) await discover();
     }
@@ -374,4 +522,4 @@ async function complete(messages, { model, maxTokens, temperature, timeoutMs, si
   }
 }
 
-module.exports = { state, refresh, chat, load, unload, listModels, pickModel, runLms, stripReasoning, withModelLock };
+module.exports = { state, refresh, chat, load, unload, unloadOwned, externalUnloadMessage, listModels, pickModel, runLms, stripReasoning, withModelLock };

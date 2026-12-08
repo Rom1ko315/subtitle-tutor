@@ -4,7 +4,7 @@
 //    (a Gemma that is already loaded keeps working);
 //    restored when memory is back (with hysteresis, 3 calm checks in a row);
 //  - Gemma is unloaded after N idle minutes and loaded again on the next request;
-//  - "economy" profile: Whisper small and Gemma unloaded.
+//  - "economy" profile: Whisper small and our Gemma instances unloaded.
 const { execFile } = require('child_process');
 const os = require('os');
 const settings = require('./settings');
@@ -21,6 +21,7 @@ const state = {
   ram: null,  // {totalGb, freeGb}
   degraded: false,
   reason: null,
+  economyUnloadReason: null,
   calmChecks: 0,
   updatedAt: 0,
 };
@@ -54,6 +55,22 @@ router.setResourceGuard(guard);
 
 function normalWhisperModel() {
   return whisper.effectiveParams().model;
+}
+
+function updateEconomyUnloadReason(s) {
+  const reason = s.profile === 'economy' && s.lmstudio.manageLoading && lm.state.hasExternalLoaded
+    ? 'loaded_externally' : null;
+  if (reason === state.economyUnloadReason) return;
+  state.economyUnloadReason = reason;
+  if (reason) log.info(lm.externalUnloadMessage);
+}
+
+async function unloadForEconomy(s) {
+  updateEconomyUnloadReason(s);
+  if (s.lmstudio.manageLoading && lm.state.hasOwnedLoaded) {
+    await lm.unload();
+    updateEconomyUnloadReason(settings.get());
+  }
 }
 
 async function tick() {
@@ -92,15 +109,16 @@ async function tick() {
   }
 
   await lm.refresh();
-  // Idle unload of Gemma (and immediate unload in the economy profile).
-  if (lm.state.loaded && s.lmstudio.manageLoading) {
-    if (!lm.state.lastUsed) lm.state.lastUsed = Date.now();
-    const idleMin = (Date.now() - lm.state.lastUsed) / 60000;
-    const limit = s.lmstudio.idleUnloadMinutes;
-    if (s.profile === 'economy' || (limit > 0 && idleMin >= limit)) {
-      log.info(s.profile === 'economy' ? 'economy profile: unloading Gemma' : `Gemma idle ${idleMin.toFixed(0)} min: unloading`);
-      const idleBefore = s.profile === 'economy' ? undefined : Date.now() - limit * 60000;
-      lm.unload({ idleBefore }).catch((e) => log.warn('unload: ' + e.message));
+  const current = settings.get();
+  if (current.profile === 'economy') {
+    await unloadForEconomy(current);
+  } else {
+    updateEconomyUnloadReason(current);
+    if (lm.state.hasOwnedLoaded && current.lmstudio.manageLoading) {
+      if (!lm.state.lastUsed) lm.state.lastUsed = Date.now();
+      const limit = current.lmstudio.idleUnloadMinutes;
+      const idleBefore = Date.now() - limit * 60000;
+      if (limit > 0 && lm.state.lastUsed <= idleBefore) await lm.unload({ idleBefore });
     }
   }
 
@@ -118,9 +136,13 @@ function applyProfile(profile) {
   const s = settings.get();
   if (profile === 'economy') {
     whisper.switchModel(s.whisper.degradedModel).catch(() => {});
-    if (lm.state.loaded && s.lmstudio.manageLoading) lm.unload().catch(() => {});
-  } else if (!state.degraded) {
-    whisper.switchModel(normalWhisperModel()).catch(() => {});
+    lm.refresh().then(() => {
+      const current = settings.get();
+      if (current.profile === 'economy') return unloadForEconomy(current);
+    }).catch((e) => log.warn('unload: ' + e.message));
+  } else {
+    updateEconomyUnloadReason(s);
+    if (!state.degraded) whisper.switchModel(normalWhisperModel()).catch(() => {});
   }
 }
 

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { PassThrough } = require('node:stream');
 const childProcess = require('node:child_process');
-const { before, after, test, mock } = require('node:test');
+const { before, after, afterEach, test, mock } = require('node:test');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subtitle-tutor-local-only-'));
 process.env.ST_DATA_DIR = tmp;
@@ -22,6 +22,8 @@ const lm = require('../lmstudio');
 const claude = require('../claude');
 const router = require('../router');
 const store = require('../learning/db');
+
+afterEach(() => lm.state.owned.clear());
 
 let server;
 let url;
@@ -203,11 +205,13 @@ function mockLmSettings(t, overrides) {
 
 test('switches serialize inference, apply role-specific params and report both keys', async (t) => {
   mockLmSettings(t, { modelMatch: 'gemma-4-e4b' });
-  const calls = fakeLm(t, { loaded: textKey, context: 4096 });
+  const calls = fakeLm(t);
   t.mock.method(settings, 'readTuned', () => ({ gemma: { enabled: true, model: textKey, gpu: 0.6, context: 4096 } }));
+  await lm.load();
   const replies = await Promise.all([lm.chat(messages, { role: 'tutor' }), lm.chat(messages, { role: 'text' })]);
   assert.deepEqual(replies.map(({ text }) => text), ['Hello', 'Hello']);
   assert.deepEqual(calls, [
+    ['load', textKey, '-y', '--gpu', '0.6', '-c', '4096'],
     ['unload', textKey], ['load', tutorKey, '-y', '-c', '8192'], ['complete', tutorKey],
     ['unload', tutorKey], ['load', textKey, '-y', '--gpu', '0.6', '-c', '4096'], ['complete', textKey],
   ]);
@@ -315,12 +319,12 @@ test('text switch wait can expire before an active load finishes', { timeout: 50
   mockLmSettings(t, { modelMatch: 'gemma-4-e4b', timeoutMs: 40 });
   const loading = Promise.withResolvers();
   const calls = fakeLm(t, {
-    loaded: tutorKey, context: 8192,
     onCommand: (args, finish) => {
-      if (args[0] === 'unload') queueMicrotask(finish);
+      if (args[0] === 'unload' || args[1] === tutorKey) queueMicrotask(finish);
       else loading.resolve(finish);
     },
   });
+  await lm.load({ role: 'tutor' });
   const response = post('/translate', translation);
   const finish = await loading.promise;
   try {
@@ -332,7 +336,7 @@ test('text switch wait can expire before an active load finishes', { timeout: 50
   }
   assert.equal((await post('/translate', translation)).status, 200);
   assert.deepEqual(calls.map((args) => args.slice(0, 2)), [
-    ['unload', tutorKey], ['load', textKey], ['complete', textKey],
+    ['load', tutorKey], ['unload', tutorKey], ['load', textKey], ['complete', textKey],
   ]);
 });
 

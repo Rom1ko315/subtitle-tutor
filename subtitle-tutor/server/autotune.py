@@ -350,20 +350,31 @@ def tune(args, cfg):
     if not P["gemma"] or not model:
         if model and not P["gemma"]:
             result["gemma"] = {"enabled": False, "reason": "economy_profile", "model": model["key"]}
-            if model.get("loaded_instances") and lcfg.get("manageLoading", True):
+            if args.owned_instances is None and model.get("loaded_instances") and lcfg.get("manageLoading", True):
                 lm.unload(model["key"])
                 log("Профиль «Экономный»: Gemma выгружена.")
         return finish(result, args, whisper_model, compute_type, threads, None)
 
     key = model["key"]
     tutor_match = (lcfg.get("tutorModelMatch") or "gemma-4-12b").lower()
-    for candidate in models:
-        if candidate["key"] != key and tutor_match in candidate["key"].lower():
+    other_models = [m for m in models if m["key"] != key and tutor_match in m["key"].lower()]
+    # Profile changes can unload only the instances tracked by the server.
+    if args.owned_instances is not None:
+        owned = set(args.owned_instances)
+        instances = [i.get("id") for m in [*other_models, model] for i in m.get("loaded_instances", [])]
+        if any(instance not in owned for instance in instances):
+            result["gemma"] = {"enabled": False, "reason": "loaded_externally", "model": key}
+            return finish(result, args, whisper_model, compute_type, threads, None)
+        for instance in instances:
+            lm.run(["unload", instance], timeout=60)
+    else:
+        for candidate in other_models:
             for instance in candidate.get("loaded_instances", []):
                 lm.run(["unload", instance.get("id") or candidate["key"]], timeout=60)
+        if model.get("loaded_instances"):
+            log("Выгружаю Gemma, чтобы измерить свободную память без неё…")
+            lm.unload(key)
     if model.get("loaded_instances"):
-        log("Выгружаю Gemma, чтобы измерить свободную память без неё…")
-        lm.unload(key)
         time.sleep(2)
     gpu_b, ram_b = gpu_mem(), ram_mem()
     if not gpu_b:
@@ -522,7 +533,7 @@ def valid_existing(args, cfg, profile):
     try:
         lm = LMStudio(cfg.get("lmstudio", {}), args.data_dir)
         models = lm.models()
-        if gemma.get("reason") == "lmstudio_unreachable":
+        if gemma.get("reason") in ("lmstudio_unreachable", "loaded_externally"):
             return None     # LM Studio is up now: tune again
         text = lm.pick(models)
         tutor = lm.pick(models, "tutor")
@@ -546,6 +557,7 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--quick", action="store_true", help="only validate tuned.json, never load models")
     ap.add_argument("--whisper-resident", action="store_true")
+    ap.add_argument("--owned-instances", type=json.loads, help="limit profile-change unloads to server-owned instance IDs")
     ap.add_argument("--json", action="store_true", help="print the result as the last JSON line")
     args = ap.parse_args()
     lower_priority()

@@ -1656,6 +1656,7 @@ async function pollStatus() {
     if (server !== S.server) return;
     serverOk = false;
     $('srvDot').className = 'dot bad';
+    $('btnUnloadModel').disabled = true;
     banner('server', t('server_offline'), 'err');
     return;
   }
@@ -1695,6 +1696,7 @@ async function pollStatus() {
     $('ramBar').classList.toggle('hot', r.ram.freeGb < 7);
   }
   const lm = st.lmstudio || {};
+  $('btnUnloadModel').disabled = !lm.loaded;
   const gemmaChip = $('gemmaChip');
   gemmaChip.className = 'chip mini ' + (st.profile === 'economy' ? 'off' : lm.blocked ? 'warn' : lm.loaded ? 'on' : lm.reachable ? '' : 'off');
   gemmaChip.title = lm.blocked ? lm.blocked : lm.loaded ? `${lm.model}${lm.tokPerSec ? ' · ' + lm.tokPerSec + ' tok/s' : ''}` : lm.error || 'not loaded';
@@ -1712,6 +1714,7 @@ async function pollStatus() {
   if (claudeEnabled && !cl.usable && cl.lastError) banner('claude', t('claude_unavailable') + ' — ' + cl.lastError, 'warn');
   else clearBanner('claude');
   if (lm.blocked === 'low_memory') banner('lm', t('local_low_memory', { gb: r.ram?.freeGb ?? '?' }));
+  else if (r.economyUnloadReason === 'loaded_externally') banner('lm', t('economy_unload_external'));
   else if (lm.blocked || (lm.reachable && !lm.textModel)) banner('lm', t('local_down'));
   else if (localRetryAfter > Date.now()) banner('lm', t(localNotice, localNoticeVars));
   else clearBanner('lm');
@@ -1871,6 +1874,15 @@ function bindSettings() {
       banner('autotune', t('autotune_running'), 'info');
     })
   );
+  on('btnUnloadModel', 'click', async () => {
+    $('btnUnloadModel').disabled = true;
+    try {
+      await api('/lmstudio/unload', {});
+    } catch (e) {
+      addMsg('system', t('error') + e.message);
+    }
+    await pollStatus();
+  });
   on('btnRecalc', 'click', () => {
     api('/autotune', { force: true, profile: S.profile }).then(() => banner('autotune', t('autotune_running'), 'info')).catch((e) => addMsg('system', t('error') + e.message));
   });

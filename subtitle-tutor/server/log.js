@@ -23,7 +23,11 @@ function write(level, scope, args) {
   const line = `${time} ${level.padEnd(5)} [${scope}] ${msg}`;
   if (level === 'ERROR') console.error(line);
   else if (level !== 'DEBUG' || process.env.ST_DEBUG) console.log(line);
-  fs.appendFile(path.join(LOG_DIR, `server-${day}.log`), line + '\n', () => {});
+  try {
+    fs.appendFileSync(path.join(LOG_DIR, `server-${day}.log`), line + '\n');
+  } catch {
+    // Keep console logging available if the log file cannot be written.
+  }
 }
 
 function logger(scope) {
