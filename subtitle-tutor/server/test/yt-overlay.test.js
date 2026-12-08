@@ -12,58 +12,160 @@ const bundle = entry.js.map((name) => {
   return new Script(readFileSync(filename, 'utf8'), { filename });
 });
 const videoId = 'a1b2c3d4e5f';
+const PERSIST = 'yt-player-caption-persistence';
+const STICKY = 'yt-player-caption-sticky-language';
 
-function runPlayer(tracks, fetch, defaultAudioLanguage, onPlayerTrack) {
+class FakeStorage {
+  constructor(entries = {}) { this.items = new Map(Object.entries(entries)); }
+  getItem(key) { return this.items.has(key) ? this.items.get(key) : null; }
+  setItem(key, value) { this.items.set(key, String(value)); }
+  removeItem(key) { this.items.delete(key); }
+  dump() { return Object.fromEntries(this.items); }
+}
+
+// The fake player models what was seen on youtube.com: a track set while the video plays stores
+// "captions on" (both keys), setOption({}) stores "off", and unloadModule leaves both keys alone.
+function runPlayer(tracks, fetch, defaultAudioLanguage, onPlayerTrack, {
+  local = {}, session = {}, captionsOn = false, playing = true, storeAfterMs = 0,
+} = {}) {
   const location = new URL('https://www.youtube.com/watch?v=' + videoId);
   const messages = [];
   const playerCalls = [];
   let now = 0;
   let onNavigate;
+  const timers = new Map();
+  let timerId = 0;
+  const fakeSetTimeout = (fn, ms = 0) => {
+    timers.set(++timerId, { at: now + Math.max(0, Number(ms) || 0), fn });
+    return timerId;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+      let next;
+      for (const entry of timers) if (entry[1].at <= end && (!next || entry[1].at < next[1].at)) next = entry;
+      if (!next) break;
+      timers.delete(next[0]);
+      now = next[1].at;
+      next[1].fn();
+    }
+    now = end;
+  }
   const response = {
     videoDetails: { videoId, channelId: 'UC-example', defaultAudioLanguage },
     microformat: { playerMicroformatRenderer: { category: 'Education' } },
     captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
   };
-  let onMessage;
+  const localStorage = new FakeStorage(local);
+  const sessionStorage = new FakeStorage(session);
+  const stored = (data) => JSON.stringify({ data, expiration: now + 1000, creation: now });
+  const styles = new Set();
+  const hidden = () => [...styles].some((style) => style.textContent.includes('caption-window'));
+  const captions = { track: captionsOn ? { languageCode: 'en' } : {}, pressed: captionsOn, playing, renders: [], ad: false };
+  const button = {
+    getAttribute: (name) => name === 'aria-pressed' ? String(captions.pressed) : null,
+    closest: (selector) => selector.includes('ytp-subtitles-button') ? button : null,
+  };
+  const listeners = { window: {}, document: {} };
+  const listen = (target) => (type, listener) => { (listeners[target][type] ||= []).push(listener); };
+  const emit = (target, type, event) => (listeners[target][type] || []).forEach((listener) => listener(event));
   const window = {
-    fetch,
+    fetch, localStorage, sessionStorage,
     postMessage: (message) => messages.push(message),
-    addEventListener: (_, listener) => { onMessage = listener; },
+    addEventListener: listen('window'),
+  };
+  const menu = {
+    closest: (selector) => /ytp-settings-menu|ytp-panel/.test(selector) && !selector.startsWith('.ytp-subtitles') ? menu : null,
+  };
+  const ytPlayer = {
+    classList: { contains: (name) => captions.ad && name === 'ad-showing' },
+    getPlayerResponse: () => response,
+    getAudioTrack: () => response.videoDetails.defaultAudioLanguage &&
+      { id: response.videoDetails.defaultAudioLanguage + '.1' },
+    getOption: (module, option) => module === 'captions' && option === 'track' ? captions.track : undefined,
+    loadModule: (name) => playerCalls.push(['load', name]),
+    unloadModule: (name) => playerCalls.push(['unload', name]),
+    setOption: (...args) => {
+      playerCalls.push(args);
+      const track = args[2] || {};
+      if (track.languageCode) {
+        captions.track = track;
+        captions.pressed = true;
+        captions.renders.push({ lang: track.languageCode, hidden: hidden() });
+        const store = () => {
+          localStorage.setItem(PERSIST, stored('true'));
+          localStorage.setItem(STICKY, stored(track.languageCode));
+        };
+        // the real player may store "on" a little after setOption
+        if (captions.playing && storeAfterMs) fakeSetTimeout(store, storeAfterMs);
+        else if (captions.playing) store();
+        onPlayerTrack?.(window, track);
+      } else {
+        captions.track = {};
+        captions.pressed = false;
+        localStorage.setItem(PERSIST, stored('false'));
+      }
+    },
   };
   const context = createContext({
-    window, location, URL, URLSearchParams, XMLHttpRequest: class {}, AbortSignal, clearTimeout, setTimeout,
+    window, location, URL, URLSearchParams, XMLHttpRequest: class {}, AbortSignal,
+    clearTimeout: fakeClearTimeout, setTimeout: fakeSetTimeout,
     Date: { now: () => now },
     document: {
-      getElementById: () => ({
-        getPlayerResponse: () => response,
-        getAudioTrack: () => response.videoDetails.defaultAudioLanguage &&
-          { id: response.videoDetails.defaultAudioLanguage + '.1' },
-        loadModule: (name) => playerCalls.push(['load', name]),
-        unloadModule: (name) => playerCalls.push(['unload', name]),
-        setOption: (...args) => {
-          playerCalls.push(args);
-          onPlayerTrack?.(window, args[2]);
-        },
-      }),
-      addEventListener: (type, listener) => { if (type === 'yt-navigate-finish') onNavigate = listener; },
+      getElementById: (id) => id === 'movie_player' ? ytPlayer : null,
+      querySelector: (selector) => selector.includes('ytp-subtitles-button') ? button : null,
+      createElement: () => {
+        const element = { textContent: '', remove: () => styles.delete(element) };
+        return element;
+      },
+      head: { append: (element) => styles.add(element) },
+      documentElement: { append: (element) => styles.add(element) },
+      addEventListener: (type, listener) => {
+        if (type === 'yt-navigate-finish') onNavigate = listener;
+        listen('document')(type, listener);
+      },
     },
   });
   for (const script of bundle) script.runInContext(context);
+  const message = (data) => emit('window', 'message', { source: window, data });
   return {
-    location, playerCalls,
-    advance: (ms) => { now += ms; },
+    location, playerCalls, captions, localStorage, sessionStorage, messages, stored, hidden, advance, message,
+    toggles: () => playerCalls.filter((call) => call[2]?.languageCode),
     setAudio: (lang) => { response.videoDetails.defaultAudioLanguage = lang; },
     navigate: (id) => {
       location.search = '?v=' + id;
       response.videoDetails.videoId = id;
       onNavigate();
     },
-    request: (id, type = 'overlay') => onMessage({
-      source: window, data: { __subtitleTutor: 'yt-' + type + '-request', videoId: id, requestId: 'test-request' },
-    }),
+    // A trusted press of the CC button; YouTube then flips its captions and stores the choice.
+    clickCC: (lang = 'en') => {
+      emit('document', 'click', { isTrusted: true, target: button });
+      captions.pressed = !captions.pressed;
+      captions.track = captions.pressed ? { languageCode: lang } : {};
+      localStorage.setItem(PERSIST, stored(String(captions.pressed)));
+      if (captions.pressed) localStorage.setItem(STICKY, stored(lang));
+    },
+    // A trusted choice in the player's settings menu (a track, or "Off"), stored like a press.
+    menuClick: () => emit('document', 'click', { isTrusted: true, target: menu }), // e.g. playback speed
+    menuChoose: (lang) => {
+      emit('document', 'click', { isTrusted: true, target: menu });
+      captions.pressed = !!lang;
+      captions.track = lang ? { languageCode: lang } : {};
+      localStorage.setItem(PERSIST, stored(String(!!lang)));
+      if (lang) localStorage.setItem(STICKY, stored(lang));
+    },
+    setAd: (on) => { captions.ad = on; },
+    // Another tab of the same site changed a key.
+    storageEvent: (key, value) => {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      emit('window', 'storage', { key, newValue: value, storageArea: localStorage });
+    },
+    request: (id, type = 'overlay') => message({ __subtitleTutor: 'yt-' + type + '-request', videoId: id, requestId: 'test-request' }),
     replies: (type = 'overlay') => messages.filter((msg) => msg.__subtitleTutor === 'yt-' + type + '-transcript'),
-    requestMark: (requestId, t = 2.5, lateTextViaPlayer = false) => onMessage({
-      source: window, data: { __subtitleTutor: 'yt-mark-lines', videoId: response.videoDetails.videoId, requestId, t, lateTextViaPlayer },
+    requestMark: (requestId, t = 2.5, lateTextViaPlayer = false) => message({
+      __subtitleTutor: 'yt-mark-lines', videoId: response.videoDetails.videoId, requestId, t, lateTextViaPlayer,
     }),
     markReply: (requestId) => {
       const reply = messages.find((msg) => msg.__subtitleTutor === 'yt-mark-lines-result' && msg.requestId === requestId);
@@ -140,6 +242,22 @@ test('translation fallback for Russian audio shares the already pending English 
     assert.deepEqual(reply.lines, player.replies()[0].lines);
   }
 });
+
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await settle();
+};
+
+// Stored keys are byte-identical to the seed, the player shows no captions, and nothing was visible.
+function assertCaptionsLeftAlone(player, local, session = {}) {
+  assert.deepEqual(player.localStorage.dump(), local);
+  assert.deepEqual(player.sessionStorage.dump(), session);
+  assert.equal(player.captions.pressed, false);
+  assert.ok(player.captions.renders.every((render) => render.hidden));
+  player.advance(1000);
+  assert.equal(player.hidden(), false);
+  assert.deepEqual(player.localStorage.dump(), local);
+}
 
 const caption = (languageCode, kind) => ({
   languageCode, kind, baseUrl: `/api/timedtext?v=${videoId}&lang=${languageCode}&kind=${kind || 'manual'}`,
@@ -286,7 +404,10 @@ test('the opted-in player fallback runs after the empty direct read without fetc
     ...envelope('player', 'player'), cue: 'Marked', prev: 'Before', next: 'After', lang: 'en', kind: 'manual',
   });
   assert.deepEqual(fetches, [track.baseUrl + '&fmt=json3', playerUrl]);
-  assert.deepEqual(player.playerCalls.map(([action]) => action), ['load', 'captions', 'unload']);
+  // The borrowed track is switched off through the player API and nothing stays stored.
+  assert.deepEqual(player.playerCalls.map(([action]) => action), ['load', 'captions', 'captions', 'unload']);
+  assert.deepEqual(plain(player.playerCalls[2]), ['captions', 'track', {}]);
+  assertCaptionsLeftAlone(player, {});
 });
 
 test('a mark reply is empty if the video changes during the fetch', async () => {
@@ -374,4 +495,318 @@ test('the mark cache keeps the three most recently visited videos', async () => 
   await settle();
   assert.equal(player.markReply('evicted').cue, 'Marked');
   assert.equal(reads, 4);
+});
+
+const playerTranscript = (playerUrl) => async (url) => {
+  const response = { text: async () => url === playerUrl ? transcript : '' };
+  return { ...response, clone: () => response };
+};
+const seeded = {
+  [PERSIST]: '{"data":"false","expiration":1,"creation":1}',
+  [STICKY]: '{"data":"de","expiration":1,"creation":1}',
+};
+
+test('the panel, a mark and a later overlay share one player toggle per track', async () => {
+  const track = { ...caption('en'), vssId: '.en' };
+  const playerUrl = track.baseUrl + '&pot=fixture';
+  const player = runPlayer([track], playerTranscript(playerUrl), 'en', (window) => void window.fetch(playerUrl),
+    { local: seeded });
+  player.message({ __subtitleTutor: 'yt-refetch' });
+  player.requestMark('mark', 2.5, true);
+  await flush();
+  assert.equal(player.toggles().length, 1);
+  assert.deepEqual(plain(player.toggles()[0][2]), { languageCode: 'en', vssId: '.en' });
+  assert.equal(player.messages.find((msg) => msg.__subtitleTutor === 'yt-transcript').lines.length, 3);
+  assert.equal(player.markReply('mark').source, 'player');
+  player.request(videoId);
+  await flush();
+  assert.equal(player.replies()[0].lines.length, 3);
+  assert.equal(player.toggles().length, 1);
+  assertCaptionsLeftAlone(player, seeded);
+});
+
+test('a player timeout restores storage, turns captions off and cools the track down for 60 s', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {},
+    { local: seeded, session: { [STICKY]: 'session' } });
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 1);
+  assert.equal(player.hidden(), true);
+  assert.deepEqual(player.localStorage.dump(), seeded); // put back right after setOption
+  player.advance(8000);
+  await flush();
+  assert.equal(player.replies()[0].error, 'need_cc');
+  assert.deepEqual(plain(player.playerCalls.slice(-2)), [['captions', 'track', {}], ['unload', 'captions']]);
+  assertCaptionsLeftAlone(player, seeded, { [STICKY]: 'session' });
+  player.request(videoId);
+  await flush();
+  assert.equal(player.replies()[1].error, 'need_cc');
+  assert.equal(player.toggles().length, 1);
+  player.advance(60_000);
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 2);
+});
+
+test('navigation during a player read restores storage and leaves captions off', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {},
+    { local: seeded, session: { [PERSIST]: 'session' } });
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 1);
+  player.localStorage.setItem(PERSIST, player.stored('true')); // the player stores again later
+  player.navigate('nextVideo01');
+  await flush();
+  assert.equal(player.replies()[0].error, 'video_changed');
+  assert.deepEqual(plain(player.playerCalls.slice(-2)), [['captions', 'track', {}], ['unload', 'captions']]);
+  assertCaptionsLeftAlone(player, seeded, { [PERSIST]: 'session' });
+  // a changed video is not a failed read: the track is not on cooldown
+  player.navigate(videoId);
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 2);
+});
+
+test('CC pressed by the owner during a player read ends the read at once and leaves the captions on', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.request(videoId);
+  await flush();
+  player.clickCC(); // YouTube turns its hidden captions off and stores that
+  player.advance(0);
+  await flush();
+  assert.equal(player.replies()[0].error, 'need_cc'); // no 8-second wait
+  assert.equal(player.captions.pressed, true);
+  assert.equal(player.playerCalls.some((call) => call[2] && !call[2].languageCode), false);
+  assert.equal(player.hidden(), false);
+  assert.equal(JSON.parse(player.localStorage.getItem(PERSIST)).data, 'true');
+  assert.ok(player.messages.some((msg) => msg.__subtitleTutor === 'yt-cc-cleanup-done'));
+  player.advance(1000);
+  player.request(videoId); // no cooldown after the owner's press
+  await flush();
+  assert.equal(player.toggles().length, 3); // ours, the owner's "on", ours again
+  player.advance(8000);
+  assert.equal(player.captions.pressed, true); // he still has them on
+});
+
+test('captions the owner turned on before a player read come back with his track', async () => {
+  const track = caption('en');
+  const playerUrl = track.baseUrl + '&pot=fixture';
+  const player = runPlayer([track], playerTranscript(playerUrl), 'en', (window) => void window.fetch(playerUrl));
+  player.clickCC('de');
+  player.advance(1000);
+  const owner = player.localStorage.dump();
+  player.request(videoId);
+  await flush();
+  assert.equal(player.replies()[0].lines.length, 3);
+  assert.equal(player.captions.pressed, true);
+  assert.deepEqual(plain(player.toggles().at(-1)[2]), { languageCode: 'de' });
+  assert.deepEqual(player.localStorage.dump(), owner);
+  assert.ok(player.captions.renders[0].hidden);
+  assert.equal(player.hidden(), false);
+});
+
+test('a storage event from another tab refreshes the stored baseline', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.request(videoId);
+  await flush();
+  player.advance(9000);
+  assert.deepEqual(player.localStorage.dump(), {});
+  const other = '{"data":"true","expiration":5,"creation":5}';
+  player.storageEvent(PERSIST, other);
+  player.advance(500);
+  player.navigate('nextVideo01');
+  player.request('nextVideo01');
+  await flush();
+  assert.equal(player.toggles().length, 2);
+  player.advance(9000);
+  assert.deepEqual(player.localStorage.dump(), { [PERSIST]: other });
+  assert.equal(player.captions.pressed, false);
+});
+
+test('the one-time cleanup removes an old "captions on" trace and turns the captions off', async () => {
+  const trace = { [PERSIST]: '{"data":"true","expiration":1,"creation":1}', [STICKY]: seeded[STICKY] };
+  const player = runPlayer([caption('en')], assert.fail, 'en', null, { local: trace, captionsOn: true });
+  player.message({ __subtitleTutor: 'yt-cc-cleanup' });
+  await flush();
+  assert.deepEqual(player.localStorage.dump(), { [STICKY]: seeded[STICKY] });
+  assert.equal(player.captions.pressed, false);
+  assert.deepEqual(plain(player.playerCalls), [['captions', 'track', {}], ['unload', 'captions']]);
+  assert.equal(player.messages.filter((msg) => msg.__subtitleTutor === 'yt-cc-cleanup-done').length, 1);
+  player.advance(20_000);
+  assert.equal(player.playerCalls.length, 2);
+  assert.deepEqual(player.localStorage.dump(), { [STICKY]: seeded[STICKY] });
+});
+
+test('the cleanup keeps captions the owner turned on himself', async () => {
+  const player = runPlayer([caption('en')], assert.fail, 'en', null, { local: seeded });
+  player.clickCC();
+  player.advance(1000);
+  const owner = player.localStorage.dump();
+  player.message({ __subtitleTutor: 'yt-cc-cleanup' });
+  await flush();
+  player.advance(20_000);
+  assert.deepEqual(player.localStorage.dump(), owner);
+  assert.equal(player.captions.pressed, true);
+  assert.deepEqual(player.playerCalls, []);
+  assert.ok(player.messages.some((msg) => msg.__subtitleTutor === 'yt-cc-cleanup-done'));
+});
+
+test('captions the owner switched off unnoticed end off, and his stored "off" is kept', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.clickCC();
+  player.advance(1000);
+  // turned off in a way the extension does not see; YouTube stores "off"
+  player.captions.pressed = false;
+  player.captions.track = {};
+  player.localStorage.setItem(PERSIST, player.stored('false'));
+  const off = player.localStorage.dump();
+  player.request(videoId);
+  await flush();
+  player.advance(9000);
+  assert.equal(player.captions.pressed, false);
+  assert.deepEqual(plain(player.playerCalls.slice(-2)), [['captions', 'track', {}], ['unload', 'captions']]);
+  assert.deepEqual(player.localStorage.dump(), off);
+  // the owner flag is gone: a later read on another video ends off too
+  player.navigate('nextVideo01');
+  player.request('nextVideo01');
+  await flush();
+  player.advance(9000);
+  assert.equal(player.captions.pressed, false);
+  assert.deepEqual(player.localStorage.dump(), off);
+});
+
+test('a track chosen in the player menu counts as the owner turning captions on', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.menuChoose('fr');
+  player.advance(1000);
+  const owner = player.localStorage.dump();
+  player.request(videoId);
+  await flush();
+  player.advance(9000);
+  assert.equal(player.captions.pressed, true);
+  assert.deepEqual(plain(player.toggles().at(-1)[2]), { languageCode: 'fr' });
+  assert.deepEqual(player.localStorage.dump(), owner);
+  assert.ok(player.messages.some((msg) => msg.__subtitleTutor === 'yt-cc-cleanup-done'));
+});
+
+test('a menu choice during a player read ends the read and leaves the choice as it is', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.request(videoId);
+  await flush();
+  const calls = player.playerCalls.length;
+  player.menuChoose(null);
+  player.advance(0);
+  await flush();
+  assert.equal(player.replies()[0].error, 'need_cc');
+  assert.equal(player.playerCalls.length, calls);
+  assert.equal(player.captions.pressed, false);
+  player.advance(1000);
+  assert.equal(player.hidden(), false);
+  assert.equal(player.captions.pressed, false);
+  assert.equal(JSON.parse(player.localStorage.getItem(PERSIST)).data, 'false');
+});
+
+test('no borrowing while an ad plays: the read waits for the ad to end', async () => {
+  const track = caption('en');
+  const playerUrl = track.baseUrl + '&pot=fixture';
+  const player = runPlayer([track], playerTranscript(playerUrl), 'en', (window) => void window.fetch(playerUrl));
+  player.setAd(true);
+  player.request(videoId);
+  await flush();
+  player.advance(5000);
+  await flush();
+  assert.equal(player.toggles().length, 0);
+  assert.equal(player.replies().length, 0);
+  player.setAd(false);
+  player.advance(500);
+  await flush();
+  assert.equal(player.toggles().length, 1);
+  assert.equal(player.replies()[0].lines.length, 3);
+});
+
+test('the panel reload and an owner CC press clear the player cooldown', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {});
+  player.request(videoId);
+  await flush();
+  player.advance(9000);
+  await flush();
+  player.message({ __subtitleTutor: 'yt-refetch' });
+  await flush();
+  assert.equal(player.toggles().length, 2);
+  player.advance(9000);
+  await flush();
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 2); // cooling down again
+  player.clickCC(); // on and off again: the owner's presses do not go through setOption
+  player.clickCC();
+  player.advance(1000);
+  player.request(videoId);
+  await flush();
+  assert.equal(player.toggles().length, 3);
+});
+
+test('a track with a vssId is set once more without it when the player stays silent for 3 s', async () => {
+  const track = { ...caption('en'), vssId: '.en.xyz' };
+  const playerUrl = track.baseUrl + '&pot=fixture';
+  const player = runPlayer([track], playerTranscript(playerUrl), 'en', (window, option) => {
+    if (!option.vssId) void window.fetch(playerUrl);
+  });
+  player.request(videoId);
+  await flush();
+  assert.equal(player.replies().length, 0);
+  player.advance(3000);
+  await flush();
+  assert.deepEqual(plain(player.toggles().map((call) => call[2])), [
+    { languageCode: 'en', vssId: '.en.xyz' }, { languageCode: 'en' },
+  ]);
+  assert.equal(player.replies()[0].lines.length, 3);
+  assertCaptionsLeftAlone(player, {});
+});
+
+test('a menu click during a read does not take the player\'s late "captions on" as the owner\'s choice', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {},
+    { local: seeded, storeAfterMs: 200 });
+  player.request(videoId);
+  await flush();
+  player.advance(100);
+  player.menuClick(); // the owner changes the speed; the player stores "on" 100 ms later
+  player.advance(600);
+  await flush();
+  assert.equal(player.replies().length, 0); // the read goes on
+  player.advance(8000);
+  await flush();
+  assert.equal(player.replies()[0].error, 'need_cc');
+  assertCaptionsLeftAlone(player, seeded);
+});
+
+test('a menu "Off" during a read with a late-storing player still counts as the owner\'s choice', async () => {
+  const player = runPlayer([caption('en')], async () => ({ text: async () => '' }), 'en', () => {},
+    { local: seeded, storeAfterMs: 200 });
+  player.request(videoId);
+  await flush();
+  player.advance(300);
+  player.menuChoose(null);
+  player.advance(0);
+  await flush();
+  assert.equal(player.replies()[0].error, 'need_cc');
+  assert.equal(player.captions.pressed, false);
+  assert.equal(JSON.parse(player.localStorage.getItem(PERSIST)).data, 'false');
+});
+
+test('a storage event stops the trace cleanup, so the owner\'s new setting from another tab survives', async () => {
+  const trace = { [PERSIST]: '{"data":"true","expiration":1,"creation":1}' };
+  const player = runPlayer([caption('en')], assert.fail, 'en', null, { local: trace, captionsOn: true });
+  player.message({ __subtitleTutor: 'yt-cc-cleanup' });
+  await flush();
+  assert.equal(player.captions.pressed, false);
+  const calls = player.playerCalls.length;
+  // the owner turns captions on in another tab; this tab's player follows
+  const owner = '{"data":"true","expiration":9,"creation":9}';
+  player.storageEvent(PERSIST, owner);
+  player.captions.pressed = true;
+  player.advance(5000);
+  assert.equal(player.playerCalls.length, calls);
+  assert.equal(player.captions.pressed, true);
+  assert.deepEqual(player.localStorage.dump(), { [PERSIST]: owner });
 });

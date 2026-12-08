@@ -176,6 +176,156 @@ async function readOverlay(cdp) {
   };
 }
 
+const CAPTION_KEYS = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
+
+// Runs in the page: a #movie_player that behaves like YouTube's as seen on youtube.com.
+// A track set while the video plays stores "captions on" (both keys) and shows a caption window;
+// setOption({}) stores "off"; unloadModule removes the windows but keeps the keys and the pressed CC
+// button; a video starts with captions when the stored setting says so; the CC button stores the
+// choice like a user's press. A sampler records every caption window that was ever visible.
+function fakePlayerScript({ videoId, tracks, local, audio }) {
+  if (location.hostname !== 'www.youtube.com') return;
+  const [PERSIST, STICKY] = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
+  window.ytInitialPlayerResponse = {
+    videoDetails: { videoId, channelId: 'test-channel', title: 'The Last Ferry', author: 'River Walks', defaultAudioLanguage: audio },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
+  };
+  if (!sessionStorage.getItem('fixtureSeeded')) {
+    sessionStorage.setItem('fixtureSeeded', '1');
+    for (const [key, raw] of Object.entries(local)) localStorage.setItem(key, raw);
+  }
+  const stored = (data) => JSON.stringify({ data, expiration: Date.now() + 2592e6, creation: Date.now() });
+  const storedData = (raw) => {
+    try {
+      return JSON.parse(raw)?.data;
+    } catch {}
+  };
+  const fake = window.fakePlayer = { samples: 0, visible: [], startedOn: false, calls: [] };
+  let track = {};
+  let root;
+  let button;
+  let windows;
+  const playing = () => !!document.querySelector('video') && !document.querySelector('video').paused;
+  const shown = (el) => getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
+  function sample(where) {
+    fake.samples++;
+    for (const el of root.querySelectorAll('.caption-window')) {
+      if (shown(el)) fake.visible.push({ where, text: el.textContent });
+    }
+  }
+  function render(on) {
+    windows.replaceChildren();
+    button.setAttribute('aria-pressed', String(on));
+    if (!on) return;
+    const captionWindow = document.createElement('div');
+    captionWindow.className = 'caption-window';
+    captionWindow.textContent = 'Native caption (' + track.languageCode + ')';
+    windows.append(captionWindow);
+    sample('render');
+  }
+  function setTrack(next, byUser) {
+    track = next;
+    if (!next.languageCode) {
+      localStorage.setItem(PERSIST, stored('false'));
+      render(false);
+      return;
+    }
+    if (playing() || byUser) {
+      localStorage.setItem(PERSIST, stored('true'));
+      localStorage.setItem(STICKY, stored(next.languageCode));
+    }
+    render(true);
+    // the player's own request carries a PO token
+    const params = new URLSearchParams({ v: videoId, lang: next.languageCode, pot: 'fixture-token' });
+    if (next.kind) params.set('kind', next.kind);
+    setTimeout(() => window.fetch('/api/timedtext?' + params).catch(() => {}), 150);
+  }
+  function build() {
+    root = document.createElement('div');
+    root.id = 'movie_player';
+    button = document.createElement('button');
+    button.className = 'ytp-subtitles-button ytp-button';
+    button.textContent = 'CC';
+    button.setAttribute('aria-pressed', 'false');
+    windows = document.createElement('div');
+    windows.className = 'ytp-caption-window-container';
+    root.append(button, windows);
+    Object.assign(root, {
+      getPlayerResponse: () => window.ytInitialPlayerResponse,
+      getCurrentTime: () => document.querySelector('video')?.currentTime || 0,
+      loadModule: (name) => fake.calls.push(['load', name]),
+      unloadModule: (name) => {
+        fake.calls.push(['unload', name]);
+        windows.replaceChildren();
+      },
+      getOption: (module, option) => module === 'captions' && option === 'track' ? track : undefined,
+      setOption: (module, option, value) => {
+        fake.calls.push(['set', value?.languageCode || '']);
+        if (module === 'captions' && option === 'track') setTrack(value || {}, false);
+      },
+    });
+    button.addEventListener('click', () => setTrack(button.getAttribute('aria-pressed') === 'true' ? {} :
+      { languageCode: tracks[0].languageCode, ...(tracks[0].kind ? { kind: tracks[0].kind } : {}) }, true));
+    document.body.append(root);
+    if (storedData(localStorage.getItem(PERSIST)) === 'true') {
+      fake.startedOn = true;
+      track = { languageCode: storedData(localStorage.getItem(STICKY)) || tracks[0].languageCode };
+      render(true);
+    }
+    const frame = () => {
+      sample('frame');
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+  if (document.body) build();
+  else document.addEventListener('DOMContentLoaded', build, { once: true });
+}
+
+// Serves video.html as https://www.youtube.com/watch?v=<videoId> with the fake player. Direct
+// timedtext requests get YouTube's empty answer without a PO token; the player's own get `events`.
+async function fakeYouTube(extension, staticServer, { videoId, tracks, events, local = {}, audio = 'en' }) {
+  const timedText = [];
+  await extension.context.route('https://www.youtube.com/**', async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/timedtext') {
+      timedText.push(Object.fromEntries(searchParams));
+      return searchParams.get('pot') ? route.fulfill({ json: { events } }) : route.fulfill({ body: '' });
+    }
+    if (pathname !== '/watch' && pathname !== '/media/en-short.webm') return route.abort();
+    const fixture = pathname === '/watch' ? '/video.html' : pathname;
+    return route.fulfill({ response: await extension.context.request.get(staticServer.url + fixture) });
+  });
+  await extension.context.addInitScript(fakePlayerScript, { videoId, tracks, local, audio });
+  return { url: 'https://www.youtube.com/watch?v=' + videoId, timedText, playerReads: () => timedText.filter((q) => q.pot) };
+}
+
+// Present caption keys in the page's localStorage and sessionStorage, raw.
+function storedCaptionKeys(page) {
+  return page.evaluate((keys) => {
+    const out = {};
+    for (const area of ['localStorage', 'sessionStorage']) {
+      for (const key of keys) {
+        const raw = window[area].getItem(key);
+        if (raw !== null) out[area + ':' + key] = raw;
+      }
+    }
+    return out;
+  }, CAPTION_KEYS);
+}
+
+function playerCaptions(page) {
+  return page.evaluate(() => ({
+    pressed: document.querySelector('#movie_player .ytp-subtitles-button').getAttribute('aria-pressed'),
+    showing: [...document.querySelectorAll('#movie_player .caption-window')]
+      .some((el) => getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0),
+    startedOn: window.fakePlayer.startedOn,
+    samples: window.fakePlayer.samples,
+    visible: window.fakePlayer.visible,
+    calls: window.fakePlayer.calls,
+  }));
+}
+
 const test = base.extend({
   translationRetryMs: [undefined, { option: true }],
   staticServer: async ({}, use) => {
@@ -208,4 +358,7 @@ const test = base.extend({
   },
 });
 
-module.exports = { launchWithExtension, openVideo, readOverlay, seek, startStaticServer, test, waitForIframeOwner };
+module.exports = {
+  CAPTION_KEYS, fakeYouTube, launchWithExtension, openVideo, playerCaptions, readOverlay, seek, startStaticServer,
+  storedCaptionKeys, test, waitForIframeOwner,
+};

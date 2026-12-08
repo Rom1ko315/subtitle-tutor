@@ -38,6 +38,11 @@
       "js": ["lib/yt-lang.js", "lib/cues.js", "yt_main.js"],
       "world": "MAIN",
       "run_at": "document_start"
+    },
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "js": ["yt_flags.js"],
+      "run_at": "document_start"
     }
   ],
   "commands": {

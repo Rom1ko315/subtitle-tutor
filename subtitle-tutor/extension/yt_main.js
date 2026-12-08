@@ -216,34 +216,422 @@
     }
   }
 
-  // Serialize player-assisted requests so the panel and overlay cannot switch each other's track.
-  function fetchThroughPlayer(videoId, track, canUseTrack = () => true) {
-    const run = playerRequests.then(() => new Promise((resolve) => {
-      const p = player();
-      if (playerResponse()?.videoDetails?.videoId !== videoId || !canUseTrack() || !p?.setOption) {
-        return resolve({ lines: [], reason: 'empty' });
+  // ---------------- borrowing the player's caption track ----------------
+  // Setting a track while the video plays makes YouTube store "captions on" for every later video
+  // (both keys below), and unloadModule does not undo it. So while the track is ours its caption
+  // windows are hidden, the stored keys are put back byte for byte, and the captions end up off
+  // unless the owner turned them on himself in this tab. The player's previous state is not trusted:
+  // it may be a trace of our own earlier toggle.
+  const CAPTION_KEYS = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
+  const [CAPTION_PERSISTENCE] = CAPTION_KEYS;
+  const STORAGE_AREAS = ['localStorage', 'sessionStorage'];
+  const CAPTION_LOCK = 'subtitle-tutor-player-captions';
+  const PLAYER_TIMEOUT_MS = 8000;
+  const PLAYER_COOLDOWN_MS = 60_000;
+  const HIDE_FAILSAFE_MS = 10_000;
+  const VSS_RETRY_MS = 3000;
+  const HIDE_CAPTIONS_CSS = '#movie_player .ytp-caption-window-container, #movie_player .caption-window ' +
+    '{ display: none !important; }';
+  let captionBaseline = null; // raw strings of CAPTION_KEYS before our first toggle, null = absent
+  let ownerCaptionsOn = false; // the owner turned CC on himself in this tab
+  let ownerTouchedCaptions = false;
+  let borrowing = null; // { ownerPressed } while the player's track is ours
+  let hideStyle = null;
+  let hideTimer;
+  let cleanupReported = false;
+  let traceWatchStopped = false;
+  const playerReads = new Map(); // trackKey -> { promise } or { retryAt, reason }
+
+  function storageArea(name) {
+    try {
+      return window[name] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function readCaptionKeys() {
+    const keys = {};
+    for (const name of STORAGE_AREAS) {
+      const area = storageArea(name);
+      keys[name] = {};
+      for (const key of CAPTION_KEYS) {
+        try {
+          keys[name][key] = area ? area.getItem(key) : null;
+        } catch {
+          keys[name][key] = null;
+        }
       }
-      let previous;
-      try { previous = p.getOption?.('captions', 'track'); } catch {}
-      const timer = setTimeout(() => finish([], 'timeout'), 8000);
-      function finish(lines, reason = 'ok') {
-        clearTimeout(timer);
-        waiting = null;
-        if (playerResponse()?.videoDetails?.videoId === videoId) {
+    }
+    return keys;
+  }
+
+  function writeCaptionKey(area, key, raw) {
+    try {
+      if (!area || area.getItem(key) === raw) return;
+      if (raw === null) area.removeItem(key);
+      else area.setItem(key, raw);
+    } catch {}
+  }
+
+  function restoreCaptionKeys() {
+    if (!captionBaseline) return;
+    for (const name of STORAGE_AREAS) {
+      for (const key of CAPTION_KEYS) writeCaptionKey(storageArea(name), key, captionBaseline[name][key]);
+    }
+  }
+
+  function storedOn(raw) {
+    try {
+      const data = JSON.parse(raw)?.data;
+      return data === true || data === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  // Other tabs borrow the track too: one tab at a time, so a baseline is never read mid-borrow.
+  function withCaptionLock(task) {
+    const locks = globalThis.navigator?.locks;
+    if (locks?.request) {
+      return locks.request(CAPTION_LOCK, { signal: AbortSignal.timeout(15_000) }, task);
+    }
+    return Promise.resolve().then(task);
+  }
+
+  function hidePlayerCaptions() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(showPlayerCaptions, HIDE_FAILSAFE_MS);
+    if (hideStyle) return;
+    try {
+      hideStyle = document.createElement('style');
+      hideStyle.textContent = HIDE_CAPTIONS_CSS;
+      (document.head || document.documentElement).append(hideStyle);
+    } catch {
+      hideStyle = null;
+    }
+  }
+
+  function showPlayerCaptions() {
+    clearTimeout(hideTimer);
+    try {
+      hideStyle?.remove();
+    } catch {}
+    hideStyle = null;
+  }
+
+  function captionButton() {
+    try {
+      return document.querySelector('#movie_player .ytp-subtitles-button');
+    } catch {
+      return null;
+    }
+  }
+
+  function playerCaptionsOn(p) {
+    const pressed = captionButton()?.getAttribute?.('aria-pressed');
+    if (pressed === 'true' || pressed === 'false') return pressed === 'true';
+    try {
+      return !!p?.getOption?.('captions', 'track')?.languageCode;
+    } catch {
+      return false;
+    }
+  }
+
+  function turnPlayerCaptionsOff(p) {
+    try {
+      p?.setOption?.('captions', 'track', {});
+    } catch {}
+    try {
+      p?.unloadModule?.('captions');
+    } catch {}
+  }
+
+  function trackOption(track) {
+    const option = { languageCode: track.languageCode };
+    if (track.kind) option.kind = track.kind;
+    if (typeof track.vssId === 'string' && track.vssId) option.vssId = track.vssId;
+    if (typeof track.name === 'string' && track.name) option.name = track.name;
+    return option;
+  }
+
+  function reportCleanupDone() {
+    if (cleanupReported) return;
+    cleanupReported = true;
+    window.postMessage({ __subtitleTutor: 'yt-cc-cleanup-done' }, '*');
+  }
+
+  function clearPlayerCooldowns() {
+    for (const [key, entry] of playerReads) if (!entry.promise) playerReads.delete(key);
+  }
+
+  function ownerActed() {
+    ownerTouchedCaptions = true;
+    reportCleanupDone();
+    clearPlayerCooldowns();
+  }
+
+  // A trusted CC press: the stored setting is the owner's from now on.
+  function onOwnerCaptionToggle() {
+    ownerActed();
+    const state = borrowing;
+    if (state) {
+      // He cannot see the hidden captions, so the press means "I want captions". End the read once
+      // YouTube has handled the press.
+      setTimeout(() => state.end('pressed'), 0);
+      return;
+    }
+    const settle = () => {
+      if (borrowing) return;
+      ownerCaptionsOn = playerCaptionsOn(player());
+      captionBaseline = readCaptionKeys();
+    };
+    setTimeout(settle, 0);
+    setTimeout(settle, 500);
+  }
+
+  // A click in the player's settings menu: a changed key means the owner chose a track or "Off" there.
+  function storedData(raw) {
+    try {
+      return JSON.parse(raw)?.data;
+    } catch {}
+  }
+
+  const baseLanguage = (code) => String(code || '').split(/[-_]/)[0].toLowerCase();
+
+  // During our read the player may store "on" for our track a little late. Only a changed key that
+  // says "off", or a language other than ours, is the owner's own choice.
+  function ownersMenuChoice(before, after, lang) {
+    const [persistence, sticky] = CAPTION_KEYS;
+    return STORAGE_AREAS.some((name) => {
+      const [was, now] = [before[name], after[name]];
+      return (now[persistence] !== was[persistence] && now[persistence] !== null && !storedOn(now[persistence])) ||
+        (now[sticky] !== was[sticky] && now[sticky] !== null && baseLanguage(storedData(now[sticky])) !== baseLanguage(lang));
+    });
+  }
+
+  function watchMenuChoice() {
+    const before = readCaptionKeys();
+    const state = borrowing;
+    let handled = false;
+    const check = () => {
+      const after = readCaptionKeys();
+      if (handled || JSON.stringify(after) === JSON.stringify(before)) return;
+      if (state && !ownersMenuChoice(before, after, state.lang)) return;
+      handled = true;
+      ownerActed();
+      if (state && borrowing === state) return state.end('chose');
+      if (borrowing) return;
+      ownerCaptionsOn = playerCaptionsOn(player());
+      captionBaseline = readCaptionKeys();
+    };
+    setTimeout(check, 0);
+    setTimeout(check, 500);
+  }
+
+  function editableTarget(event) {
+    const path = event.composedPath?.() || [event.target];
+    return path.some((el) => el?.isContentEditable || el?.matches?.('input, textarea, select, [role="textbox"]'));
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (e.target?.closest?.('.ytp-subtitles-button')) onOwnerCaptionToggle();
+    else if (e.target?.closest?.('#movie_player .ytp-settings-menu, #movie_player .ytp-panel')) watchMenuChoice();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!e.isTrusted || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if ((e.code === 'KeyC' || e.key === 'c') && player() && !editableTarget(e)) onOwnerCaptionToggle();
+  }, true);
+
+  // Another tab changed the stored setting (the owner, or YouTube there): take it as the baseline.
+  const otherTabKeys = new Map();
+  let otherTabTimer;
+  window.addEventListener('storage', (e) => {
+    if (!CAPTION_KEYS.includes(e.key) || e.storageArea !== storageArea('localStorage')) return;
+    traceWatchStopped = true; // the setting now comes from another tab: the trace cleanup must not touch it
+    otherTabKeys.set(e.key, e.newValue);
+    clearTimeout(otherTabTimer);
+    otherTabTimer = setTimeout(() => {
+      withCaptionLock(() => {
+        const local = storageArea('localStorage');
+        for (const [key, raw] of otherTabKeys) {
+          if (captionBaseline) captionBaseline.localStorage[key] = raw;
+          if (captionBaseline && !borrowing) writeCaptionKey(local, key, raw);
+        }
+        otherTabKeys.clear();
+      }).catch(() => {});
+    }, 500);
+  });
+
+  function adShowing(p = player()) {
+    try {
+      return !!(p?.classList?.contains('ad-showing') || p?.classList?.contains('ad-interrupting'));
+    } catch {
+      return false;
+    }
+  }
+
+  function videoStarted(p) {
+    try {
+      return !adShowing(p) && p?.getCurrentTime?.() > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // One-time cleanup of the trace left by earlier versions (asked by yt_flags.js until it is done).
+  let cleanupStarted = false;
+  function cleanupCaptionTrace() {
+    if (cleanupStarted) return;
+    cleanupStarted = true;
+    withCaptionLock(() => {
+      if (ownerTouchedCaptions) return;
+      const keys = captionBaseline || readCaptionKeys();
+      let found = false;
+      for (const name of STORAGE_AREAS) {
+        if (storedOn(keys[name][CAPTION_PERSISTENCE])) {
+          keys[name][CAPTION_PERSISTENCE] = null;
+          found = true;
+        }
+      }
+      if (!found) return;
+      captionBaseline = keys;
+      if (!borrowing) restoreCaptionKeys();
+      turnTraceCaptionsOff();
+    }).catch(() => {}).finally(reportCleanupDone);
+  }
+
+  // The trace may already have switched this video's captions on, or may still do so while it loads
+  // (ads first): keep watching until the video itself has played for a moment, at most 5 minutes.
+  function turnTraceCaptionsOff(checks = 600, afterStart = 4) {
+    if (traceWatchStopped || ownerCaptionsOn || ownerTouchedCaptions) return;
+    const p = player();
+    if (!borrowing && p?.setOption && playerCaptionsOn(p)) {
+      turnPlayerCaptionsOff(p);
+      restoreCaptionKeys();
+    }
+    const left = videoStarted(p) ? afterStart - 1 : afterStart;
+    if (checks > 1 && left > 0) setTimeout(() => turnTraceCaptionsOff(checks - 1, left), 500);
+  }
+
+  // A track is toggled at most once per video: lines are kept, failures cool down for a minute.
+  function fetchThroughPlayer(videoId, track, canUseTrack = () => true) {
+    const key = trackKey(videoId, track);
+    const known = playerReads.get(key);
+    if (known?.promise) return known.promise;
+    if (known && known.retryAt > Date.now()) return Promise.resolve({ lines: [], reason: known.reason });
+    const entry = {};
+    entry.promise = borrowPlayerTrack(videoId, track, canUseTrack).then(({ lines, reason, toggled, noCooldown }) => {
+      if (!lines.length) {
+        delete entry.promise;
+        if (toggled && !noCooldown) Object.assign(entry, { retryAt: Date.now() + PLAYER_COOLDOWN_MS, reason });
+        else if (playerReads.get(key) === entry) playerReads.delete(key);
+      }
+      return { lines, reason };
+    });
+    playerReads.delete(key);
+    playerReads.set(key, entry);
+    while (playerReads.size > 8) playerReads.delete(playerReads.keys().next().value);
+    return entry.promise;
+  }
+
+  // An ad owns the player: borrow after it (checked every 0.5 s, at most 2 minutes).
+  function waitForAd(videoId) {
+    return new Promise((resolve) => {
+      let checks = 0;
+      (function check() {
+        if (!adShowing() || currentVideoId() !== videoId || ++checks > 240) return resolve();
+        setTimeout(check, 500);
+      })();
+    });
+  }
+
+  // Serialize player-assisted requests so the panel and overlay cannot switch each other's track.
+  function borrowPlayerTrack(videoId, track, canUseTrack) {
+    const run = playerRequests.then(() => waitForAd(videoId)).then(() => new Promise((resolve) => {
+      withCaptionLock(() => new Promise((release) => {
+        const p = player();
+        if (playerResponse()?.videoDetails?.videoId !== videoId || !canUseTrack() || !p?.setOption || adShowing(p)) {
+          resolve({ lines: [], reason: 'empty' });
+          return release();
+        }
+        captionBaseline ??= readCaptionKeys();
+        // Trust the owner flag only while his captions are really on: he may have switched them off in a
+        // way we did not see, and then the stored setting is his newer one.
+        const wasOn = playerCaptionsOn(p);
+        if (ownerCaptionsOn && !wasOn) {
+          ownerCaptionsOn = false;
+          captionBaseline = readCaptionKeys();
+        }
+        let ownerTrack = null;
+        if (ownerCaptionsOn) {
           try {
-            if (previous?.languageCode) p.setOption('captions', 'track', previous);
-            else p.unloadModule?.('captions');
+            ownerTrack = p.getOption?.('captions', 'track');
           } catch {}
         }
-        resolve({ lines, reason });
-      }
-      waiting = { videoId, track, finish };
-      try {
-        p.loadModule?.('captions');
-        p.setOption('captions', 'track', { languageCode: track.languageCode, kind: track.kind });
-      } catch {
-        finish([], 'empty');
-      }
+        let option = trackOption(track);
+        let done = false;
+        const state = { lang: option.languageCode, end: (owner) => finish([], 'empty', owner) };
+        borrowing = state;
+        hidePlayerCaptions();
+        const timer = setTimeout(() => finish([], 'timeout'), PLAYER_TIMEOUT_MS);
+        // A track the player cannot match by vssId stays silent: try once more without it.
+        const plainTimer = option.vssId && setTimeout(() => {
+          if (done) return;
+          const { vssId, ...plain } = option;
+          option = plain;
+          try {
+            p.setOption('captions', 'track', option);
+          } catch {}
+          restoreCaptionKeys();
+        }, VSS_RETRY_MS);
+        // owner: 'pressed' (CC or c during the read: he wants captions), 'chose' (menu: leave his choice)
+        function finish(lines, reason = 'ok', owner = null) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          clearTimeout(plainTimer);
+          if (waiting === request) waiting = null;
+          if (borrowing === state) borrowing = null;
+          const sameVideo = playerResponse()?.videoDetails?.videoId === videoId;
+          const current = player() || p;
+          if (owner === 'chose') {
+            ownerCaptionsOn = playerCaptionsOn(current);
+            captionBaseline = readCaptionKeys();
+          } else {
+            restoreCaptionKeys();
+            if (owner === 'pressed') ownerCaptionsOn = true;
+            else if (!wasOn) ownerCaptionsOn = false;
+            if (!ownerCaptionsOn) {
+              turnPlayerCaptionsOff(current);
+            } else if (sameVideo) {
+              try {
+                current.setOption('captions', 'track', ownerTrack?.languageCode ? ownerTrack : option);
+              } catch {}
+            }
+            // a press during the read is the owner's new setting; otherwise put ours back again
+            if (owner === 'pressed') captionBaseline = readCaptionKeys();
+            else restoreCaptionKeys();
+          }
+          if (ownerCaptionsOn) showPlayerCaptions();
+          resolve({ lines, reason, toggled: true, noCooldown: !sameVideo || !!owner });
+          setTimeout(() => {
+            restoreCaptionKeys();
+            if (!borrowing) showPlayerCaptions();
+            release();
+          }, 1000);
+        }
+        const request = { videoId, track, finish };
+        waiting = request;
+        try {
+          p.loadModule?.('captions');
+          p.setOption('captions', 'track', option);
+          restoreCaptionKeys();
+        } catch {
+          finish([], 'empty');
+        }
+      })).catch(() => resolve({ lines: [], reason: 'empty' }));
     }));
     playerRequests = run.catch(() => {});
     return run;
@@ -423,6 +811,7 @@
     if (e.data?.__subtitleTutor === 'yt-meta-request') publishMeta();
     if (e.data?.__subtitleTutor === 'yt-refetch') {
       active = true;
+      clearPlayerCooldowns(); // the owner asked for the text again
       load(true);
     }
     if (e.data?.__subtitleTutor === 'yt-overlay-request') {
@@ -431,6 +820,7 @@
     if (e.data?.__subtitleTutor === 'yt-translation-request') {
       void loadOverlay(e.data.videoId, e.data.requestId, true);
     }
+    if (e.data?.__subtitleTutor === 'yt-cc-cleanup') cleanupCaptionTrace();
     if (e.data?.__subtitleTutor === 'yt-mark-lines' && typeof e.data.videoId === 'string' &&
         typeof e.data.requestId === 'string' && Number.isFinite(e.data.t)) {
       void loadMarkLines(e.data);
@@ -438,6 +828,8 @@
   });
   document.addEventListener('yt-navigate-finish', () => {
     const videoId = currentVideoId();
+    // the borrowed track belongs to the previous video: end the read now (storage back, captions off)
+    if (waiting && waiting.videoId !== videoId) waiting.finish([], 'empty');
     if (videoId) rememberMarkRead(videoId, markCaptionReads.get(videoId));
     pruneDirectFailures();
     publishMeta();

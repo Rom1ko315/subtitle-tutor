@@ -1,6 +1,8 @@
 const { expect } = require('@playwright/test');
 const { streamLines } = require('./fake-server');
-const { openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
+const {
+  CAPTION_KEYS, fakeYouTube, openVideo, playerCaptions, readOverlay, seek, storedCaptionKeys, test, waitForIframeOwner,
+} = require('./helpers');
 
 test('Alt+C streams without the panel and selects the cue at the video clock', async ({ extension, staticServer, fakeServer }) => {
   const { page, video } = await openVideo(extension, staticServer.url + '/video.html');
@@ -382,4 +384,96 @@ test('opening the panel consumes lines from the existing overlay session', async
   await expect(asr).toHaveText('Распознавать звук вкладки');
   expect(new Set(ticks().map((r) => r.body.videoId)).size).toBe(1);
   expect(fakeServer.requests.filter((r) => r.path === '/stream/stop')).toHaveLength(0);
+});
+
+test.describe("YouTube's own captions stay as the owner left them when text comes through the player", () => {
+  const videoId = 'testVideo01';
+  const texts = ['We reached the bank.', 'A boatman waved.', 'It was getting dark.', 'We went home.'];
+  const events = texts.map((utf8, i) => ({ tStartMs: 1500 * i, dDurationMs: 1500, segs: [{ utf8 }] }));
+  const tracks = [{ languageCode: 'en', baseUrl: '/api/timedtext?v=' + videoId + '&lang=en' }];
+  const [PERSIST, STICKY] = CAPTION_KEYS;
+  const seed = {
+    [PERSIST]: '{"data":"false","expiration":1,"creation":1}',
+    [STICKY]: '{"data":"de","expiration":1,"creation":1}',
+  };
+  const local = (keys) => Object.fromEntries(Object.entries(keys).map(([key, raw]) => ['localStorage:' + key, raw]));
+
+  async function translateThroughPlayer(page, video, fakeServer, yt) {
+    await video.evaluate((v) => {
+      v.loop = true;
+      return v.play();
+    });
+    await page.keyboard.press('Alt+c');
+    await page.keyboard.press('Alt+t');
+    // the direct request is empty (no PO token), so the text comes from the player's own request
+    await expect.poll(() => fakeServer.requests.filter((r) => r.path === '/translate/sentence' && texts.includes(r.body?.text)).length)
+      .toBeGreaterThan(0);
+    // the overlay and the translation share one borrowed track
+    expect((await playerCaptions(page)).calls.filter(([action]) => action === 'load')).toHaveLength(1);
+    expect(yt.playerReads().length).toBeGreaterThan(0);
+    await video.evaluate((v) => v.pause());
+    await page.waitForTimeout(1500); // the last storage restore runs a second after the read
+  }
+
+  test('captions stay off and the stored setting is untouched; a reload starts without captions', async ({
+    extension, staticServer, fakeServer,
+  }) => {
+    const yt = await fakeYouTube(extension, staticServer, { videoId, tracks, events, local: seed });
+    const { page, video } = await openVideo(extension, yt.url);
+    expect(await storedCaptionKeys(page)).toEqual(local(seed));
+    await translateThroughPlayer(page, video, fakeServer, yt);
+
+    expect(await storedCaptionKeys(page)).toEqual(local(seed));
+    const after = await playerCaptions(page);
+    expect(after).toMatchObject({ pressed: 'false', showing: false, startedOn: false, visible: [] });
+    expect(after.samples).toBeGreaterThan(10);
+    expect(after.calls).toEqual([['load', 'captions'], ['set', 'en'], ['set', ''], ['unload', 'captions']]);
+
+    await page.reload();
+    await page.evaluate(() => window.videoReady);
+    await page.waitForTimeout(500);
+    expect(await playerCaptions(page)).toMatchObject({ pressed: 'false', showing: false, startedOn: false, visible: [] });
+    expect(await storedCaptionKeys(page)).toEqual(local(seed));
+  });
+
+  test('captions the owner turned on with CC stay on with his stored setting', async ({ extension, staticServer, fakeServer }) => {
+    const yt = await fakeYouTube(extension, staticServer, { videoId, tracks, events });
+    const { page, video } = await openVideo(extension, yt.url);
+    await page.click('#movie_player .ytp-subtitles-button');
+    const owner = await storedCaptionKeys(page);
+    expect(JSON.parse(owner['localStorage:' + PERSIST]).data).toBe('true');
+    await page.waitForTimeout(700); // the baseline is taken after YouTube stored the press
+    await translateThroughPlayer(page, video, fakeServer, yt);
+
+    expect(await storedCaptionKeys(page)).toEqual(owner);
+    expect(await playerCaptions(page)).toMatchObject({ pressed: 'true', showing: true });
+    await page.reload();
+    await page.evaluate(() => window.videoReady);
+    expect(await playerCaptions(page)).toMatchObject({ pressed: 'true', startedOn: true });
+  });
+
+  test('an old "captions on" trace is removed once, and a later setting of the owner is kept', async ({
+    extension, staticServer,
+  }) => {
+    const trace = { [PERSIST]: '{"data":"true","expiration":1,"creation":1}', [STICKY]: '{"data":"ru","expiration":1,"creation":1}' };
+    const yt = await fakeYouTube(extension, staticServer, { videoId, tracks, events, local: trace });
+    const { page } = await openVideo(extension, yt.url);
+    const cleanupDone = () => extension.sw.evaluate(async () => (await chrome.storage.local.get('ccCleanupDone')).ccCleanupDone);
+    await expect.poll(cleanupDone).toBe(true);
+    // removed at document_start, often before the player reads it; otherwise switched off right after
+    await expect.poll(() => playerCaptions(page)).toMatchObject({ pressed: 'false', showing: false });
+    expect(await storedCaptionKeys(page)).toEqual(local({ [STICKY]: trace[STICKY] }));
+
+    await page.reload();
+    await page.evaluate(() => window.videoReady);
+    expect(await playerCaptions(page)).toMatchObject({ pressed: 'false', startedOn: false });
+
+    // the owner's own "captions on" from now on is not a trace
+    await page.evaluate((trace) => localStorage.setItem(trace[0], trace[1]), [PERSIST, trace[PERSIST]]);
+    await page.reload();
+    await page.evaluate(() => window.videoReady);
+    await page.waitForTimeout(1500);
+    expect(await playerCaptions(page)).toMatchObject({ pressed: 'true', showing: true, startedOn: true });
+    expect(await storedCaptionKeys(page)).toEqual(local(trace));
+  });
 });

@@ -32,6 +32,7 @@ async function startFakeServer() {
   let lastReview = { none: true };
   let features = {};
   let poolRows = [];
+  let lateTextViaPlayer = false;
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
       res.writeHead(403).end();
@@ -82,7 +83,7 @@ async function startFakeServer() {
         res.writeHead(204).end();
         return;
       case '/settings':
-        response = { marks: { lateTextViaPlayer: false }, features, pool: { retireAfter: 8 } };
+        response = { marks: { lateTextViaPlayer }, features, pool: { retireAfter: 8 } };
         break;
       case '/pool':
         response = searchParams.get('active') === '1'
@@ -161,6 +162,7 @@ async function startFakeServer() {
     setReviewReply(reply) { reviewReply = reply; },
     setFeatures(next) { features = next; },
     setPool(rows) { poolRows = rows; },
+    setLateTextViaPlayer(on) { lateTextViaPlayer = on; },
     setTranslationReplies(text, replies) { translationReplies.set(text, replies.slice()); },
     setUnavailable(path, down) {
       if (down) unavailable.add(path);

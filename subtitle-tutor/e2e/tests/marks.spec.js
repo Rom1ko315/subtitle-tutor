@@ -1,6 +1,9 @@
 const { expect } = require('@playwright/test');
 const { streamLines } = require('./fake-server');
-const { launchWithExtension, openVideo, readOverlay, seek, test, waitForIframeOwner } = require('./helpers');
+const {
+  CAPTION_KEYS, fakeYouTube, launchWithExtension, openVideo, playerCaptions, readOverlay, seek, storedCaptionKeys, test,
+  waitForIframeOwner,
+} = require('./helpers');
 
 const savedMarks = (fakeServer) => fakeServer.requests.filter((r) =>
   r.path === '/marks' && r.method === 'POST' && r.body);
@@ -374,4 +377,35 @@ test('tab-capture lag can select recent text without shifting the saved playback
   await expect.poll(() => savedMarks(fakeServer)[0]?.body).toMatchObject({
     t: 5, source: 'asr', text: streamLines[0].text, url,
   });
+});
+
+test('a blind mark filled through the player (lateTextViaPlayer) leaves YouTube captions off and the setting untouched', async ({
+  extension, staticServer, fakeServer,
+}) => {
+  fakeServer.setLateTextViaPlayer(true);
+  const videoId = 'M4rkPlayer1';
+  const events = Array.from({ length: 8 }, (_, i) => ({ tStartMs: 1000 * i, dDurationMs: 1000, segs: [{ utf8: 'Line ' + i }] }));
+  const tracks = [{ languageCode: 'en', baseUrl: '/api/timedtext?v=' + videoId + '&lang=en' }];
+  const [PERSIST, STICKY] = CAPTION_KEYS;
+  const seed = { [PERSIST]: '{"data":"false","expiration":1,"creation":1}', [STICKY]: '{"data":"de","expiration":1,"creation":1}' };
+  const yt = await fakeYouTube(extension, staticServer, { videoId, tracks, events, local: seed });
+  const { page, video } = await openVideo(extension, yt.url);
+  await page.bringToFront();
+  await video.evaluate((v) => {
+    v.loop = true;
+    return v.play();
+  });
+  await page.keyboard.press('Alt+m');
+  const patches = () => fakeServer.requests.filter(({ method, path }) => method === 'PATCH' && path.startsWith('/marks/client/'));
+  await expect.poll(() => patches().length).toBe(1);
+  expect(patches()[0].body).toMatchObject({ text: expect.stringMatching(/^Line \d$/), source: 'youtube-late', lang: 'en' });
+  await expect.poll(() => fakeServer.requests.filter(({ path }) => path === '/diag/mark-late-text').map(({ body }) => body.source))
+    .toEqual(['player']);
+  expect(yt.playerReads()).toHaveLength(1);
+  await video.evaluate((v) => v.pause());
+  await page.waitForTimeout(1500);
+  expect(await storedCaptionKeys(page)).toEqual(Object.fromEntries(Object.entries(seed).map(([key, raw]) => ['localStorage:' + key, raw])));
+  const after = await playerCaptions(page);
+  expect(after).toMatchObject({ pressed: 'false', showing: false, visible: [] });
+  expect(after.samples).toBeGreaterThan(10);
 });
