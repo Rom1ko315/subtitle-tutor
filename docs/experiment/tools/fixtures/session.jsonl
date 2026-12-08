@@ -1,0 +1,7 @@
+{"type":"assistant","timestamp":"2026-12-08T09:59:59.999Z","message":{"id":"before","role":"assistant","model":"claude-synthetic","usage":{"input_tokens":900},"content":[{"type":"text","text":"UNPUBLISHED EARLY SESSION TEXT"}]}}
+{"type":"user","timestamp":"2026-12-08T10:00:00.000Z","message":{"role":"user","content":"UNPUBLISHED SESSION PROMPT"}}
+{"type":"assistant","timestamp":"2026-12-08T10:00:10.000Z","message":{"id":"m1","role":"assistant","model":"claude-synthetic","usage":{"input_tokens":20,"cache_read_input_tokens":11,"cache_creation_input_tokens":5,"output_tokens":2},"content":[{"type":"text","text":"UNPUBLISHED SESSION TEXT"}]}}
+{"type":"assistant","timestamp":"2026-12-08T10:00:11.000Z","message":{"id":"m1","role":"assistant","model":"claude-synthetic","usage":{"output_tokens":6},"content":[{"type":"tool_use","name":"Task","input":{"prompt":"UNPUBLISHED SESSION TOOL INPUT"}}]}}
+{"type":"assistant","timestamp":"2026-12-08T10:00:12.000Z","message":{"id":"m2","role":"assistant","model":"claude-synthetic","usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}}
+{"type":"assistant","timestamp":"2026-12-08T10:01:00.000Z","message":{"id":"m3","role":"assistant","model":"claude-synthetic-lite","usage":{"input_tokens":1,"output_tokens":2}}}
+{"type":"assistant","timestamp":"2026-12-08T10:01:00.001Z","message":{"id":"after","role":"assistant","model":"claude-synthetic","usage":{"input_tokens":900}}}

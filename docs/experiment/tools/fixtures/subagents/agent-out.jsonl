@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-12-08T09:00:01.000Z","message":{"role":"user","content":"UNPUBLISHED AGENT PROMPT"}}
+{"type":"assistant","timestamp":"2026-12-08T09:00:03.000Z","message":{"id":"a4","role":"assistant","model":"claude-synthetic","usage":{"input_tokens":900,"output_tokens":90},"content":[{"type":"text","text":"LAST ASSISTANT REPORT"}]}}
