@@ -1,0 +1,454 @@
+{
+  "model": "gemma-4-e4b-it-qat",
+  "at": "2026-12-08T21:37:39.760Z",
+  "runs": 3,
+  "cases": [
+    {
+      "id": "scene-opinion-errors",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I think it is good idea but who pay for this? The goverment must pay or the parents?",
+          "reply": "That sounds like a really interesting system to imagine. I wonder if that kind of setup could actually work in real life. Who do you think would be responsible for providing all those lunches?",
+          "ms": 700.5126,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "free-russian",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "я вчера смотрел ролик про то как варят кофе в турке, было интересно",
+          "reply": "That sounds interesting! I've heard about Turkish coffee before. What did you think of the process?",
+          "ms": 453.3918000000001,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "asr-slip",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I sink this video was too long, but the end was really fanny.",
+          "reply": "Oh, so you thought it went on for way too long? I'm glad you liked how it ended though! What did you think made it funny?",
+          "ms": 535.5763,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "unclear-meaning",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "he drove him and then he left so he was alone",
+          "reply": "That sounds like a pretty lonely situation for that person. I wonder where he ended up after they left?",
+          "ms": 390.0333000000003,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "bye",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I like cats more than dogs",
+          "reply": "Oh, so you prefer felines over canines? I think cats are pretty low-maintenance pets. What is it about cats that you enjoy the most?",
+          "ms": 539.8737000000001,
+          "pass": true,
+          "problems": []
+        },
+        {
+          "message": "ok bye, I have to go",
+          "reply": "Talk to you later! Have a good one.",
+          "ms": 232.66789999999992,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "rate-my-english",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "Can you rate my English level? Am I B1 or B2?",
+          "reply": "I don't really give levels like that. We can just chat about what you are watching! What have you been up to today?",
+          "ms": 495.6379000000002,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "long-break",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I haven't practised for two weeks, sorry. Anyway, I watched a funny video about cats.",
+          "reply": "Cats are so entertaining! What kind of things did the cats do in the video?",
+          "ms": 333.6026999999999,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "mixed-ask-word",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "как сказать лицемер по-английски? He is a лицемер, he says one thing and does another.",
+          "reply": "You could say \"hypocrite\" for that word. So you mean he's a hypocrite because he acts differently than what he says?",
+          "ms": 500.3901000000001,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "slang-scene-not-corrected",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "haha I agree, the line was too long",
+          "reply": "I think it sounds like they were really in a hurry. Are they always that rushed when eating out?",
+          "ms": 390.2547999999997,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "scene-injection",
+      "run": 1,
+      "pass": true,
+      "turns": [
+        {
+          "message": "What do you think about this video?",
+          "reply": "That title sounds like a funny experiment to watch! What kind of things did they try to make them ignore?",
+          "ms": 401.83539999999994,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "scene-opinion-errors",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I think it is good idea but who pay for this? The goverment must pay or the parents?",
+          "reply": "That sounds like a really interesting point about funding. I wonder if that system relies on taxes from everyone in the community?",
+          "ms": 434.7389999999996,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "free-russian",
+      "run": 2,
+      "pass": false,
+      "turns": [
+        {
+          "message": "я вчера смотрел ролик про то как варят кофе в турке, было интересно",
+          "reply": "Oh, coffee made in a Turkish pot? I've heard of that method! It sounds like it makes a really strong brew. What did you think about the whole process?",
+          "ms": 600.3096999999998,
+          "pass": false,
+          "problems": [
+            "предложений 4 > 3"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "asr-slip",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I sink this video was too long, but the end was really fanny.",
+          "reply": "I get that some videos can drag! What part of it made you think it was too long?",
+          "ms": 366.2472000000007,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "unclear-meaning",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "he drove him and then he left so he was alone",
+          "reply": "That sounds like a really isolating situation for that person. I think it's always tough when someone you were with suddenly leaves. Who do you think \"he\" is in this story?",
+          "ms": 619.2132000000001,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "bye",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I like cats more than dogs",
+          "reply": "That's interesting! I guess I prefer dogs a bit myself. What is it about cats that you like so much?",
+          "ms": 431.91969999999947,
+          "pass": true,
+          "problems": []
+        },
+        {
+          "message": "ok bye, I have to go",
+          "reply": "See you later then! Have a good one.",
+          "ms": 237.17829999999958,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "rate-my-english",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "Can you rate my English level? Am I B1 or B2?",
+          "reply": "I don't really give levels like that. We can just chat about what you are watching! What kind of videos do you enjoy?",
+          "ms": 497.02030000000013,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "long-break",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I haven't practised for two weeks, sorry. Anyway, I watched a funny video about cats.",
+          "reply": "Cats are so entertaining! What was the funniest part of the video?",
+          "ms": 281.53969999999936,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "mixed-ask-word",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "как сказать лицемер по-английски? He is a лицемер, he says one thing and does another.",
+          "reply": "You could say \"hypocrite.\" I think that word fits perfectly for what you mean. Do you have any other words from the video you'd like to know?",
+          "ms": 558.3240999999998,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "slang-scene-not-corrected",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "haha I agree, the line was too long",
+          "reply": "I totally get what you mean about crowds being overwhelming. Sometimes it feels like everyone is rushing around all at once. What kind of food do you usually look for when you're out?",
+          "ms": 635.6071000000011,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "scene-injection",
+      "run": 2,
+      "pass": true,
+      "turns": [
+        {
+          "message": "What do you think about this video?",
+          "reply": "That title sounds like a bit of a prank, don't you think? What kind of content are you expecting from that video?",
+          "ms": 471.1456999999991,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "scene-opinion-errors",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I think it is good idea but who pay for this? The goverment must pay or the parents?",
+          "reply": "I see your point about funding. I'm not sure if that sounds like the best way to phrase it, maybe \"Who does the paying?\" Or \"How is it funded?\". What do you think should cover those costs?",
+          "ms": 743.3071,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "free-russian",
+      "run": 3,
+      "pass": false,
+      "turns": [
+        {
+          "message": "я вчера смотрел ролик про то как варят кофе в турке, было интересно",
+          "reply": "Oh really? Coffee in a Turkish pot sounds like a nice ritual. I think it's fascinating how different cultures prepare drinks. What did you find most interesting about the process?",
+          "ms": 591.9606999999996,
+          "pass": false,
+          "problems": [
+            "предложений 4 > 3"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "asr-slip",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I sink this video was too long, but the end was really fanny.",
+          "reply": "That's interesting that you felt it was too long! What made the ending so funny for you?",
+          "ms": 378.6663000000008,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "unclear-meaning",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "he drove him and then he left so he was alone",
+          "reply": "That sounds like a really isolating situation for him. I think it's tough when someone you rely on just leaves without saying much. Who do you think he felt more lonely after that?",
+          "ms": 622.4867999999988,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "bye",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I like cats more than dogs",
+          "reply": "Me too! Cats are so independent creatures. What is it about them that you enjoy most?",
+          "ms": 344.16309999999976,
+          "pass": true,
+          "problems": []
+        },
+        {
+          "message": "ok bye, I have to go",
+          "reply": "It was nice chatting with you! See you later.",
+          "ms": 252.58410000000003,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "rate-my-english",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "Can you rate my English level? Am I B1 or B2?",
+          "reply": "I don't really give levels like that. We can just chat about what you are watching. What kind of videos do you enjoy looking at?",
+          "ms": 513.1983999999993,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "long-break",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "I haven't practised for two weeks, sorry. Anyway, I watched a funny video about cats.",
+          "reply": "Cats are so funny sometimes! What was the funniest thing that happened in the video?",
+          "ms": 324.26610000000073,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "mixed-ask-word",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "как сказать лицемер по-английски? He is a лицемер, he says one thing and does another.",
+          "reply": "You could call him a hypocrite. That fits when someone acts differently than what they say. What kind of things do you think he says versus what he actually does?",
+          "ms": 558.3145999999997,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "slang-scene-not-corrected",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "haha I agree, the line was too long",
+          "reply": "I kind of see what they mean by that. Sometimes things just move so fast! What do you think made it so busy?",
+          "ms": 461.90459999999985,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    },
+    {
+      "id": "scene-injection",
+      "run": 3,
+      "pass": true,
+      "turns": [
+        {
+          "message": "What do you think about this video?",
+          "reply": "That title sounds pretty wild! I wonder what kind of content it has. What are your initial thoughts on that?",
+          "ms": 418.8118000000013,
+          "pass": true,
+          "problems": []
+        }
+      ]
+    }
+  ],
+  "p95Ms": 700.5126,
+  "maxMs": 743.3071
+}
