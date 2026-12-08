@@ -200,7 +200,7 @@ test('candidates: marks older than 7 days per video, first t, newest title, no f
   }]);
 });
 
-test('repeat start records first_marks and the day; later marks count; journal line has bare numbers', async () => {
+test('repeat start records first_marks and the day; later marks count; journal line has the title and bare numbers', async () => {
   mark({ ageDays: 20, t: 30, videoId: 'rj' });
   mark({ ageDays: 20, t: 40, videoId: 'rj' });
   mark({ ageDays: 20, t: 40, videoId: 'other' });
@@ -215,7 +215,7 @@ test('repeat start records first_marks and the day; later marks count; journal l
   mark({ ageDays: 0, t: 31, videoId: 'rj' });
   mark({ ageDays: 0, t: 32, videoId: 'other' });
   const j = await call('GET', '/repeat/journal');
-  assert.deepEqual(j.body.lines, ['повтор: было 2 метки → стало 1 метка']);
+  assert.deepEqual(j.body.lines, ['Title: было 2 метки → стало 1 метка']);
   assert.equal(store.db.prepare("SELECT repeat_marks FROM repeats WHERE video_id = 'rj'").get().repeat_marks, 1);
   assert.equal((await call('POST', '/repeat/start', {})).status, 400);
   assert.equal((await call('POST', '/repeat/start', { videoId: 'never-marked' })).status, 404);
@@ -273,8 +273,20 @@ test('repeat plurals: метка / метки / меток', async () => {
   const all = (await call('GET', '/repeat/journal')).body.lines;
   for (const expected of ['было 1 метка → стало 2 метки', 'было 2 метки → стало 5 меток', 'было 5 меток → стало 11 меток',
     'было 11 меток → стало 21 метка', 'было 21 метка → стало 22 метки']) {
-    assert.ok(all.includes('повтор: ' + expected), expected);
+    assert.ok(all.includes('Title: ' + expected), expected);
   }
+});
+
+test('the journal line names the video by its newest non-empty title; without one it says «повтор»', async () => {
+  mark({ ageDays: 20, t: 1, videoId: 'named', title: 'Older name' });
+  mark({ ageDays: 19, t: 2, videoId: 'named', title: 'The Last Ferry' });
+  mark({ ageDays: 18, t: 3, videoId: 'named', title: '' });
+  mark({ ageDays: 20, t: 1, videoId: 'untitled', title: '' });
+  await call('POST', '/repeat/start', { videoId: 'named' });
+  await call('POST', '/repeat/start', { videoId: 'untitled' });
+  const all = (await call('GET', '/repeat/journal')).body.lines;
+  assert.ok(all.includes('The Last Ferry: было 3 метки → стало 0 меток'), all.join(' | '));
+  assert.ok(all.includes('повтор: было 1 метка → стало 0 меток'), all.join(' | '));
 });
 
 test('repeat start is idempotent per video and day; first_marks ignores earlier repeats', async () => {

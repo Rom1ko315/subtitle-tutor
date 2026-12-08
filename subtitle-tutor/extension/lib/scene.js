@@ -45,7 +45,26 @@
     return first !== 'unknown' && first === ids.webVideoId(b);
   }
 
-  const scene = { sceneStart, sceneUrl, sameVideo };
+  // A repeat opens its video without the per-channel subtitle auto-start, once. notes: {videoKey: expiresAt}.
+  // The channel preference itself is never written.
+  const SUPPRESS_TTL_MS = 5 * 60_000;
+  const liveNotes = (notes, now) => Object.fromEntries(Object.entries(notes && typeof notes === 'object' ? notes : {})
+    .filter(([, until]) => Number.isFinite(until) && until > now));
+
+  function suppressOnce(notes, key, now = Date.now()) {
+    const next = liveNotes(notes, now);
+    if (typeof key === 'string' && key && key !== 'unknown') next[key] = now + SUPPRESS_TTL_MS;
+    return next;
+  }
+
+  function takeSuppressed(notes, key, now = Date.now()) {
+    const live = liveNotes(notes, now);
+    if (typeof key !== 'string' || !Object.hasOwn(live, key)) return { suppressed: false, notes };
+    delete live[key];
+    return { suppressed: true, notes: live };
+  }
+
+  const scene = { sceneStart, sceneUrl, sameVideo, suppressOnce, takeSuppressed };
   globalThis.ST_Scene = scene;
   if (typeof module !== 'undefined') module.exports = scene;
 })();

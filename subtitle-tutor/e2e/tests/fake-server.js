@@ -34,6 +34,10 @@ async function startFakeServer() {
   let poolRows = [];
   let lateTextViaPlayer = false;
   let streamHeld = false; // recognition has not produced a line yet
+  let transcript = '';
+  let transcriptDelay = 0;
+  let conversationReplies = [];
+  let repeats = { candidates: [], journal: [] };
   const server = http.createServer(async (req, res) => {
     if (!isAllowedHost(req.headers.host, req.socket.localPort)) {
       res.writeHead(403).end();
@@ -44,11 +48,13 @@ async function startFakeServer() {
     if (searchParams.size) record.query = Object.fromEntries(searchParams);
     requests.push(record);
     res.once('finish', () => { record.status = res.statusCode; });
+    res.once('close', () => { if (!res.writableFinished) record.aborted = true; });
     res.setHeader('Content-Type', 'application/json');
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      if (chunks.length) record.body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const raw = !String(req.headers['content-type'] || '').includes('json') && path === '/transcribe';
+      if (chunks.length) record.body = raw ? { bytes: Buffer.concat(chunks).length } : JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
       res.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON body' }));
       return;
@@ -146,6 +152,39 @@ async function startFakeServer() {
       case '/translate/reset':
         response = { ok: true, lines: 1, sentences: 0 };
         break;
+      case '/transcribe':
+        if (transcriptDelay) await new Promise((resolve) => setTimeout(resolve, transcriptDelay));
+        response = { text: transcript, language: 'en', uncertain_words: [] };
+        break;
+      case '/conversation': {
+        // A reply: a string, {reply, delay} or {status, body}.
+        const next = conversationReplies.shift() ?? 'Go on.';
+        if (next.delay) await new Promise((resolve) => setTimeout(resolve, next.delay));
+        if (next.status) {
+          res.writeHead(next.status).end(JSON.stringify(next.body));
+          return;
+        }
+        response = { reply: typeof next === 'string' ? next : next.reply, ms: 5 };
+        break;
+      }
+      case '/chat':
+        response = { show: 'Ok.', say: [], provider: 'gemma', actions: [] };
+        break;
+      case '/tts':
+        response = { audio: [] };
+        break;
+      case '/repeat/candidates':
+        response = { candidates: repeats.candidates };
+        break;
+      case '/repeat/start':
+        response = { ok: true, videoId: record.body?.videoId, firstMarks: 3 };
+        break;
+      case '/repeat/journal':
+        response = { lines: repeats.journal };
+        break;
+      case '/learning/progress':
+        response = { profile: null, journal: null, history: [], resolvedMistakes: [], currentMistakes: [], words: { recentLearned: [] } };
+        break;
     }
     if (req.method === 'PATCH' && path.startsWith('/marks/client/') &&
         markIds.has(path.slice('/marks/client/'.length))) {
@@ -166,6 +205,12 @@ async function startFakeServer() {
     setPool(rows) { poolRows = rows; },
     setLateTextViaPlayer(on) { lateTextViaPlayer = on; },
     setTranslationReplies(text, replies) { translationReplies.set(text, replies.slice()); },
+    setTranscript(text, delay = 0) {
+      transcript = text;
+      transcriptDelay = delay;
+    },
+    setConversationReplies(replies) { conversationReplies = replies.slice(); },
+    setRepeats(next) { repeats = next; },
     setUnavailable(path, down) {
       if (down) unavailable.add(path);
       else unavailable.delete(path);

@@ -56,6 +56,14 @@
 
   <main id="chat" class="chat" aria-live="polite"></main>
 
+  <div id="convBar" class="conv-bar hidden">
+    <b data-i18n="conv_title"></b>
+    <label class="conv-check"><input id="convScene" type="checkbox"> <span id="convSceneLabel" data-i18n="conv_scene"></span></label>
+    <label class="conv-check"><input id="convSpeak" type="checkbox"> <span data-i18n="conv_speak"></span></label>
+    <span id="convHint" class="conv-hint hidden" role="status" data-i18n="conv_check"></span>
+    <button id="convEnd" class="icon" data-i18n-title="conv_end">✕</button>
+  </div>
+
   <section class="controls">
     <button id="btnPlay" data-i18n-title="btn_play">⏯</button>
     <button id="btnBack" data-i18n-title="btn_back">−5</button>
@@ -63,6 +71,7 @@
     <button id="btnReplay" data-i18n-title="btn_replay">🔁</button>
     <button id="btnExplain" data-i18n-title="btn_explain">💡</button>
     <button id="btnTranslate" data-i18n-title="btn_translate">🌐</button>
+    <button id="btnConv" data-i18n-title="btn_conv">💬</button>
     <button id="btnHush" class="hidden" data-i18n-title="btn_hush">🔔</button>
   </section>
 
@@ -138,6 +147,12 @@
       <summary data-i18n="pool_title"></summary>
       <p class="hint pool-hint"></p>
       <div id="poolItems"></div>
+    </details>
+
+    <details id="repeatList" class="pool-list">
+      <summary data-i18n="repeat_title"></summary>
+      <p class="hint" data-i18n="repeat_hint"></p>
+      <div id="repeatItems"></div>
     </details>
 
     <label><span data-i18n="s_server"></span><input id="sServer" type="text"></label>

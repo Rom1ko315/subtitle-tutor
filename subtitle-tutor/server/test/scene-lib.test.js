@@ -35,3 +35,22 @@ test('a local-file player mark reopens its own player page and matches the open 
   assert.equal(sameVideo(mark, playerUrl + '?h=zzz'), false);
   assert.equal(sameVideo(playerUrl, playerUrl), false);
 });
+
+test('a repeat suppresses the subtitle auto-start of its video once, and the note expires', () => {
+  const { suppressOnce, takeSuppressed } = require('../../extension/lib/scene.js');
+  const now = 1_000_000;
+  let notes = suppressOnce(undefined, 'yt:a1b2c3d4e5f', now);
+  assert.deepEqual(takeSuppressed(notes, 'yt:zzzzzzzzzzz', now + 1000), { suppressed: false, notes });
+  const first = takeSuppressed(notes, 'yt:a1b2c3d4e5f', now + 1000);
+  assert.equal(first.suppressed, true);
+  assert.deepEqual(first.notes, {});
+  assert.equal(takeSuppressed(first.notes, 'yt:a1b2c3d4e5f', now + 2000).suppressed, false);
+  // an unopened repeat does not suppress the next ordinary visit
+  notes = suppressOnce({}, 'yt:a1b2c3d4e5f', now);
+  assert.equal(takeSuppressed(notes, 'yt:a1b2c3d4e5f', now + 10 * 60_000).suppressed, false);
+  // expired notes are dropped when a new one is written; bad keys are ignored
+  notes = suppressOnce({ old: now - 1 }, 'b', now);
+  assert.deepEqual(Object.keys(notes), ['b']);
+  assert.deepEqual(suppressOnce({}, '', now), {});
+  assert.equal(takeSuppressed(null, 'b', now).suppressed, false);
+});

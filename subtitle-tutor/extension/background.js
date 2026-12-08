@@ -395,7 +395,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 
 // ---------------- review: «▶ сцена» ----------------
 // A tab already holding the video seeks there and plays; otherwise the scene opens in a new tab.
-async function openScene({ url, t }) {
+async function openScene({ url, t, repeat }) {
   const { sceneStart, sceneUrl, sameVideo } = globalThis.ST_Scene;
   if (typeof url !== 'string' || !url) return { ok: false };
   const start = sceneStart(t);
@@ -418,9 +418,30 @@ async function openScene({ url, t }) {
   }
   const target = sceneUrl(url, t, { playerUrl: PLAYER_URL });
   if (!target) return { ok: false };
+  // A repeat («Повторы») opens without the per-channel subtitle auto-start, once.
+  if (repeat === true && !target.startsWith(PLAYER_URL)) await suppressAutoStart(globalThis.ST_VideoId.webVideoId(target));
   await chrome.tabs.create({ url: target });
   return { ok: true, opened: true };
 }
+
+// One-shot notes {videoKey: expiresAt} in session storage; content scripts take them through a message.
+const SUPPRESS_KEY = 'subsSuppressOnce';
+let suppressNotes = Promise.resolve();
+function withSuppressNotes(change) {
+  const next = suppressNotes.then(async () => {
+    const { [SUPPRESS_KEY]: notes } = await chrome.storage.session.get(SUPPRESS_KEY);
+    const { result, notes: updated } = change(notes);
+    if (updated !== notes) await chrome.storage.session.set({ [SUPPRESS_KEY]: updated });
+    return result;
+  });
+  suppressNotes = next.catch(() => {});
+  return next;
+}
+const suppressAutoStart = (key) => withSuppressNotes((notes) => ({ notes: globalThis.ST_Scene.suppressOnce(notes, key) }));
+const takeAutoStartNote = (key) => withSuppressNotes((notes) => {
+  const { suppressed, notes: updated } = globalThis.ST_Scene.takeSuppressed(notes, key);
+  return { result: { suppressed }, notes: updated };
+});
 
 // ---------------- side panel lifetime ----------------
 chrome.runtime.onConnect.addListener((port) => {
@@ -503,6 +524,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'bg:open-scene' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
     openScene(msg).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'cs:subs-autostart' && sender.tab && typeof msg.key === 'string') {
+    takeAutoStartNote(msg.key).then(sendResponse, () => sendResponse({ suppressed: false }));
     return true;
   }
   if (msg.type === 'cs:pool-terms') {

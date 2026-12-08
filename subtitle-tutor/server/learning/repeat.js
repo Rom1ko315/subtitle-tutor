@@ -53,15 +53,18 @@ function start(videoId, kind = 'repeat') {
   return { videoId: id, firstMarks };
 }
 
-// Recounts the marks made after each start, stores the number and returns the journal lines (newest first).
+// Recounts the marks made after each start, stores the number and returns the journal lines (newest first):
+// «<newest title of the video>: было N меток → стало M», or «повтор: …» when the video has no title.
 function journal(limit = 20) {
   const { db } = store();
   const count = db.prepare("SELECT COUNT(*) AS n FROM marks WHERE kind = 'video' AND video_id = ? AND id > ?");
+  const titleOf = db.prepare("SELECT title FROM marks WHERE video_id = ? AND TRIM(COALESCE(title, '')) <> '' ORDER BY id DESC LIMIT 1");
   const save = db.prepare('UPDATE repeats SET repeat_marks = ? WHERE id = ?');
   return db.prepare('SELECT * FROM repeats ORDER BY id DESC LIMIT ?').all(limit).map((row) => {
     const { n } = count.get(row.video_id, row.start_mark_id);
     if (n !== row.repeat_marks) save.run(n, row.id);
-    return `повтор: было ${marksWord(row.first_marks)} → стало ${marksWord(n)}`;
+    const title = String(titleOf.get(row.video_id)?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return `${title || 'повтор'}: было ${marksWord(row.first_marks)} → стало ${marksWord(n)}`;
   });
 }
 

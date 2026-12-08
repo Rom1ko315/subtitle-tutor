@@ -6,13 +6,16 @@ import { PcmCapture, Vad, encodeWav, Player } from './audio.js';
 import { createLearning } from './learning-panel.js';
 import { createReview } from './review-panel.js';
 import { createPoolList } from './pool-panel.js';
+import { createRepeatList } from './repeat-panel.js';
 import { createTabAsr } from './tabasr.js';
 import './lib/video-id.js';
 import './lib/pool-match.js';
 import './lib/display.js';
+import './lib/conversation.js';
 
 const $ = (id) => document.getElementById(id);
 const { fileUrlVideoId, differentVideoIds, webVideoId } = globalThis.ST_VideoId;
+const { addExchange, requestBody, withVoiceText } = globalThis.ST_Conversation;
 
 // ============================================================ settings
 const DEFAULTS = {
@@ -28,6 +31,7 @@ const DEFAULTS = {
   userSpeech: 'pause',
   autoResume: true,
   autoAsr: false,
+  convSpeak: true, // «Разговор»: replies are also spoken with the English voice
   duckLevel: 0.2,
   server: 'http://127.0.0.1:8765',
   profile: 'balance',
@@ -71,10 +75,14 @@ let localRetryAfter = 0;
 let localNotice = null;
 let localNoticeVars = null; // {gb} for local_low_memory
 
-async function api(path, body, { timeoutMs = 120000, raw } = {}) {
+// signal: the caller may abort; quiet: no translation notice for a local-model error (the caller words it).
+async function api(path, body, { timeoutMs = 120000, raw, signal, quiet } = {}) {
   const server = S.server;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const abort = () => ctrl.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort, { once: true });
   try {
     const opts = { signal: ctrl.signal };
     if (raw) Object.assign(opts, { method: 'POST', body: raw, headers: { 'content-type': 'audio/wav' } });
@@ -85,17 +93,18 @@ async function api(path, body, { timeoutMs = 120000, raw } = {}) {
     return j;
   } catch (e) {
     const notice = localStatusKey(e);
-    if (server === S.server && notice) {
+    if (server === S.server && notice && !quiet) {
       localRetryAfter = Date.now() + TRANSLATION_BACKOFF_MS;
       localNotice = notice;
       localNoticeVars = { gb: e.body?.freeRamGb ?? '?' };
       banner('lm', t(notice, localNoticeVars));
     }
-    if (e.name === 'AbortError') throw new Error('timeout');
+    if (e.name === 'AbortError') throw Object.assign(new Error('timeout'), { aborted: !!signal?.aborted });
     if (e instanceof TypeError) throw Object.assign(new Error(t('server_offline')), { offline: true });
     throw e;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -801,7 +810,7 @@ function addMsg(role, text, extra = {}) {
 
 function renderChat() {
   $('chat').innerHTML = '';
-  chat.forEach(appendMsg);
+  (conv.on ? conv.turns : chat).forEach(appendMsg);
   updateChatBusy();
 }
 
@@ -810,6 +819,7 @@ function appendMsg(m) {
   const el = document.createElement('div');
   el.className = `msg ${m.role}${m.card ? ' card' : ''}`;
   const body = document.createElement('div');
+  body.className = 'body';
   body.textContent = m.text;
   el.appendChild(body);
   if (m.role !== 'system') {
@@ -869,7 +879,8 @@ function afterSpeech() {
   for (const a of acts) a();
 }
 
-async function speak(say) {
+// still(): false when the reply no longer matters (the conversation was closed meanwhile).
+async function speak(say, { still } = {}) {
   try {
     const body = { segments: say, voices: S.voices, rate: S.rate, nativeLang: nativeLang() };
     let r;
@@ -884,6 +895,7 @@ async function speak(say) {
       }
     }
     if (activity === 'listening') return; // user started talking meanwhile
+    if (still && !still()) return;
     await player.play(r.audio);
   } catch (e) {
     if (activity === 'speaking') setActivity('idle');
@@ -950,7 +962,12 @@ function onMicFrame(frame) {
 
 // User started talking: Claude stops (interruption), the video pauses or gets quieter.
 let pausedForUser = false;
+// The mode an utterance started in: null = ordinary chat, else the conversation session.
+let utteranceConv = null;
+const markUtteranceStart = () => { utteranceConv = conv.on ? conv.session : null; };
+
 async function onUserSpeechStart() {
+  markUtteranceStart();
   player.stop();
   pendingAfterSpeech = [];
   setActivity('listening');
@@ -973,6 +990,7 @@ async function startRecording(mode) {
   } else {
     // 'auto': wait for speech, stop at silence (Alt+S)
     rec = { mode: 'auto', frames: [] };
+    markUtteranceStart();
     vad.speaking = false;
     setActivity('listening');
     setTimeout(() => {
@@ -995,6 +1013,7 @@ function stopRecording() {
 }
 
 async function finishUtterance(frames, mode) {
+  const startedIn = utteranceConv;
   $('btnMic').classList.remove('rec');
   if (S.userSpeech === 'duck') cmd('unduck');
   releaseMicLater();
@@ -1012,11 +1031,34 @@ async function finishUtterance(frames, mode) {
       setActivity('idle');
       return maybeResume();
     }
-    await sendChat(text, { voice: { language: r.language, uncertainWords: r.uncertain_words || [] } });
+    const voice = { language: r.language, uncertainWords: r.uncertain_words || [] };
+    // «Разговор»: the text waits in the field; the ordinary chat sends it by itself, as before. Speech that
+    // started in a conversation (even one ended meanwhile) or whose mode changed is never sent by itself.
+    if (startedIn === null && !conv.on) await sendChat(text, { voice });
+    else putVoiceText(text, voice);
   } catch (e) {
     setActivity('idle');
     addMsg('system', t('error') + e.message);
   }
+}
+
+// «Разговор»: recognized speech is never sent by itself (hands-free too): it waits in the field, with
+// «Проверь и нажми Enter» and a highlighted ➤, until it is sent or the field is emptied.
+let pendingVoice = null;
+function putVoiceText(text, voice) {
+  const box = $('text');
+  box.value = withVoiceText(box.value, text);
+  box.dispatchEvent(new Event('input'));
+  box.focus();
+  pendingVoice = voice;
+  renderVoiceHint();
+  setActivity('idle');
+}
+
+function renderVoiceHint() {
+  const waiting = conv.on && pendingVoice != null;
+  $('convHint').classList.toggle('hidden', !waiting);
+  $('btnSend').classList.toggle('ready', waiting);
 }
 
 function maybeResume() {
@@ -1104,6 +1146,88 @@ function handleReply(r, { resume = false, proactive = false } = {}) {
   else {
     setActivity('idle');
     afterSpeech();
+  }
+}
+
+// ============================================================ «Разговор» (Task 12)
+// Lives only in this panel's memory: leaving the mode or closing the panel ends it, nothing is saved.
+// The history (≤12 turns) goes to POST /conversation with every turn; «💡» stays on the legacy /chat.
+const conv = { on: false, history: [], turns: [], scene: null, session: 0, request: null };
+
+function renderConversation() {
+  document.body.classList.toggle('conv-on', conv.on);
+  $('convBar').classList.toggle('hidden', !conv.on);
+  $('btnConv').classList.toggle('on', conv.on);
+  $('text').placeholder = t(conv.on ? 'conv_placeholder' : 'placeholder');
+  $('convScene').checked = !!conv.scene;
+  $('convSceneLabel').textContent = conv.scene?.line ? t('conv_scene_mark', { line: conv.scene.line }) : t('conv_scene');
+  $('convSpeak').checked = S.convSpeak !== false;
+  renderVoiceHint();
+  renderChat();
+}
+
+// scene: null | {latest: true} | {markId, line} (from the review). Entering again only changes the scene.
+// A review scene shows its full line in the view (a local line: never in the history, never saved).
+function startConversation(scene = null) {
+  if (!conv.on) Object.assign(conv, { on: true, history: [], turns: [], scene: null, session: conv.session + 1 });
+  if (scene) conv.scene = scene;
+  renderConversation();
+  if (scene?.line) convTurn({ role: 'system', text: t('conv_scene_line', { line: scene.line }) });
+  $('text').focus();
+}
+
+// ✕ or a second 💬: the pending reply is dropped (request aborted, no late voice), the status goes back.
+function endConversation() {
+  conv.request?.abort();
+  player.stop();
+  pendingVoice = null;
+  clearBanner('conv');
+  if (activity === 'thinking' || activity === 'speaking') setActivity('idle');
+  Object.assign(conv, { on: false, history: [], turns: [], scene: null, session: conv.session + 1, request: null });
+  renderConversation();
+}
+
+function convTurn(m) {
+  conv.turns.push(m);
+  if (conv.turns.length > 200) conv.turns.shift();
+  appendMsg(m);
+}
+
+async function sendConversation(text) {
+  const session = conv.session;
+  const body = requestBody(conv.history, text, conv.scene);
+  const turn = { role: 'user', text };
+  convTurn(turn);
+  setActivity('thinking');
+  lastInteraction = Date.now();
+  const request = new AbortController();
+  conv.request = request;
+  try {
+    // The server may ask the model twice; its local-model errors get the conversation's own notice.
+    const r = await api('/conversation', body, { timeoutMs: 90_000, signal: request.signal, quiet: true });
+    if (session !== conv.session) return;
+    clearBanner('conv');
+    const reply = String(r.reply || '').trim();
+    setActivity('idle');
+    if (!reply) return;
+    conv.history = addExchange(conv.history, text, reply);
+    const say = [{ lang: 'en', text: reply }];
+    convTurn({ role: 'assistant', text: reply, say });
+    if (S.convSpeak !== false) speak(say, { still: () => session === conv.session });
+  } catch (e) {
+    if (session !== conv.session) return;
+    setActivity('idle');
+    banner('conv', e.offline ? t('server_offline') : t('conv_failed'), 'warn');
+    // The turn did not happen: the text goes back to an empty field, to send again.
+    if (!$('text').value.trim()) {
+      conv.turns = conv.turns.filter((m) => m !== turn);
+      renderChat();
+      $('text').value = text;
+      $('text').dispatchEvent(new Event('input'));
+      $('text').focus();
+    }
+  } finally {
+    if (conv.request === request) conv.request = null;
   }
 }
 
@@ -1639,7 +1763,7 @@ function initPane() {
 
 // The pane gets most of the free space until the conversation starts.
 function updateChatBusy() {
-  document.body.classList.toggle('chat-busy', chat.some((m) => m.role !== 'system'));
+  document.body.classList.toggle('chat-busy', (conv.on ? conv.turns : chat).some((m) => m.role !== 'system'));
 }
 
 async function lookup(word, line) {
@@ -1934,7 +2058,7 @@ function bindSettings() {
     });
   }
   on('sPair', 'change', (e) => { S.pair = e.target.value; saveSettings(); learning.reset(); renderTransBtn(); lastSubText = null; });
-  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); learning.renderWatchSummary(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
+  on('sUi', 'change', (e) => { S.uiLang = e.target.value; setLang(S.uiLang); saveSettings(); applyI18n(); renderConversation(); learning.renderWatchSummary(); renderSettings(); updateSourceUi(); setActivity(activity); lastSubText = null; });
   on('sVoiceRu', 'change', (e) => { S.voices.ru = e.target.value; saveSettings(); pushServerSettings(); });
   on('sVoiceEn', 'change', (e) => { S.voices.en = e.target.value; saveSettings(); pushServerSettings(); });
   on('sRate', 'input', (e) => { S.rate = Number(e.target.value); $('sRateVal').textContent = (S.rate > 0 ? '+' : '') + S.rate + '%'; });
@@ -2088,6 +2212,17 @@ function bindUi() {
     sendChat(explainPrompt(line));
   };
   $('btnTranslate').onclick = () => translateLine();
+  $('btnConv').onclick = () => (conv.on ? endConversation() : startConversation());
+  $('convEnd').onclick = endConversation;
+  $('convScene').onchange = () => {
+    conv.scene = $('convScene').checked ? { latest: true } : null;
+    renderConversation();
+  };
+  $('convSpeak').onchange = () => {
+    S.convSpeak = $('convSpeak').checked;
+    saveSettings();
+    if (!S.convSpeak) player.stop();
+  };
   $('btnHush').onclick = toggleHush;
   $('hushChip').onclick = toggleHush;
   $('btnAsr').onclick = () => (asrRunning ? stopAsr() : startAsr(true));
@@ -2109,7 +2244,10 @@ function bindUi() {
     $('text').value = '';
     autosize();
     player.stop();
-    sendChat(v);
+    pendingVoice = null;
+    renderVoiceHint();
+    if (conv.on) sendConversation(v);
+    else sendChat(v);
   };
   $('btnSend').onclick = send;
   const autosize = () => {
@@ -2118,6 +2256,11 @@ function bindUi() {
     ta.style.height = Math.min(110, ta.scrollHeight) + 'px';
   };
   $('text').addEventListener('input', autosize);
+  $('text').addEventListener('input', () => {
+    if ($('text').value.trim() || pendingVoice == null) return;
+    pendingVoice = null; // edited away: nothing recognized waits any more
+    renderVoiceHint();
+  });
   $('text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault();
@@ -2269,10 +2412,13 @@ const learning = createLearning({
 });
 
 // «Разбор» of the marks (review-panel.js).
-const review = createReview({ api, reviewed: () => refreshPoolTerms(true) });
+const review = createReview({ api, reviewed: () => refreshPoolTerms(true), talk: (scene) => startConversation(scene) });
 
 // «Пул» list in the settings (pool-panel.js).
 const poolList = createPoolList({ api, retireAfter: () => poolRetireAfter });
+
+// «Повторы» in the settings (repeat-panel.js), on request only.
+const repeatList = createRepeatList({ api });
 
 async function main() {
   await loadSettings();
@@ -2330,6 +2476,7 @@ async function main() {
   learning.start();
   review.start();
   poolList.start();
+  repeatList.start();
   refreshPoolTerms();
   setInterval(refreshPoolTerms, 60_000);
   api('/voices', undefined, { timeoutMs: 15000 }).then((r) => fillVoices(r.voices)).catch(() => {});

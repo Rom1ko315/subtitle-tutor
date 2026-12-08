@@ -32,6 +32,19 @@ export function createReview(ctx) {
     return button;
   }
 
+  // «Разговор» about this mark: the review closes, the conversation in the panel takes the mark as its scene.
+  function talkButton(mark) {
+    if (!ctx.talk || !Number.isSafeInteger(mark?.mark_id) || !mark.line) return null;
+    const button = el('button', 'link review-talk', t('review_talk'));
+    button.type = 'button';
+    button.title = t('btn_conv');
+    button.onclick = () => {
+      $('review').classList.add('hidden');
+      ctx.talk({ markId: mark.mark_id, line: mark.line });
+    };
+    return button;
+  }
+
   function renderItem(item) {
     const box = el('div', 'review-item');
     if (item.term) box.append(el('b', 'review-term', item.term));
@@ -41,6 +54,8 @@ export function createReview(ctx) {
     if (item.example) box.append(el('p', 'review-example', item.example));
     const scene = sceneButton(item);
     if (scene) box.append(scene);
+    const talk = talkButton(item);
+    if (talk) box.append(talk);
     if (item.previous?.context) {
       const previous = el('div', 'review-previous',
         t('review_previous', { line: item.previous.context, title: item.previous.title || '' }).replace(/ — $/, ''));

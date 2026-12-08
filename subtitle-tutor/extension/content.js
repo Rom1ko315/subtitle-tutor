@@ -908,9 +908,27 @@
       video: null, key, youtubeId: isYouTube ? youtubeId(url) : null,
       source: crypto.getRandomValues(new Uint32Array(4)).join('-'),
       enabled: false, stream: emptyTrack, sentenceMode: null, transcriptAttempts: 0,
+      autoStart: null, // the per-channel auto-start waits for the background's answer (a repeat skips it once)
     } : null;
-    if (subVideo) followSubtitleVideo();
-    else clearOverlayForSeek();
+    if (subVideo) {
+      followSubtitleVideo();
+      checkAutoStart(subVideo);
+    } else clearOverlayForSeek();
+  }
+
+  // A repeat opened from the panel: no per-channel auto-start for this video, once; the preference stays.
+  function checkAutoStart(s) {
+    const done = (suppressed) => {
+      if (subVideo !== s || s.autoStart !== null) return;
+      s.autoStart = !suppressed;
+      syncSubtitles();
+    };
+    try {
+      chrome.runtime.sendMessage({ type: 'cs:subs-autostart', key: s.key })
+        .then((reply) => done(reply?.suppressed === true), () => done(false));
+    } catch {
+      s.autoStart = true;
+    }
   }
 
   function syncSubtitles() {
@@ -921,6 +939,7 @@
     const s = subVideo;
     if (!s || !alive()) return;
     const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
+    if (s.choice !== undefined) s.autoStart = true; // the owner's own key press ends a repeat's suppression
     if (s.choice !== undefined && channel && preferencesReady) {
       const enabled = s.choice;
       subChoices = { ...subChoices, [channel]: enabled };
@@ -934,7 +953,7 @@
       renderOverlay();
       return;
     }
-    s.overlayOn = !!(s.choice ?? (channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true));
+    s.overlayOn = !!(s.choice ?? (s.autoStart === true && channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true));
     // The lines are fetched (and recognized) only when something of them is shown.
     const enabled = s.overlayOn && !isEmptySet(chosenSet(s));
     if (s.enabled && !enabled) clearOverlayForSeek();

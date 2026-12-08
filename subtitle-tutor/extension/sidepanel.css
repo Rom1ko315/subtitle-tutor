@@ -206,3 +206,16 @@ footer .watch-summary { background: var(--panel); padding: 4px 10px 0; }
 #poolItems { max-height: 40vh; overflow-y: auto; }
 .pool-row { font-size: 12.5px; padding: 3px 0; border-top: 1px solid var(--line); }
 .pool-context, .pool-date { font-size: 11.5px; color: var(--muted); }
+
+/* «Разговор»: a thin bar over the controls while the mode is on */
+.conv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 10px; font-size: 12px; background: var(--accent-soft); border-top: 1px solid var(--line); }
+.conv-bar .conv-check { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.conv-bar #convSceneLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
+.conv-bar #convEnd { margin-left: auto; font-size: 13px; }
+.controls button.on { border-color: var(--accent); background: var(--accent-soft); }
+/* «Повторы» in the settings */
+#repeatItems { max-height: 40vh; overflow-y: auto; }
+.repeat-row { font-size: 12.5px; padding: 3px 0; border-top: 1px solid var(--line); }
+.review-talk { align-self: flex-start; }
+.conv-bar .conv-hint { font-weight: 600; color: var(--accent); }
+.send.ready { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 4px var(--accent); }

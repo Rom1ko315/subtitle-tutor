@@ -275,6 +275,16 @@ export function createLearning(ctx) {
     return rows ? `<h3>${esc(t('pr_channels'))}</h3><ul class="plist">${rows}</ul>` : '';
   }
 
+  // Repeat journal (Task 12): «<title>: было N меток → стало M», bare numbers, as the server words it.
+  function repeatLines(lines) {
+    const rows = (Array.isArray(lines) ? lines : []).filter((line) => typeof line === 'string' && line).map((line) => {
+      const parts = getLang() === 'ru' ? null : /^(.*): было (\d+)\D*→ стало (\d+)/.exec(line);
+      const text = parts ? t('pr_repeat_line', { title: parts[1] === 'повтор' ? 'repeat' : parts[1], was: parts[2], now: parts[3] }) : line;
+      return `<li class="repeat-line">${esc(text)}</li>`;
+    }).join('');
+    return rows ? `<h3>${esc(t('pr_repeats'))}</h3><ul class="plist">${rows}</ul>` : '';
+  }
+
   async function openProgress() {
     const box = $('progress');
     box.classList.remove('hidden');
@@ -283,6 +293,7 @@ export function createLearning(ctx) {
     $('prClose').onclick = () => box.classList.add('hidden');
     renderWatchSummary();
     let g;
+    const repeats = ctx.api('/repeat/journal', undefined, { timeoutMs: 8000 }).catch(() => null);
     try {
       g = await ctx.api('/learning/progress' + qs(), undefined, { timeoutMs: 8000 });
     } catch (e) {
@@ -306,6 +317,7 @@ export function createLearning(ctx) {
         tile('pr_density', j.markDensity == null ? '—' : j.markDensity, t('pr_density_note')) +
         tile('pr_pool', j.pool.active + ' / ' + j.pool.retired, t('pr_pool_note')) : '') + '</div>';
     if (j) html += fitLines(j.channels);
+    html += repeatLines((await repeats)?.lines);
     if (assessment && !p) html += `<p class="hint">${esc(t('pr_empty'))}</p>`;
     if (assessment && g.history.length) {
       html += `<h3>${esc(t('pr_chart'))}</h3><div class="legend">` +
