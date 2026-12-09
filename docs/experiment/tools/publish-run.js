@@ -934,6 +934,9 @@ function toolSummary(block, repo) {
   return [name, ...details.filter(Boolean)].join(' — ').replace(/\s+/g, ' ');
 }
 
+// Claude Code's context-compaction summary is service text, never the owner's own words.
+const COMPACTION_SUMMARY = /^\s*This session is being continued from a previous conversation/;
+
 function timeline(options, rules, inWindow) {
   const format = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const lines = ['# Ход работы Claude', ''];
@@ -948,8 +951,13 @@ function timeline(options, rules, inWindow) {
     const blocks = blockList(row);
     if (owner && blocks.some(block => block?.type === 'tool_result')) continue;
     if (owner) {
-      const content = ownerText(blocks.filter(block => block?.type === 'text' && typeof block.text === 'string')
-        .map(block => block.text).join('\n'));
+      const raw = blocks.filter(block => block?.type === 'text' && typeof block.text === 'string')
+        .map(block => block.text).join('\n');
+      if (COMPACTION_SUMMARY.test(raw)) {
+        lines.push(format.format(time) + ' — сжатие контекста —', '');
+        continue;
+      }
+      const content = ownerText(raw);
       if (content) lines.push(format.format(time) + ' **Владелец:** ' + content, '');
       continue;
     }

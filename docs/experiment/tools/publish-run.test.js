@@ -822,3 +822,35 @@ test('Round 3 P10: scan blocks forbidden substrings in tracked directory and fil
     assert.doesNotMatch(result.stderr, /policy\/notes\.md/);
   }
 });
+
+test('L3: timeline replaces a context-compaction summary with one line and shows paste-only messages', t => {
+  const { dir, run, session } = fixtureRun(t);
+  const minute = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .format(new Date(since));
+  const summary = 'This session is being continued from a previous conversation that ran out of context. HIDDEN_SUMMARY';
+  const messages = [
+    'Первое. Сообщение.',
+    summary,
+    [{ type: 'text', text: summary + '\n<pasted_content>HIDDEN_NESTED</pasted_content>' }],
+    '  \n<pasted_content id="p1">Только вставка. Строка.</pasted_content>\n  ',
+    '<pasted_content>Первая часть.\nАБВ частное</pasted_content>',
+    'Свои слова. <pasted_content>Чужая вставка.</pasted_content>',
+    [{ type: 'text', text: '<pasted_content>Блок один.</pasted_content>' }, { type: 'text', text: '<pasted_content>Блок два.</pasted_content>' }],
+  ];
+  fs.writeFileSync(session, messages.map(content => JSON.stringify({
+    type: 'user', timestamp: since, message: { role: 'user', content },
+  })).join('\n'));
+  const out = path.join(dir, 'l3.md');
+  const result = run('timeline', '--session', session, '--since', since, '--until', until, '--out', out);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(out, 'utf8'), [
+    '# Ход работы Claude', '',
+    minute + ' **Владелец:** Первое. Сообщение.', '',
+    minute + ' — сжатие контекста —', '',
+    minute + ' — сжатие контекста —', '',
+    minute + ' **Владелец:** Только вставка. Строка.', '',
+    minute + ' **Владелец:** Первая часть.\n[скрыто при публикации: не относится к проекту]', '',
+    minute + ' **Владелец:** Свои слова. Чужая вставка.', '',
+    minute + ' **Владелец:** Блок один.\nБлок два.', '',
+  ].join('\n'));
+});
