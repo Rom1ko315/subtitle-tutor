@@ -96,7 +96,7 @@ test('Alt+C on an English video starts English videos of other channels by thems
   const yt = await setup(extension, staticServer);
   const a = await open(extension, V.A);
   await expectNotStarted(extension, a, fakeServer, V.A);
-  expect(await stored(extension)).toEqual({ subsByLang: {} });
+  expect(await stored(extension)).toEqual({ subsByChannel: {}, subsByLang: {} });
   await a.keyboard.press('Alt+c');
   await expectStarted(extension, a, V.A);
   await expect.poll(() => stored(extension)).toEqual({ subsByChannel: { [ch.A]: true }, subsByLang: { en: true } });

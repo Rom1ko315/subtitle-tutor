@@ -24,7 +24,7 @@ function signal() {
   };
 }
 
-function runWorker(storage, server, clock, local = {}) {
+function runWorker(storage, server, clock, local = {}, onLocalSet = () => {}) {
   const broadcasts = [];
   let url = tabUrl;
   let jobNumber = 0;
@@ -54,6 +54,7 @@ function runWorker(storage, server, clock, local = {}) {
       get: async (keys) => Object.fromEntries([keys].flat().filter((key) => Object.hasOwn(local, key))
         .map((key) => [key, structuredClone(local[key])])),
       set: async (entries) => {
+        onLocalSet(entries);
         await settle(); // a real write takes a while: overlapping read-modify-write cycles would lose data
         Object.assign(local, structuredClone(entries));
       },
@@ -202,12 +203,12 @@ const preference = (bg, channel, enabled, lang) => bg.content({ type: 'cs:subs-p
 test('a subtitle choice writes the channel and, for an English «on», the language in one write chain', async () => {
   const local = {};
   const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local);
-  await until(() => local.subsByLang);
-  assert.deepEqual(local, { subsByLang: {} }, 'a clean profile is migrated to no language');
+  await until(() => local.subsOffBackup);
+  assert.deepEqual(local, { subsByChannel: {}, subsByLang: {}, subsOffBackup: {} }, 'a clean profile is migrated to no language');
   assert.deepEqual({ ...(await preference(bg, UC(1), true, 'en')) }, { ok: true });
-  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true }, subsByLang: { en: true } });
+  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true }, subsByLang: { en: true }, subsOffBackup: {} });
   await preference(bg, UC(2), false, 'en');
-  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true, [UC(2)]: false }, subsByLang: { en: true } });
+  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true, [UC(2)]: false }, subsByLang: { en: true }, subsOffBackup: {} });
   // two quick messages do not lose each other
   await Promise.all([preference(bg, UC(3), true, 'ru'), preference(bg, 'example.com', true)]);
   assert.deepEqual(local.subsByChannel, { [UC(1)]: true, [UC(2)]: false, [UC(3)]: true, 'example.com': true });
@@ -226,17 +227,42 @@ test('languages outside the auto-start list are ignored', async () => {
 test('migration at start: a YouTube channel turned on before turns English on; done once', async () => {
   const local = { subsByChannel: { [UC(1)]: true, 'example.com': true } };
   runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local);
-  await until(() => local.subsByLang);
+  await until(() => local.subsOffBackup);
   assert.deepEqual(local.subsByLang, { en: true });
   assert.deepEqual(local.subsByChannel, { [UC(1)]: true, 'example.com': true }, 'the channels stay');
 
   const hosts = { subsByChannel: { 'example.com': true, [UC(2)]: false } };
   runWorker({}, async () => ({ ok: true }), { now: 10_000 }, hosts);
-  await until(() => hosts.subsByLang);
+  await until(() => hosts.subsOffBackup);
   assert.deepEqual(hosts.subsByLang, {});
 
-  const done = { subsByChannel: { [UC(1)]: true }, subsByLang: {} };
+  const done = { subsByChannel: { [UC(1)]: true }, subsByLang: {}, subsOffBackup: {} };
   const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, done);
   await preference(bg, UC(2), false, 'en'); // queued after the migration
   assert.deepEqual(done.subsByLang, {});
+});
+
+test('cleanup at start: old YouTube «off» entries move to subsOffBackup once, after the language migration', async () => {
+  const log = [];
+  const local = { subsByChannel: { [UC(1)]: false, [UC(2)]: true, 'rezka-ua.org': false } };
+  const set = (entries) => log.push(Object.keys(entries).join(','));
+  const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local, set);
+  await until(() => local.subsOffBackup);
+  assert.deepEqual(local.subsOffBackup, { [UC(1)]: false });
+  assert.deepEqual(local.subsByChannel, { [UC(2)]: true, 'rezka-ua.org': false });
+  assert.deepEqual(local.subsByLang, { en: true });
+  assert.deepEqual(log, ['subsByLang', 'subsByChannel,subsOffBackup'], 'migration first, then one write of both keys');
+
+  // a key press right after start is not lost
+  await preference(bg, UC(1), false, 'en');
+  assert.equal(local.subsByChannel[UC(1)], false);
+  assert.deepEqual(local.subsOffBackup, { [UC(1)]: false });
+
+  // second start: nothing is moved again
+  const again = log.length;
+  runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local, set);
+  await settle();
+  await settle();
+  assert.equal(log.length, again);
+  assert.equal(local.subsByChannel[UC(1)], false, 'a new «off» stays');
 });

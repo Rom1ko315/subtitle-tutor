@@ -112,10 +112,25 @@
     return youtubeOn ? { en: true } : {};
   }
 
+  // Once: before the language rule `false` on a channel meant nothing; now it blocks the auto-start.
+  // Moves the YouTube channel «off» entries to a backup. Returns { channels, backup } to store,
+  // or null when `subsOffBackup` already exists.
+  function clearOldOffs(channels, backup) {
+    if (backup !== undefined) return null;
+    const kept = {};
+    const moved = {};
+    const define = (target, key, value) => Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+    for (const [key, on] of Object.entries(asObject(channels))) {
+      if (/^UC[\w-]{22}$/.test(key) && on === false) define(moved, key, false);
+      else define(kept, key, on);
+    }
+    return { channels: kept, backup: moved };
+  }
+
   const api = {
     DEFAULT_DISPLAY, displayLang, displaySet, withDisplay, isEmptySet, anySet, videoLanguage, resolveVideoLanguage,
     toggleOverlay, toggleTranslation, translationLabelKey,
-    AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs,
+    AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs, clearOldOffs,
   };
   globalThis.ST_Display = api;
   if (typeof module !== 'undefined') module.exports = api;

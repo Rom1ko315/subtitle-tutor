@@ -98,7 +98,7 @@ test('the content script bundle loads display.js before content.js and the worke
 });
 
 // ---------------- auto-start by language (L1) ----------------
-const { AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs } = display;
+const { AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs, clearOldOffs } = display;
 const UC = (n) => 'UC' + String(n).repeat(22);
 const reason = (channel, channels, lang, langs) => autoStartReason({ channel, channels, lang, langs });
 
@@ -201,4 +201,25 @@ test('migration: a channel turned on before means English; only hosts or only «
   assert.deepEqual(migrateAutoLangs(undefined, undefined), {});
   assert.equal(migrateAutoLangs({ [UC(1)]: true }, {}), null);
   assert.equal(migrateAutoLangs({ [UC(1)]: true }, { en: false }), null);
+});
+
+test('clearOldOffs moves old YouTube «off» entries to a backup once; hosts and «on» stay', () => {
+  const done = clearOldOffs({ [UC(1)]: false, [UC(2)]: true, 'rezka-ua.org': false, '127.0.0.1': false, UCshort: false }, undefined);
+  assert.deepEqual(done.channels, { [UC(2)]: true, 'rezka-ua.org': false, '127.0.0.1': false, UCshort: false });
+  assert.deepEqual(done.backup, { [UC(1)]: false });
+  assert.equal(clearOldOffs({ [UC(1)]: false }, {}), null, 'already done');
+  assert.equal(clearOldOffs({ [UC(1)]: false }, { [UC(3)]: false }), null);
+  assert.deepEqual(clearOldOffs({ [UC(1)]: true }, undefined), { channels: { [UC(1)]: true }, backup: {} });
+  assert.deepEqual(clearOldOffs(undefined, undefined), { channels: {}, backup: {} });
+});
+
+test('clearOldOffs is safe with __proto__ / constructor keys and does not change its input', () => {
+  const channels = JSON.parse('{"__proto__": false, "constructor": false, "toString": true}');
+  const copy = JSON.stringify(channels);
+  const done = clearOldOffs(channels, undefined);
+  assert.equal(JSON.stringify(channels), copy);
+  assert.deepEqual(Object.keys(done.channels).sort(), ['__proto__', 'constructor', 'toString']);
+  assert.deepEqual(done.backup, {});
+  assert.equal(Object.getPrototypeOf(done.channels), Object.prototype);
+  assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false);
 });

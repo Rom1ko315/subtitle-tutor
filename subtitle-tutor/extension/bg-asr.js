@@ -240,12 +240,12 @@
   };
 
   // Auto-start preferences (lib/display.js): every write is one read-modify-write in one chain.
-  const { rememberChoice, migrateAutoLangs } = globalThis.ST_Display;
+  const { rememberChoice, migrateAutoLangs, clearOldOffs } = globalThis.ST_Display;
   let writingPreferences = Promise.resolve();
   function writePreferences(change) {
     const next = writingPreferences.then(async () => {
-      const { subsByChannel, subsByLang } = await chrome.storage.local.get(['subsByChannel', 'subsByLang']);
-      const entries = change(subsByChannel, subsByLang);
+      const { subsByChannel, subsByLang, subsOffBackup } = await chrome.storage.local.get(['subsByChannel', 'subsByLang', 'subsOffBackup']);
+      const entries = change(subsByChannel, subsByLang, subsOffBackup);
       if (entries) await chrome.storage.local.set(entries);
       return { ok: true };
     });
@@ -267,6 +267,11 @@
   void writePreferences((subsByChannel, subsByLang) => {
     const langs = migrateAutoLangs(subsByChannel, subsByLang);
     return langs && { subsByLang: langs };
+  }).catch(() => {});
+  // Once, right after it: old YouTube «off» entries (they meant nothing before) go to `subsOffBackup`.
+  void writePreferences((subsByChannel, subsByLang, subsOffBackup) => {
+    const cleared = clearOldOffs(subsByChannel, subsOffBackup);
+    return cleared && { subsByChannel: cleared.channels, subsOffBackup: cleared.backup };
   }).catch(() => {});
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
