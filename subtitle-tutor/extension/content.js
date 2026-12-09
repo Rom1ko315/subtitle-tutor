@@ -368,8 +368,18 @@
     }
     return false;
   }
+  // YouTube: only its own caption segments; time, chapter, buttons and tooltips are never subtitles.
+  function youtubeCaptionText() {
+    const parts = [];
+    document.querySelectorAll('.ytp-caption-window-container .ytp-caption-segment').forEach((el) => {
+      const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+      if (text && shown(el)) parts.push(text);
+    });
+    return parts.join(' ').slice(0, 300);
+  }
   function domSubtitleText() {
     if (!main) return '';
+    if (isYouTube) return youtubeCaptionText();
     const vr = main.getBoundingClientRect();
     if (vr.width < 100) return '';
     const known = document.querySelectorAll(

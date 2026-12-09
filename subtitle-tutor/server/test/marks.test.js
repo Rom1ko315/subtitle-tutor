@@ -118,7 +118,7 @@ test('migrates existing marks and deduplicates concurrent retries by client ID',
   assert.equal(first.ok, true);
   assert.deepEqual(retry, first);
   assert.deepEqual(await request('/marks', { ...mark, text: 'changed on retry' }), first);
-  const distinct = await request('/marks', { ...mark, clientId: 'video-two' });
+  const distinct = await request('/marks', { ...mark, t: mark.t + 30, clientId: 'video-two' });
   assert.notEqual(distinct.id, first.id);
   const { marks } = await request('/marks');
   assert.deepEqual(marks.map(({ id, text }) => ({ id, text })), [
@@ -217,8 +217,8 @@ test('mark diagnostics validate and record a reason, mark type, source and clien
 
 test('applies the newest-first limit after filtering out reviewed marks', async () => {
   const { id: first } = await request('/marks', video);
-  const { id: second } = await request('/marks', video);
-  const { id: reviewed } = await request('/marks', video);
+  const { id: second } = await request('/marks', { ...video, t: video.t + 10 });
+  const { id: reviewed } = await request('/marks', { ...video, t: video.t + 20 });
   db.prepare('UPDATE marks SET reviewed_at = ?, review_id = ? WHERE id = ?').run(new Date().toISOString(), 1, reviewed);
   assert.deepEqual((await request('/marks?limit=1')).marks.map((row) => row.id), [reviewed]);
   assert.deepEqual((await request('/marks?unreviewed=1&limit=1')).marks.map((row) => row.id), [second]);
@@ -321,4 +321,89 @@ test('a reading mark adds no pool row while a word mark still does', async () =>
     kind: 'word', term: 'pooled word', text: 'A pooled word sits here.', source: 'youtube', clientId: 'word-pool',
   });
   assert.deepEqual({ ...poolRow.get('pooled word') }, { term: 'pooled word', mark_id: wordId });
+});
+
+test('a repeated video mark within 1 s and 60 s returns the existing mark', async () => {
+  const blind = { ...video, text: '', prev: '', next: '', source: 'none' };
+  const first = await request('/marks', { ...blind, clientId: 'dup-one' });
+  const again = await request('/marks', { ...blind, t: video.t + 0.9, clientId: 'dup-two' });
+  assert.equal(again.ok, true);
+  assert.equal(again.id, first.id);
+  assert.equal(again.clientId, 'dup-one');
+  assert.equal((await request('/marks')).marks.length, 1);
+  // an enrichment patch by the merged client ID lands on the existing mark
+  assert.deepEqual(await request('/marks/client/dup-two', { text: 'x', source: 'youtube-late' }, 200, 'PATCH'), { ok: true });
+  assert.equal((await request('/marks')).marks[0].text, 'x');
+});
+
+test('video marks further apart in time or older than 60 s, and word marks, are new rows', async () => {
+  const first = await request('/marks', video);
+  const far = await request('/marks', { ...video, t: video.t + 1.5 });
+  assert.notEqual(far.id, first.id);
+  const otherVideo = await request('/marks', { ...video, videoId: 'other' });
+  assert.notEqual(otherVideo.id, first.id);
+  const word = await request('/marks', { ...video, kind: 'word', term: 'ferry' });
+  assert.notEqual(word.id, first.id);
+  const wordAgain = await request('/marks', { ...video, kind: 'word', term: 'ferry' });
+  assert.notEqual(wordAgain.id, word.id);
+  db.prepare('UPDATE marks SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 61000).toISOString(), first.id);
+  const late = await request('/marks', video);
+  assert.notEqual(late.id, first.id);
+  assert.equal((await request('/marks')).marks.length, 6);
+});
+
+test('a repeat of a reviewed mark is a new row, so it reaches the review list', async () => {
+  const first = await request('/marks', { ...video, clientId: 'rev-one' });
+  db.prepare("UPDATE marks SET reviewed_at = ? WHERE id = ?").run(new Date().toISOString(), first.id);
+  const again = await request('/marks', { ...video, t: video.t + 0.5, clientId: 'rev-two' });
+  assert.notEqual(again.id, first.id);
+  assert.equal(again.clientId, undefined);
+  assert.equal((await request('/marks?unreviewed=1')).marks.length, 1);
+});
+
+test('a repeat with text fills a blind existing mark and never overwrites text', async () => {
+  const blind = { ...video, text: '', prev: '', next: '', source: 'none', lang: 'en' };
+  const first = await request('/marks', { ...blind, clientId: 'fill-one' });
+  const again = await request('/marks', { ...video, t: video.t + 0.3, clientId: 'fill-two', lang: 'ru', source: 'asr' });
+  assert.equal(again.id, first.id);
+  let [row] = (await request('/marks')).marks;
+  assert.deepEqual({ text: row.text, prev: row.prev, next: row.next, source: row.source, text_lang: row.text_lang },
+    { text: video.text, prev: video.prev, next: video.next, source: 'asr', text_lang: 'ru' });
+  await request('/marks', { ...video, t: video.t + 0.4, clientId: 'fill-three', text: 'Other', prev: 'p', next: 'n' });
+  [row] = (await request('/marks')).marks;
+  assert.deepEqual({ text: row.text, prev: row.prev, source: row.source }, { text: video.text, prev: video.prev, source: 'asr' });
+});
+
+test('an old row without client_id merges; the reply has no clientId and a later PATCH works by the new one', async () => {
+  const old = await request('/marks', { ...video, text: '', prev: '', next: '', source: 'none' });
+  db.prepare('UPDATE marks SET client_id = NULL WHERE id = ?').run(old.id);
+  const again = await request('/marks', { ...video, text: '', t: video.t + 0.2, clientId: 'old-new' });
+  assert.deepEqual(again, { ok: true, id: old.id });
+  assert.deepEqual(await request('/marks/client/old-new', { text: 'late', source: 'youtube-late' }, 200, 'PATCH'), { ok: true });
+  assert.equal((await request('/marks')).marks[0].text, 'late');
+});
+
+test('a file: video mark merges like a YouTube one', async () => {
+  const file = { ...video, videoId: 'file:abc123', url: 'http://localhost/video.html', source: 'asr' };
+  const first = await request('/marks', { ...file, clientId: 'file-one' });
+  const again = await request('/marks', { ...file, t: file.t + 0.5, clientId: 'file-two' });
+  assert.equal(again.id, first.id);
+  assert.equal(again.clientId, 'file-one');
+});
+
+test('the merged client ID alias outlives 60 s, expires after 10 min and is pruned on any POST', async (t) => {
+  const real = Date.now();
+  let offset = 0;
+  t.mock.method(Date, 'now', () => real + offset);
+  const first = await request('/marks', { ...video, text: '', clientId: 'al-one' });
+  await request('/marks', { ...video, text: '', t: video.t + 0.1, clientId: 'al-two' });
+  offset = 61_000;
+  assert.deepEqual(await request('/marks/client/al-two', { text: 'a', source: 'youtube-late' }, 200, 'PATCH'), { ok: true });
+  assert.equal((await request('/marks')).marks[0].text, 'a');
+  offset = 600_000 - 1000;
+  assert.deepEqual(await request('/marks/client/al-two', { text: 'b', source: 'youtube-late' }, 200, 'PATCH'), { ok: true });
+  offset = 600_000 + 1000;
+  await request('/marks', { kind: 'page', text: 'unrelated' });
+  await request('/marks/client/al-two', { text: 'c', source: 'youtube-late' }, 404, 'PATCH');
+  assert.equal(first.ok, true);
 });

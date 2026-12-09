@@ -409,3 +409,45 @@ test('a blind mark filled through the player (lateTextViaPlayer) leaves YouTube 
   expect(after).toMatchObject({ pressed: 'false', showing: false, visible: [] });
   expect(after.samples).toBeGreaterThan(10);
 });
+
+async function youTubeMarkFixture(extension, staticServer, videoId) {
+  const tracks = [{ languageCode: 'en', baseUrl: '/api/timedtext?v=' + videoId + '&lang=en' }];
+  const yt = await fakeYouTube(extension, staticServer, { videoId, tracks, events: [] });
+  const { page, video } = await openVideo(extension, yt.url);
+  await page.bringToFront();
+  await video.evaluate((v) => v.pause());
+  return { page, video };
+}
+
+test('a YouTube mark ignores the player bar (time and chapter) and is saved as blind', async ({ extension, staticServer, fakeServer }) => {
+  const { page } = await youTubeMarkFixture(extension, staticServer, 'M4rkBarText');
+  // Like the 2026 player UI: time and chapter title in a bar over the lower part of the video.
+  await page.evaluate(() => {
+    const bar = document.createElement('div');
+    bar.className = 'ytp-time-display ytp-chapter-caption';
+    bar.textContent = '3:01 / 20:33 About The Projects';
+    Object.assign(bar.style, { position: 'absolute', left: '8px', top: '300px', width: '640px', textAlign: 'center', zIndex: 5 });
+    document.body.append(bar);
+  });
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(1);
+  const mark = savedMarks(fakeServer)[0].body;
+  expect(mark).toMatchObject({ kind: 'video', source: 'none', text: '' });
+});
+
+test('a YouTube mark still takes the native caption segment on screen', async ({ extension, staticServer, fakeServer }) => {
+  const { page } = await youTubeMarkFixture(extension, staticServer, 'M4rkNative1');
+  await page.evaluate(() => {
+    const windowEl = document.createElement('div');
+    windowEl.className = 'caption-window';
+    Object.assign(windowEl.style, { position: 'absolute', left: '8px', top: '300px', width: '640px', textAlign: 'center', zIndex: 5 });
+    const segment = document.createElement('span');
+    segment.className = 'ytp-caption-segment';
+    segment.textContent = 'The native caption line.';
+    windowEl.append(segment);
+    document.querySelector('#movie_player .ytp-caption-window-container').append(windowEl);
+  });
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect.poll(() => savedMarks(fakeServer).length).toBe(1);
+  expect(savedMarks(fakeServer)[0].body).toMatchObject({ kind: 'video', source: 'dom', text: 'The native caption line.' });
+});
