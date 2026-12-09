@@ -239,16 +239,35 @@
     pending: (tabId) => sessions.get(tabId)?.queue.pending, // for the diagnostics heartbeat
   };
 
+  // Auto-start preferences (lib/display.js): every write is one read-modify-write in one chain.
+  const { rememberChoice, migrateAutoLangs } = globalThis.ST_Display;
   let writingPreferences = Promise.resolve();
-  function rememberChannel(channel, enabled) {
+  function writePreferences(change) {
     const next = writingPreferences.then(async () => {
-      const { subsByChannel = {} } = await chrome.storage.local.get('subsByChannel');
-      await chrome.storage.local.set({ subsByChannel: { ...subsByChannel, [channel]: enabled } });
+      const { subsByChannel, subsByLang } = await chrome.storage.local.get(['subsByChannel', 'subsByLang']);
+      const entries = change(subsByChannel, subsByLang);
+      if (entries) await chrome.storage.local.set(entries);
       return { ok: true };
     });
     writingPreferences = next.catch(() => {});
     return next;
   }
+
+  function rememberPreference(channel, enabled, lang) {
+    return writePreferences((subsByChannel, subsByLang) => {
+      const { channels, langs } = rememberChoice({ channels: subsByChannel, langs: subsByLang },
+        { channel, on: enabled, lang: typeof lang === 'string' ? lang : null });
+      const entries = { subsByChannel: channels };
+      if (JSON.stringify(langs) !== JSON.stringify(subsByLang ?? {})) entries.subsByLang = langs;
+      return entries;
+    });
+  }
+
+  // Once per profile: `subsByLang` from the channels turned on before (English if a YouTube channel was).
+  void writePreferences((subsByChannel, subsByLang) => {
+    const langs = migrateAutoLangs(subsByChannel, subsByLang);
+    return langs && { subsByLang: langs };
+  }).catch(() => {});
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     let result;
@@ -270,7 +289,7 @@
       const { text, from, to, videoId, title, channel, before, after } = msg;
       result = postLocalJson('/translate/sentence', { text, from, to, videoId, title, channel, before, after }, 28_000);
     } else if (msg.type === 'cs:subs-preference' && sender.tab && typeof msg.channel === 'string') {
-      result = rememberChannel(msg.channel, msg.enabled === true);
+      result = rememberPreference(msg.channel, msg.enabled === true, msg.lang);
     } else return;
     result.then(reply, (error) => reply({
       ok: false, error: error.body?.error || error.message, reason: error.body?.reason, freeRamGb: error.body?.freeRamGb,

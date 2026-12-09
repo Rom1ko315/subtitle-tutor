@@ -45,7 +45,7 @@
     return first !== 'unknown' && first === ids.webVideoId(b);
   }
 
-  // A repeat opens its video without the per-channel subtitle auto-start, once. notes: {videoKey: expiresAt}.
+  // A repeat opens its video without the subtitle auto-start (per-channel choice, else by video language), once. notes: {videoKey: expiresAt}.
   // The channel preference itself is never written.
   const SUPPRESS_TTL_MS = 5 * 60_000;
   const liveNotes = (notes, now) => Object.fromEntries(Object.entries(notes && typeof notes === 'object' ? notes : {})

@@ -1,6 +1,6 @@
 // «Повторы»: videos with marks older than a week, collapsed in the settings and loaded only when opened.
 // A title and «▶» per video — no counts, no reminders. ▶ starts the repeat on the server, then opens the
-// video about 30 s before its first mark without the per-channel subtitle auto-start (once).
+// video about 30 s before its first mark without the subtitle auto-start (per-channel choice, else by video language) (once).
 import { t } from './i18n.js';
 import './lib/conversation.js';
 

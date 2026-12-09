@@ -418,7 +418,7 @@ async function openScene({ url, t, repeat }) {
   }
   const target = sceneUrl(url, t, { playerUrl: PLAYER_URL });
   if (!target) return { ok: false };
-  // A repeat («Повторы») opens without the per-channel subtitle auto-start, once.
+  // A repeat («Повторы») opens without the subtitle auto-start (per-channel choice, else by video language on YouTube), once.
   if (repeat === true && !target.startsWith(PLAYER_URL)) await suppressAutoStart(globalThis.ST_VideoId.webVideoId(target));
   await chrome.tabs.create({ url: target });
   return { ok: true, opened: true };

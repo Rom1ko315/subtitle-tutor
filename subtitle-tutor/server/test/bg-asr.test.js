@@ -8,6 +8,7 @@ const worker = new Script(readFileSync(require.resolve('../../extension/bg-asr.j
 const ST_AsrQueue = require('../../extension/lib/asr-queue.js');
 const ST_Cues = require('../../extension/lib/cues.js');
 const ST_VideoId = require('../../extension/lib/video-id.js');
+const ST_Display = require('../../extension/lib/display.js');
 const tabId = 7;
 const tabUrl = 'http://127.0.0.1/video.html';
 const videoId = ST_VideoId.webVideoId(tabUrl);
@@ -23,7 +24,7 @@ function signal() {
   };
 }
 
-function runWorker(storage, server, clock) {
+function runWorker(storage, server, clock, local = {}) {
   const broadcasts = [];
   let url = tabUrl;
   let jobNumber = 0;
@@ -40,7 +41,7 @@ function runWorker(storage, server, clock) {
   };
   const onCommitted = signal();
   worker.runInNewContext({
-    ST_AsrQueue, ST_Cues, ST_VideoId, captureTabId: null,
+    ST_AsrQueue, ST_Cues, ST_VideoId, ST_Display, captureTabId: null,
     Date: { now: () => clock.now },
     crypto: { randomUUID: () => 'job-' + ++jobNumber },
     localServerUrl: async () => 'http://127.0.0.1:8765',
@@ -49,6 +50,13 @@ function runWorker(storage, server, clock) {
       get: async (key) => ({ [key]: structuredClone(storage[key]) }),
       set: async (entries) => Object.assign(storage, structuredClone(entries)),
       remove: async (key) => { delete storage[key]; },
+    }, local: {
+      get: async (keys) => Object.fromEntries([keys].flat().filter((key) => Object.hasOwn(local, key))
+        .map((key) => [key, structuredClone(local[key])])),
+      set: async (entries) => {
+        await settle(); // a real write takes a while: overlapping read-modify-write cycles would lose data
+        Object.assign(local, structuredClone(entries));
+      },
     } }, webNavigation: { onCommitted } },
   });
   return {
@@ -183,4 +191,52 @@ test('translation batches go to the other language and forward optional context'
     await bg.content({ type: 'cs:asr-translate', lines, from, before, after });
     assert.deepEqual({ ...requests.at(-1).body }, { lines, from, to, before, after });
   }
+});
+
+const UC = (n) => 'UC' + String(n).repeat(22);
+async function until(done) {
+  for (let i = 0; i < 50 && !done(); i++) await settle();
+}
+const preference = (bg, channel, enabled, lang) => bg.content({ type: 'cs:subs-preference', channel, enabled, lang });
+
+test('a subtitle choice writes the channel and, for an English «on», the language in one write chain', async () => {
+  const local = {};
+  const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local);
+  await until(() => local.subsByLang);
+  assert.deepEqual(local, { subsByLang: {} }, 'a clean profile is migrated to no language');
+  assert.deepEqual({ ...(await preference(bg, UC(1), true, 'en')) }, { ok: true });
+  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true }, subsByLang: { en: true } });
+  await preference(bg, UC(2), false, 'en');
+  assert.deepEqual(local, { subsByChannel: { [UC(1)]: true, [UC(2)]: false }, subsByLang: { en: true } });
+  // two quick messages do not lose each other
+  await Promise.all([preference(bg, UC(3), true, 'ru'), preference(bg, 'example.com', true)]);
+  assert.deepEqual(local.subsByChannel, { [UC(1)]: true, [UC(2)]: false, [UC(3)]: true, 'example.com': true });
+  assert.deepEqual(local.subsByLang, { en: true });
+});
+
+test('languages outside the auto-start list are ignored', async () => {
+  const local = { subsByLang: {} };
+  const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local);
+  await Promise.all([preference(bg, UC(1), true, 'de'), preference(bg, UC(2), true, 'constructor'),
+    preference(bg, UC(3), true, 'ru'), preference(bg, UC(4), true, { en: true })]);
+  assert.deepEqual(local.subsByLang, {});
+  assert.deepEqual(Object.keys(local.subsByChannel).sort(), [UC(1), UC(2), UC(3), UC(4)]);
+});
+
+test('migration at start: a YouTube channel turned on before turns English on; done once', async () => {
+  const local = { subsByChannel: { [UC(1)]: true, 'example.com': true } };
+  runWorker({}, async () => ({ ok: true }), { now: 10_000 }, local);
+  await until(() => local.subsByLang);
+  assert.deepEqual(local.subsByLang, { en: true });
+  assert.deepEqual(local.subsByChannel, { [UC(1)]: true, 'example.com': true }, 'the channels stay');
+
+  const hosts = { subsByChannel: { 'example.com': true, [UC(2)]: false } };
+  runWorker({}, async () => ({ ok: true }), { now: 10_000 }, hosts);
+  await until(() => hosts.subsByLang);
+  assert.deepEqual(hosts.subsByLang, {});
+
+  const done = { subsByChannel: { [UC(1)]: true }, subsByLang: {} };
+  const bg = runWorker({}, async () => ({ ok: true }), { now: 10_000 }, done);
+  await preference(bg, UC(2), false, 'en'); // queued after the migration
+  assert.deepEqual(done.subsByLang, {});
 });

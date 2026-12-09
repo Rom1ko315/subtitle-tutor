@@ -169,7 +169,7 @@
         category: micro?.category || details.category || '',
       }, '*');
     }
-    if (attempt < 20 && (!matchesUrl || !channelId || !micro?.category || !activeResponse?.videoDetails?.videoId)) {
+    if (attempt < 20 && (!matchesUrl || !channelId || !micro?.category || !activeResponse?.videoDetails?.videoId || !audioLang(pr))) {
       metaTimer = setTimeout(() => publishMeta(attempt + 1), 500);
     }
   }

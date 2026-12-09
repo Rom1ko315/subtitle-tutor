@@ -54,3 +54,12 @@ test('capture IDs only conflict when both identify different logical videos', ()
   assert.equal(differentVideoIds('file:def', provisional, aliases), true);
   assert.equal(differentVideoIds(file, 'file:///D:/other.mp4'), true);
 });
+
+test('the language auto-start rule applies only on www and m YouTube', () => {
+  const { isLanguageRuleHost } = require('../../extension/lib/video-id.js');
+  assert.equal(isLanguageRuleHost('www.youtube.com'), true);
+  assert.equal(isLanguageRuleHost('m.youtube.com'), true);
+  for (const host of ['music.youtube.com', 'studio.youtube.com', 'youtube.com', 'www.youtube-nocookie.com', 'youtu.be', 'host.test']) {
+    assert.equal(isLanguageRuleHost(host), false, host);
+  }
+});

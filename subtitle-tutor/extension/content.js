@@ -20,7 +20,7 @@
 
   const panelActive = () => Date.now() - panelSeenAt < 20000;
   const alive = () => !!(chrome.runtime && chrome.runtime.id);
-  const { isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
+  const { isYouTubeHost, isLanguageRuleHost, youtubeId, subtitleChannelKey, webVideoId } = globalThis.ST_VideoId;
   const isYouTube = isYouTubeHost(location.hostname);
   const { createWatchAccumulator, classifyLang } = globalThis.ST_Watch;
   const { FRAME_LEASE_MS, selectFrameOwners } = globalThis.ST_FrameOwners;
@@ -602,14 +602,18 @@
   let poolReportedUrl = location.href;
   const emptyTrack = createCueTrack([]);
   let subVideo = null;
-  let subChoices = {};
+  let subChoices = {}; // subsByChannel: {channelId | host: true | false}
+  let subLangs = {};    // subsByLang: {en: true} — auto-start languages (lib/display.js)
   let preferencesReady = false;
   let asrPort = null;
   let bgAsrOn = false;
   let panelConnecting = false;
   let overlay = null;
   // «Оригинал» / «Перевод» per video language (lib/display.js); written through the background.
-  const { displaySet, withDisplay, isEmptySet, anySet, resolveVideoLanguage, toggleOverlay, toggleTranslation } = globalThis.ST_Display;
+  const {
+    displaySet, withDisplay, isEmptySet, anySet, resolveVideoLanguage, toggleOverlay, toggleTranslation,
+    autoLang, autoStartReason, rememberChoice,
+  } = globalThis.ST_Display;
   let displayPrefs = {};
   // A failed translation pauses it on this page and retries by itself; the stored choice stays.
   const translationPause = { until: 0, streak: 0, timer: 0, reason: '', gb: '?' };
@@ -631,8 +635,9 @@
   let adWasShowing = false;
   const adObserver = isYouTube ? new MutationObserver(updateYouTubeAd) : null;
 
-  chrome.storage.local.get(['subsByChannel', 'settings', 'display']).then(({ subsByChannel, settings, display }) => {
+  chrome.storage.local.get(['subsByChannel', 'subsByLang', 'settings', 'display']).then(({ subsByChannel, subsByLang, settings, display }) => {
     subChoices = subsByChannel || {};
+    subLangs = subsByLang || {};
     displayPrefs = display || {};
     overlayLang = settings?.uiLang || 'ru';
     preferencesReady = true;
@@ -645,8 +650,9 @@
       overlayStrings?.setLang(overlayLang);
       if (overlay) labelOverlay();
     }
-    if (changes.subsByChannel) {
-      subChoices = changes.subsByChannel.newValue || {};
+    if (changes.subsByChannel || changes.subsByLang) {
+      if (changes.subsByChannel) subChoices = changes.subsByChannel.newValue || {};
+      if (changes.subsByLang) subLangs = changes.subsByLang.newValue || {};
       syncSubtitles();
     }
     if (changes.display) {
@@ -702,29 +708,35 @@
   }
 
   function handleSubtitleKey(key) {
+    // A tab left open while the extension was reloaded: its script is cut off; sending would stop it midway.
+    if (!alive()) return stop();
     if (!main || !ownsSubtitleVideo()) return;
     syncSubtitles();
-    if (!subVideo) return;
-    const running = subVideo.enabled;
-    subVideo.byKey = true; // an empty set found later is explained over the video
+    const s = subVideo;
+    if (!s) return;
+    const running = s.enabled;
+    s.byKey = true; // an empty set found later is explained over the video
     // A language known only from the recognized lines may be stale (a dub switched on a Whisper site):
     // turning on runs recognition once more to find it again.
-    if (!running && !subVideo.lang && subVideo.streamLang) subVideo.streamLang = undefined;
+    if (!running && !s.lang && s.streamLang) s.streamLang = undefined;
     if (key === 'KeyC') {
-      const action = toggleOverlay(running, chosenSet(subVideo));
-      if (action.overlay !== undefined) subVideo.choice = action.overlay;
+      const action = toggleOverlay(running, chosenSet(s));
+      if (action.overlay !== undefined) s.choice = action.overlay;
       if (action.overlay) resumeTranslation();
       syncSubtitles();
+      if (subVideo !== s) return;
       flash(action.flash, action.overlay === true);
     } else if (key === 'KeyT') {
-      const action = toggleTranslation(running, chosenSet(subVideo));
-      if (action.trans !== undefined) rememberDisplay(subVideo, { trans: action.trans });
+      const action = toggleTranslation(running, chosenSet(s));
+      if (action.trans !== undefined) rememberDisplay(s, { trans: action.trans });
+      if (subVideo !== s) return;
       if (action.trans) {
         resumeTranslation();
-        allowTranscriptRetry(subVideo);
+        allowTranscriptRetry(s);
       }
-      if (action.overlay !== undefined) subVideo.choice = action.overlay;
+      if (action.overlay !== undefined) s.choice = action.overlay;
       syncSubtitles();
+      if (subVideo !== s) return;
       flash(action.flash, action.trans === true);
     }
   }
@@ -736,6 +748,13 @@
   }
 
   const russianAudio = (s) => /^ru(?:[-_]|$)/i.test(youtubeAudioLang(s) || '');
+
+  // The language for the auto-start: only the YouTube audio of this video, only on a watch page of the
+  // top frame (Shorts, embeds and other sites go by the channel / host). Null while unknown.
+  function autoStartLang(s) {
+    if (!isTop || !isYouTube || !isLanguageRuleHost(location.hostname) || !s?.youtubeId || location.pathname !== '/watch') return null;
+    return autoLang(youtubeAudioLang(s));
+  }
 
   // YouTube audio or the author captions lock the language for the video; on other sites it follows
   // the recognized lines (an audio track switch changes it). Unknown until then: nothing is painted.
@@ -808,7 +827,7 @@
     renderOverlay();
   }
 
-  // The lines start without a hotkey (per-site auto-start): only the loading hint.
+  // The lines start without a hotkey (auto-start by the channel, the site or the language): only the loading hint.
   function startLoading() {
     if (!main || flashNote?.loadUntil > Date.now()) return;
     if (!overlay) createOverlay();
@@ -918,7 +937,7 @@
       video: null, key, youtubeId: isYouTube ? youtubeId(url) : null,
       source: crypto.getRandomValues(new Uint32Array(4)).join('-'),
       enabled: false, stream: emptyTrack, sentenceMode: null, transcriptAttempts: 0,
-      autoStart: null, // the per-channel auto-start waits for the background's answer (a repeat skips it once)
+      autoStart: null, // the auto-start waits for the background's answer (a repeat skips it once)
     } : null;
     if (subVideo) {
       followSubtitleVideo();
@@ -926,7 +945,7 @@
     } else clearOverlayForSeek();
   }
 
-  // A repeat opened from the panel: no per-channel auto-start for this video, once; the preference stays.
+  // A repeat opened from the panel: no auto-start for this video, once; the preferences stay.
   function checkAutoStart(s) {
     const done = (suppressed) => {
       if (subVideo !== s || s.autoStart !== null) return;
@@ -950,11 +969,12 @@
     if (!s || !alive()) return;
     const channel = subtitleChannelKey(url, ytMetaPage === key ? ytMeta : null);
     if (s.choice !== undefined) s.autoStart = true; // the owner's own key press ends a repeat's suppression
+    const lang = autoStartLang(s);
     if (s.choice !== undefined && channel && preferencesReady) {
       const enabled = s.choice;
-      subChoices = { ...subChoices, [channel]: enabled };
+      ({ channels: subChoices, langs: subLangs } = rememberChoice({ channels: subChoices, langs: subLangs }, { channel, on: enabled, lang }));
       s.choice = undefined;
-      send({ type: 'cs:subs-preference', channel, enabled });
+      send({ type: 'cs:subs-preference', channel, enabled, lang });
     }
     if (!main || !ownsSubtitleVideo()) {
       s.enabled = false;
@@ -963,7 +983,11 @@
       renderOverlay();
       return;
     }
-    s.overlayOn = !!(s.choice ?? (s.autoStart === true && channel && Object.hasOwn(subChoices, channel) && subChoices[channel] === true));
+    // The last key press on the channel / site wins; without one, the video language (YouTube watch pages).
+    // A start by the language waits until the tab is shown; once started, hiding the tab does not stop it.
+    const reason = s.autoStart === true ? autoStartReason({ channel, channels: subChoices, lang, langs: subLangs }) : '';
+    if (reason === 'lang' && !document.hidden) s.langShown = true;
+    s.overlayOn = !!(s.choice ?? (reason === 'channel' || (reason === 'lang' && s.langShown === true)));
     // The lines are fetched (and recognized) only when something of them is shown.
     const enabled = s.overlayOn && !isEmptySet(chosenSet(s));
     if (s.enabled && !enabled) clearOverlayForSeek();
@@ -1274,6 +1298,8 @@
     }
     // Resolves the video language before anything is painted; unknown: nothing is painted yet.
     const lang = enabled ? videoLang(subVideo) : null;
+    // Finding the language may send the remembered Alt+T; a lost extension context stops the script midway.
+    if (enabled && !subVideo) return;
     const set = enabled ? shownSet(subVideo) : null;
     if (enabled && lang && isEmptySet(set)) {
       // The language turned out to be one with nothing chosen: stop; after a hotkey, say what to do.
@@ -1948,6 +1974,8 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) sampleAndFlushWatch();
     else if (subVideo?.enabled) renderOverlay();
+    // a tab opened in the background starts by the video language when shown
+    if (!document.hidden && subVideo && !subVideo.enabled) syncSubtitles();
     readingTick();
   });
   window.addEventListener('pagehide', () => {

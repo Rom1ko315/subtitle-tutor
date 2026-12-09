@@ -186,13 +186,31 @@ const CAPTION_KEYS = ['yt-player-caption-persistence', 'yt-player-caption-sticky
 // setOption({}) stores "off"; unloadModule removes the windows but keeps the keys and the pressed CC
 // button; a video starts with captions when the stored setting says so; the CC button stores the
 // choice like a user's press. A sampler records every caption window that was ever visible.
-function fakePlayerScript({ videoId, tracks, local, audio }) {
-  if (location.hostname !== 'www.youtube.com') return;
+// `videos` ({id: {channelId, audio, tracks, late}}) serves several videos by the id in the URL; a `late`
+// video has no player response until fakePlayer.respond(). fakePlayer.go(id) is an SPA navigation
+// whose player still answers for the previous video until fakePlayer.respond(id).
+function fakePlayerScript({ videoId, tracks, local, audio, channelId = 'test-channel', videos }) {
+  if (!['www.youtube.com', 'music.youtube.com'].includes(location.hostname)) return;
   const [PERSIST, STICKY] = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
-  window.ytInitialPlayerResponse = {
-    videoDetails: { videoId, channelId: 'test-channel', title: 'The Last Ferry', author: 'River Walks', defaultAudioLanguage: audio },
-    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
+  const urlVideoId = () => new URLSearchParams(location.search).get('v') ||
+    location.pathname.match(/^\/(?:shorts|embed)\/([\w-]{11})/)?.[1];
+  const responseFor = (id) => {
+    const entry = videos?.[id] || {};
+    return {
+      videoDetails: {
+        videoId: id, channelId: entry.channelId ?? channelId, title: 'The Last Ferry', author: 'River Walks',
+        get defaultAudioLanguage() { return entry.audioLate && !window.fakePlayer?.audioKnown ? undefined : entry.audio ?? audio; },
+      },
+      // `audioLate`: channel and category are known at once, the audio language only after fakePlayer.audioKnown = true
+      ...(entry.audioLate ? { microformat: { playerMicroformatRenderer: { category: 'Education' } } } : {}),
+      captions: { playerCaptionsTracklistRenderer: { captionTracks: entry.tracks || tracks } },
+    };
   };
+  if (videos && Object.hasOwn(videos, urlVideoId())) {
+    videoId = urlVideoId();
+    tracks = videos[videoId].tracks || tracks;
+  }
+  if (!videos?.[videoId]?.late) window.ytInitialPlayerResponse = responseFor(videoId);
   if (!sessionStorage.getItem('fixtureSeeded')) {
     sessionStorage.setItem('fixtureSeeded', '1');
     for (const [key, raw] of Object.entries(local)) localStorage.setItem(key, raw);
@@ -204,6 +222,11 @@ function fakePlayerScript({ videoId, tracks, local, audio }) {
     } catch {}
   };
   const fake = window.fakePlayer = { samples: 0, visible: [], startedOn: false, calls: [] };
+  fake.go = (id) => history.pushState({}, '', '/watch?v=' + id);
+  fake.respond = (id = urlVideoId()) => {
+    window.ytInitialPlayerResponse = responseFor(id);
+    document.dispatchEvent(new Event('yt-navigate-finish'));
+  };
   let track = {};
   let root;
   let button;
@@ -287,9 +310,11 @@ function fakePlayerScript({ videoId, tracks, local, audio }) {
 
 // Serves video.html as https://www.youtube.com/watch?v=<videoId> with the fake player. Direct
 // timedtext requests get YouTube's empty answer without a PO token; the player's own get `events`.
-async function fakeYouTube(extension, staticServer, { videoId, tracks, events, local = {}, audio = 'en' }) {
+async function fakeYouTube(extension, staticServer, {
+  videoId, tracks, events, local = {}, audio = 'en', channelId = 'test-channel', videos, extraHosts = [],
+}) {
   const timedText = [];
-  await extension.context.route('https://www.youtube.com/**', async (route) => {
+  const handler = async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/timedtext') {
       timedText.push(Object.fromEntries(searchParams));
@@ -298,8 +323,10 @@ async function fakeYouTube(extension, staticServer, { videoId, tracks, events, l
     if (pathname !== '/watch' && pathname !== '/media/en-short.webm') return route.abort();
     const fixture = pathname === '/watch' ? '/video.html' : pathname;
     return route.fulfill({ response: await extension.context.request.get(staticServer.url + fixture) });
-  });
-  await extension.context.addInitScript(fakePlayerScript, { videoId, tracks, local, audio });
+  };
+  await extension.context.route('https://www.youtube.com/**', handler);
+  for (const host of extraHosts) await extension.context.route('https://' + host + '/**', handler);
+  await extension.context.addInitScript(fakePlayerScript, { videoId, tracks, local, audio, channelId, videos });
   return { url: 'https://www.youtube.com/watch?v=' + videoId, timedText, playerReads: () => timedText.filter((q) => q.pot) };
 }
 

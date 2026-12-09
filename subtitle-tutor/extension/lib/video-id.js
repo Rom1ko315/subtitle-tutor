@@ -8,6 +8,9 @@
 
   const isYouTubeHost = (hostname) => /(^|\.)(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/i.test(hostname);
 
+  // The language auto-start rule lives only on the main YouTube sites (not Music, Studio, embeds).
+  const isLanguageRuleHost = (hostname) => /^(?:www|m)\.youtube\.com$/i.test(hostname);
+
   function youtubeId(url) {
     if (/(^|\.)youtu\.be$/i.test(url.hostname)) return url.pathname.slice(1, 12);
     if (isYouTubeHost(url.hostname)) {
@@ -70,7 +73,7 @@
     return true;
   }
 
-  const videoIds = { hashStr, isYouTubeHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
+  const videoIds = { hashStr, isYouTubeHost, isLanguageRuleHost, youtubeId, subtitleChannelKey, webVideoId, fileUrlVideoId, differentVideoIds };
   globalThis.ST_VideoId = videoIds;
   if (typeof module !== 'undefined') module.exports = videoIds;
 })();

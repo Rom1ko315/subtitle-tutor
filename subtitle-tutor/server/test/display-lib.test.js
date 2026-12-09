@@ -96,3 +96,109 @@ test('the content script bundle loads display.js before content.js and the worke
   const worker = require('node:fs').readFileSync(require.resolve('../../extension/background.js'), 'utf8');
   assert.match(worker, /importScripts\([^)]*'lib\/display\.js'/);
 });
+
+// ---------------- auto-start by language (L1) ----------------
+const { AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs } = display;
+const UC = (n) => 'UC' + String(n).repeat(22);
+const reason = (channel, channels, lang, langs) => autoStartReason({ channel, channels, lang, langs });
+
+test('auto-start languages: English only; the audio language maps to en / ru / other / null', () => {
+  assert.deepEqual([...AUTO_LANGS], ['en']);
+  assert.equal(autoLang('en'), 'en');
+  assert.equal(autoLang('en-US'), 'en');
+  assert.equal(autoLang('EN_gb'), 'en');
+  assert.equal(autoLang('ru'), 'ru');
+  assert.equal(autoLang('ru-RU'), 'ru');
+  assert.equal(autoLang('ja'), 'other');
+  assert.equal(autoLang('eng'), 'other');
+  assert.equal(autoLang(''), null);
+  assert.equal(autoLang('  '), null);
+  assert.equal(autoLang(undefined), null);
+  assert.equal(autoLang(null), null);
+});
+
+test('nothing stored: nothing starts by itself', () => {
+  assert.equal(reason('A', {}, 'en', {}), '');
+  assert.equal(reason('A', undefined, 'en', undefined), '');
+  assert.equal(reason('', {}, 'en', { en: true }), '');
+});
+
+test('«on» on an English video of channel A starts English videos of any channel; an exception wins', () => {
+  let stored = rememberChoice({ channels: {}, langs: {} }, { channel: 'A', on: true, lang: 'en' });
+  assert.deepEqual(stored, { channels: { A: true }, langs: { en: true } });
+  assert.equal(reason('A', stored.channels, 'en', stored.langs), 'channel');
+  assert.equal(reason('B', stored.channels, 'en', stored.langs), 'lang');
+  for (const lang of ['ru', 'other', null]) assert.equal(reason('B', stored.channels, lang, stored.langs), '', String(lang));
+  assert.equal(reason('', stored.channels, 'en', stored.langs), '', 'the channel is not known yet');
+  // «off» on B: B becomes an exception, English stays
+  stored = rememberChoice(stored, { channel: 'B', on: false, lang: 'en' });
+  assert.deepEqual(stored, { channels: { A: true, B: false }, langs: { en: true } });
+  assert.equal(reason('B', stored.channels, 'en', stored.langs), '');
+  assert.equal(reason('C', stored.channels, 'en', stored.langs), 'lang');
+  // «on» on B again lifts the exception
+  stored = rememberChoice(stored, { channel: 'B', on: true, lang: 'en' });
+  assert.deepEqual(stored.channels, { A: true, B: true });
+  assert.equal(reason('B', stored.channels, 'en', stored.langs), 'channel');
+});
+
+test('a channel turned on starts it in any language', () => {
+  assert.equal(reason('A', { A: true }, 'ru', {}), 'channel');
+  assert.equal(reason('A', { A: true }, null, {}), 'channel');
+  assert.equal(reason('A', { A: false }, 'en', { en: true }), '');
+});
+
+test('«on» on a Russian video remembers only the channel; another Russian channel does not start', () => {
+  const stored = rememberChoice({ channels: {}, langs: { en: true } }, { channel: 'R1', on: true, lang: 'ru' });
+  assert.deepEqual(stored, { channels: { R1: true }, langs: { en: true } });
+  assert.equal(reason('R2', stored.channels, 'ru', stored.langs), '');
+  assert.equal(reason('R1', stored.channels, 'ru', stored.langs), 'channel');
+  // a stored Russian language does nothing while Russian is not an auto-start language
+  assert.equal(reason('R2', {}, 'ru', { ru: true }), '');
+  // «off» never writes a language
+  assert.deepEqual(rememberChoice({ channels: {}, langs: {} }, { channel: 'B', on: false, lang: 'en' }).langs, {});
+  assert.deepEqual(rememberChoice({ channels: {}, langs: { en: true } }, { channel: 'B', on: false, lang: 'en' }).langs, { en: true });
+});
+
+test('sites: the host decides, the language never does', () => {
+  assert.equal(reason('example.com', { 'example.com': true }, null, {}), 'channel');
+  assert.equal(reason('example.com', {}, null, { en: true }), '');
+  const stored = rememberChoice({ channels: {}, langs: {} }, { channel: 'example.com', on: true, lang: null });
+  assert.deepEqual(stored, { channels: { 'example.com': true }, langs: {} });
+});
+
+test('inherited keys and unknown languages never count', () => {
+  assert.equal(reason('constructor', {}, null, {}), '');
+  assert.equal(reason('__proto__', {}, null, {}), '');
+  assert.equal(reason('toString', {}, 'en', {}), '');
+  assert.equal(reason('B', {}, 'constructor', { en: true }), '');
+  assert.equal(reason('B', {}, 'de', { en: true, de: true }), '');
+  assert.equal(reason('B', {}, 'en', { en: 'yes' }), '');
+  assert.equal(reason('B', 'garbage', 'en', 'garbage'), '');
+  const stored = rememberChoice({ channels: {}, langs: {} }, { channel: 'B', on: true, lang: 'constructor' });
+  assert.deepEqual(stored.langs, {});
+  const de = rememberChoice({ channels: {}, langs: {} }, { channel: 'B', on: true, lang: 'de' });
+  assert.deepEqual(de.langs, {});
+  const proto = rememberChoice({ channels: {}, langs: {} }, { channel: '__proto__', on: true, lang: null });
+  assert.equal(Object.hasOwn(proto.channels, '__proto__'), true);
+  assert.equal(reason('__proto__', proto.channels, null, {}), 'channel');
+  assert.equal(reason('other', proto.channels, null, {}), '', 'the prototype is not changed');
+});
+
+test('rememberChoice does not change its input', () => {
+  const channels = { A: true };
+  const langs = {};
+  rememberChoice({ channels, langs }, { channel: 'B', on: true, lang: 'en' });
+  assert.deepEqual(channels, { A: true });
+  assert.deepEqual(langs, {});
+});
+
+test('migration: a channel turned on before means English; only hosts or only «off» mean nothing; done once', () => {
+  assert.deepEqual(migrateAutoLangs({ [UC(1)]: true, 'example.com': true }, undefined), { en: true });
+  assert.deepEqual(migrateAutoLangs({ [UC(1)]: false, [UC(2)]: true }, undefined), { en: true });
+  assert.deepEqual(migrateAutoLangs({ 'example.com': true }, undefined), {});
+  assert.deepEqual(migrateAutoLangs({ [UC(1)]: false }, undefined), {});
+  assert.deepEqual(migrateAutoLangs({ UCshort: true }, undefined), {});
+  assert.deepEqual(migrateAutoLangs(undefined, undefined), {});
+  assert.equal(migrateAutoLangs({ [UC(1)]: true }, {}), null);
+  assert.equal(migrateAutoLangs({ [UC(1)]: true }, { en: false }), null);
+});

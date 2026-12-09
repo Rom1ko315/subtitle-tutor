@@ -67,9 +67,55 @@
   // A Russian video is translated into English and vice versa.
   const translationLabelKey = (lang) => (lang === 'ru' ? 's_show_trans_en' : 's_show_trans_ru');
 
+  // ---------------- auto-start: the last key press on a channel / site wins; without one, the language ----------------
+  // Stored as `subsByChannel = {channelId | host: true | false}` (false: an exception) and
+  // `subsByLang = {en: true}`. Only languages listed here start by themselves (Russian goes by the channel).
+  const AUTO_LANGS = Object.freeze(['en']);
+  const asObject = (value) => (value && typeof value === 'object' ? value : {});
+
+  // The YouTube audio language of the video, for the auto-start only: en / ru / other / null (unknown).
+  function autoLang(audioLang) {
+    const value = typeof audioLang === 'string' ? audioLang.trim() : '';
+    if (!value) return null;
+    const match = /^(en|ru)(?:[-_]|$)/i.exec(value);
+    return match ? match[1].toLowerCase() : 'other';
+  }
+
+  // 'channel' | 'lang' | '' — why the lines start by themselves. `lang` is null outside YouTube watch pages.
+  function autoStartReason({ channel, channels, lang, langs } = {}) {
+    if (typeof channel !== 'string' || !channel) return '';
+    const byChannel = asObject(channels);
+    if (Object.hasOwn(byChannel, channel)) return byChannel[channel] === true ? 'channel' : '';
+    const byLang = asObject(langs);
+    if (typeof lang === 'string' && AUTO_LANGS.includes(lang) && Object.hasOwn(byLang, lang) && byLang[lang] === true) {
+      return 'lang';
+    }
+    return '';
+  }
+
+  // Alt+C / Alt+T changing the overlay: «on» writes the channel and its auto-start language,
+  // «off» only the channel. The language is never turned off by a key.
+  function rememberChoice({ channels, langs } = {}, { channel, on, lang } = {}) {
+    const nextChannels = { ...asObject(channels) };
+    const nextLangs = { ...asObject(langs) };
+    if (typeof channel !== 'string' || !channel) return { channels: nextChannels, langs: nextLangs };
+    Object.defineProperty(nextChannels, channel, { value: on === true, enumerable: true, writable: true, configurable: true });
+    if (on === true && typeof lang === 'string' && AUTO_LANGS.includes(lang)) nextLangs[lang] = true;
+    return { channels: nextChannels, langs: nextLangs };
+  }
+
+  // Once: a YouTube channel turned on before the language rule means English was wanted.
+  // Returns the value to store, or null when `subsByLang` already exists.
+  function migrateAutoLangs(channels, langs) {
+    if (langs !== undefined) return null;
+    const youtubeOn = Object.entries(asObject(channels)).some(([key, on]) => /^UC[\w-]{22}$/.test(key) && on === true);
+    return youtubeOn ? { en: true } : {};
+  }
+
   const api = {
     DEFAULT_DISPLAY, displayLang, displaySet, withDisplay, isEmptySet, anySet, videoLanguage, resolveVideoLanguage,
     toggleOverlay, toggleTranslation, translationLabelKey,
+    AUTO_LANGS, autoLang, autoStartReason, rememberChoice, migrateAutoLangs,
   };
   globalThis.ST_Display = api;
   if (typeof module !== 'undefined') module.exports = api;
